@@ -1,0 +1,9 @@
+{
+  "name": "hello-eco-worker",
+  "target": "workers",
+  "region": "global-edge",
+  "entry": "src/index.ts",
+  "env_required": ["API_GREETING"],
+  "storage_buckets": ["assets"],
+  "databases": ["primary"]
+}

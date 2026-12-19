@@ -1,0 +1,3048 @@
+import type {
+  User,
+  UsageEvent,
+  UsageSummary,
+  ApiErrorEnvelope,
+  AuthSessionResponse,
+  DatabaseInstance,
+  DatabaseTier,
+  Deployment,
+  MemberRecord,
+  OrgUsageResponse,
+  ProjectUsageResponse,
+  R2PublicAccessResponse,
+  Organization,
+  OrgRole,
+  PreflightResult,
+  PresignResponse,
+  Project,
+  ProjectUpgradesResponse,
+  R2Bucket,
+  R2Jurisdiction,
+  Job,
+  JobSubject,
+  PresignGetResponse,
+  ProjectJobsResponse,
+  R2BucketUsageResponse,
+  R2CORSResponse,
+  R2CORSRule,
+  R2Object,
+  UpgradeRelease,
+  UpgradeRun,
+  UpgradeStrategy,
+  Webhook,
+  WebhookDelivery,
+  WebhookListResponse,
+  LogEntry,
+  LogLevel,
+  LogQuery,
+  LogsResponse,
+  MetricsSnapshot,
+  EnvVar,
+  EnvVarEnvironment,
+  EnvVarInput,
+  EnvVarListResponse,
+  EnvVarRevealResponse,
+  AuditLogEntry,
+  AuditLogQuery,
+  AuditLogResponse,
+  APIToken,
+  CreateAPITokenResponse,
+  DatabaseBackup,
+  BackupVerifyResponse,
+  PlacementDecision,
+  PlacementWorkloadType,
+  DatabaseBackupsResponse,
+  GitConnection,
+  GitConnectionResponse,
+  GitProvider,
+  BillingPlan,
+  OrgSubscriptionResponse,
+  Invoice,
+  Region,
+  ProjectRegionPolicy,
+  DeploymentBundle,
+  CloudflareStatusReport,
+  CloudflareVerifyResult,
+  CheckoutSession,
+  CheckoutCreateResponse,
+  CheckoutCompleteResponse,
+  MFAStatus,
+  MFAEnrollResponse,
+  MFAVerifyResponse,
+  MFARegenerateRecoveryCodesResponse,
+  BackupRestoreDryRunResult,
+  OrgSSOConfig,
+  SSOAuthorizeResponse,
+  DataResidency,
+  PreviewsResponse,
+  ObservabilityMetricRollup,
+  ObservabilityMetricsHistoryResponse,
+  ObservabilityMetricsSnapshotResponse,
+  ObservabilityLogPruneResponse,
+  ObservabilityRetentionPolicy,
+  ObservabilityRetentionPolicyResponse,
+  ObservabilityOrgPruneResponse,
+} from "@eco/shared-types";
+import { DEMO_USERS, hasMinRole, INITIAL_DEMO_STATE } from "./demo-data";
+
+export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
+
+export class ApiClientError extends Error {
+  status: number;
+  code: string;
+  requestId?: string;
+  details?: unknown;
+
+  constructor(status: number, code: string, message: string, requestId?: string, details?: unknown) {
+    super(message);
+    this.name = "ApiClientError";
+    this.status = status;
+    this.code = code;
+    this.requestId = requestId;
+    this.details = details;
+  }
+}
+
+
+// ---------- Batch 5: persisted console session ----------
+export const AUTH_TOKEN_KEY = "eco_auth_token";
+export const AUTH_USER_KEY = "eco_auth_user";
+export const AUTH_DEMO_KEY = "eco_auth_demo";
+
+export function readStoredToken(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(AUTH_TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function readStoredUser(): User | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(AUTH_USER_KEY);
+    return raw ? (JSON.parse(raw) as User) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function storeSession(token: string, user: User, demo: boolean) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(AUTH_TOKEN_KEY, token);
+    window.localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
+    window.localStorage.setItem(AUTH_DEMO_KEY, demo ? "1" : "0");
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+export function clearStoredSession() {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(AUTH_TOKEN_KEY);
+    window.localStorage.removeItem(AUTH_USER_KEY);
+    window.localStorage.removeItem(AUTH_DEMO_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+export function readStoredDemoFlag(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(AUTH_DEMO_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+type UnauthorizedListener = () => void;
+const unauthorizedListeners = new Set<UnauthorizedListener>();
+export function onUnauthorized(fn: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(fn);
+  return () => unauthorizedListeners.delete(fn);
+}
+function emitUnauthorized() {
+  unauthorizedListeners.forEach((fn) => fn());
+}
+
+const demoStore = structuredClone(INITIAL_DEMO_STATE);
+
+function uid(prefix: string): string {
+  return prefix + "_" + Math.random().toString(16).slice(2, 10);
+}
+
+function assertDemoRole(activeRole: OrgRole, minRole: OrgRole) {
+  if (!hasMinRole(activeRole, minRole)) {
+    throw new ApiClientError(
+      403,
+      "insufficient_role",
+      "This action requires at least the " + minRole + " role (your active role: " + activeRole + ").",
+      uid("req_demo")
+    );
+  }
+}
+
+async function sleep(ms: number) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+
+// ---------------- Demo-mode async simulation (mirrors the Go job bus + staged engine) ----------------
+
+const demoJobs: Job[] = [];
+const demoUsage: UsageEvent[] = [];
+const DEMO_PRICES: Record<string, number> = {
+  "deployment.triggered": 0.5,
+  "r2.bucket_created": 0.1,
+  "r2.presign_put": 0.045,
+  "r2.presign_get": 0.0036,
+  "db.provisioned": 2.0,
+  "db.branched": 1.0,
+  "upgrade.applied": 1.0,
+  "deployment.rolled_back": 0.25,
+  "r2.cors_updated": 0.01,
+  "r2.public_access_updated": 0.01,
+  "db.paused": 0.05,
+  "db.resumed": 0.1,
+  "upgrade.rolled_back": 0.5,
+  "env.secret_revealed": 0.001,
+  "env.keys_rotated": 0.05,
+  "webhook.delivered": 0.002,
+};
+
+function demoRecordUsage(projectId: string, meter: string, quantity = 1, unit = "count") {
+  const proj = demoStore.projects.find((p) => p.id === projectId);
+  demoUsage.push({
+    id: uid("use"),
+    org_id: proj?.org_id || "org_acme_01",
+    project_id: projectId,
+    meter,
+    quantity,
+    unit,
+    recorded_at: new Date().toISOString(),
+  });
+}
+
+function demoSummarize(scope: "project" | "org", scopeId: string): UsageSummary {
+  const totals = new Map<string, { events: number; quantity: number; unit: string }>();
+  for (const e of demoUsage) {
+    if ((scope === "org" ? e.org_id : e.project_id) !== scopeId) continue;
+    const t = totals.get(e.meter) || { events: 0, quantity: 0, unit: e.unit };
+    t.events++;
+    t.quantity += e.quantity;
+    totals.set(e.meter, t);
+  }
+  const r4 = (v: number) => Math.round(v * 10000) / 10000;
+  const meters = [...totals.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([meter, t]) => {
+    const price = DEMO_PRICES[meter] || 0;
+    return { meter, events: t.events, quantity: t.quantity, unit: t.unit, unit_price_usd_cents: price, estimated_usd_cents: r4(price * t.quantity) };
+  });
+  const cents = r4(meters.reduce((s, m) => s + m.estimated_usd_cents, 0));
+  return {
+    scope,
+    scope_id: scopeId,
+    total_events: meters.reduce((s, m) => s + m.events, 0),
+    estimated_total_usd_cents: cents,
+    estimated_total_usd: r4(cents / 100),
+    currency: "USD",
+    meters,
+    generated_at: new Date().toISOString(),
+  };
+}
+
+// Seed a little demo history so the Overview card is not empty.
+demoRecordUsage("prj_edge_01", "deployment.triggered");
+demoRecordUsage("prj_edge_01", "deployment.triggered");
+demoRecordUsage("prj_edge_01", "r2.presign_get", 42);
+demoRecordUsage("prj_edge_01", "db.provisioned");
+demoRecordUsage("prj_pay_02", "upgrade.applied");
+demoRecordUsage("prj_edge_01", "r2.cors_updated");
+demoRecordUsage("prj_edge_01", "db.paused");
+demoRecordUsage("prj_edge_01", "db.resumed");
+demoRecordUsage("prj_edge_01", "webhook.delivered", 3);
+demoRecordUsage("prj_edge_01", "env.secret_revealed", 2);
+const demoCors = new Map<string, R2CORSRule[]>();
+const demoControls = new Map<string, { pauseRequested: boolean; advanceCredits: number; rollbackRequested: boolean }>();
+
+interface DemoStage { name: string; traffic: number; gate: boolean; message: string }
+
+function demoStages(strategy: UpgradeStrategy): DemoStage[] {
+  const head: DemoStage[] = [
+    { name: "preflight", traffic: 0, gate: false, message: "All preflight checks passed" },
+    { name: "snapshot", traffic: 0, gate: false, message: "Captured rollback snapshot" },
+    { name: "migrate", traffic: 0, gate: false, message: "Applied expand-contract schema migrations" },
+  ];
+  const tail: DemoStage[] = [{ name: "verify", traffic: 100, gate: false, message: "Edge probes and DB pool checks green" }];
+  if (strategy === "canary") {
+    return [
+      ...head,
+      { name: "canary_10", traffic: 10, gate: true, message: "Canary revision receiving 10% of edge traffic" },
+      { name: "canary_50", traffic: 50, gate: true, message: "Canary revision receiving 50% of edge traffic" },
+      { name: "rollout_100", traffic: 100, gate: false, message: "New revision receiving 100% of edge traffic" },
+      ...tail,
+    ];
+  }
+  return [
+    ...head,
+    { name: "green_deploy", traffic: 0, gate: false, message: "Green revision deployed alongside blue" },
+    { name: "health_gate", traffic: 0, gate: true, message: "Green revision health gate passed" },
+    { name: "traffic_cutover", traffic: 100, gate: false, message: "Traffic cut over 100% to green revision" },
+    ...tail,
+  ];
+}
+
+function stamp(): string {
+  return new Date().toISOString();
+}
+
+function demoCreateJob(projectId: string, subject: JobSubject, type: string, resourceId: string): Job {
+  const job: Job = {
+    id: uid("job"),
+    project_id: projectId,
+    subject,
+    type,
+    resource_id: resourceId,
+    status: "queued",
+    attempts: 0,
+    max_attempts: 3,
+    logs: [{ at: stamp(), level: "info", message: "queued on " + subject }],
+    created_at: stamp(),
+  };
+  demoJobs.unshift(job);
+  return job;
+}
+
+function demoJobLog(job: Job | undefined, level: string, message: string) {
+  if (job) job.logs.push({ at: stamp(), level, message });
+}
+
+function demoControl(runId: string) {
+  let c = demoControls.get(runId);
+  if (!c) {
+    c = { pauseRequested: false, advanceCredits: 0, rollbackRequested: false };
+    demoControls.set(runId, c);
+  }
+  return c;
+}
+
+function demoRunLog(run: UpgradeRun, message: string) {
+  run.logs = [...(run.logs || []), new Date().toLocaleTimeString() + " " + message];
+}
+
+async function demoExecuteUpgrade(projectId: string, runId: string) {
+  const run = demoStore.upgradeRuns.find((r) => r.id === runId && r.project_id === projectId);
+  if (!run) return;
+  const job = demoJobs.find((j) => j.id === run.job_id);
+  const ctl = demoControl(runId);
+  const stages = demoStages(run.strategy);
+  if (job) {
+    job.status = "running";
+    job.attempts = 1;
+    job.started_at = stamp();
+    demoJobLog(job, "info", "worker started staged rollout " + runId);
+  }
+  run.status = "running";
+  run.steps = stages.map((s) => ({ name: s.name, status: "pending", duration_ms: 0, message: "Pending", traffic_percent: s.traffic }));
+  demoRunLog(run, "worker started staged rollout");
+  const stepMs = 900;
+  const finishRollback = (reason: string) => {
+    run.status = "rolled_back";
+    run.awaiting_advance = false;
+    run.completed_at = stamp();
+    run.steps = run.steps.map((s) => (s.status === "completed" ? s : { ...s, status: s.status === "pending" ? "skipped" : "rolled_back" }));
+    run.steps.push({ name: "rollback", status: "rolled_back", duration_ms: 420, message: "Reverted project runtime to " + run.from_version });
+    demoRunLog(run, reason + "; rolled back to " + run.from_version);
+    const proj = demoStore.projects.find((p) => p.id === projectId);
+    if (proj) proj.platform_version = run.from_version;
+    if (job) {
+      job.status = "completed";
+      job.finished_at = stamp();
+      demoJobLog(job, "warn", "upgrade rolled back");
+    }
+  };
+  for (let idx = 0; idx < stages.length; idx++) {
+    const stage = stages[idx];
+    const prevGate = idx > 0 && stages[idx - 1].gate;
+    let waited = false;
+    for (;;) {
+      if (ctl.rollbackRequested) {
+        finishRollback("rollback requested before stage " + stage.name);
+        return;
+      }
+      const gateWait = prevGate && run.auto_advance === false;
+      if (ctl.pauseRequested || gateWait) {
+        if (ctl.advanceCredits > 0) {
+          ctl.advanceCredits--;
+          ctl.pauseRequested = false;
+          break;
+        }
+        if (run.status !== "paused") {
+          run.status = "paused";
+          run.awaiting_advance = gateWait && !ctl.pauseRequested;
+          if (idx > 0) run.steps[idx - 1] = { ...run.steps[idx - 1], status: gateWait ? "completed" : run.steps[idx - 1].status };
+          demoRunLog(
+            run,
+            (ctl.pauseRequested ? "paused by operator" : "waiting at gate " + stages[idx - 1].name + " (auto_advance=false)") +
+              "; next stage " + stage.name
+          );
+          waited = true;
+        }
+        await sleep(200);
+        continue;
+      }
+      break;
+    }
+    if (waited) demoRunLog(run, "resuming at stage " + stage.name);
+    run.status = "running";
+    run.awaiting_advance = false;
+    run.current_stage = stage.name;
+    run.steps[idx] = { ...run.steps[idx], status: "running", message: stage.message, started_at: stamp() };
+    await sleep(stepMs);
+    if (ctl.rollbackRequested) {
+      finishRollback("rollback requested during stage " + stage.name);
+      return;
+    }
+    run.steps[idx] = { ...run.steps[idx], status: "completed", duration_ms: stepMs, completed_at: stamp(), logs: [stage.message] };
+    run.traffic_percent = stage.traffic;
+    run.health = {
+      error_rate_pct: Number((0.05 + Math.random() * 0.2).toFixed(2)),
+      p95_latency_ms: 38 + Math.round(Math.random() * 14),
+      healthy: true,
+      sampled_at: stamp(),
+    };
+    demoRunLog(run, "stage " + stage.name + " completed (traffic " + stage.traffic + "%)");
+    demoJobLog(job, "info", "stage " + stage.name + " completed");
+  }
+  run.status = "completed";
+  run.current_stage = "completed";
+  run.traffic_percent = 100;
+  run.completed_at = stamp();
+  demoRunLog(run, "upgrade completed");
+  const proj = demoStore.projects.find((p) => p.id === projectId);
+  if (proj) proj.platform_version = run.to_version;
+  if (job) {
+    job.status = "completed";
+    job.finished_at = stamp();
+    demoJobLog(job, "info", "job completed");
+  }
+}
+
+function demoSigV4(bucketName: string, key: string, method: "GET" | "PUT"): string {
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const day = amzDate.slice(0, 8);
+  const hex = () => Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+  return (
+    "https://demo-cf-account-001.r2.cloudflarestorage.com/" + bucketName + "/" + key +
+    "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=" + encodeURIComponent("DEMOACCESSKEYID/" + day + "/auto/s3/aws4_request") +
+    "&X-Amz-Date=" + amzDate + "&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature=" + hex() +
+    "&x-amz-meta-method=" + method
+  );
+}
+
+
+// ---------------- Batch 4 demo state: webhooks, deliveries, logs, metrics ----------------
+
+function demoSlugify(s: string): string {
+  return s.toLowerCase().trim().replace(/\s+/g, "-").replace(/[^a-z0-9-]+/g, "").replace(/^-+|-+$/g, "");
+}
+
+const DEMO_EVENT_CATALOG = [
+  "deployment.*",
+  "upgrade.*",
+  "deployment.queued",
+  "deployment.ready",
+  "deployment.rolled_back",
+  "upgrade.started",
+  "upgrade.paused",
+  "upgrade.completed",
+  "upgrade.rolled_back",
+];
+
+const demoWebhooks: Webhook[] = [
+  {
+    id: "wh_demo_ci",
+    project_id: "prj_edge_01",
+    url: "https://hooks.example.com/eco/ci",
+    secret_hint: "whsec_…9f2a",
+    events: ["deployment.*", "upgrade.*"],
+    enabled: true,
+    description: "CI notifications",
+    created_at: new Date(Date.now() - 86400000 * 3).toISOString(),
+    updated_at: new Date(Date.now() - 86400000 * 3).toISOString(),
+  },
+];
+const demoWebhookSecrets = new Map<string, string>([["wh_demo_ci", "whsec_demo_ci_9f2a"]]);
+const demoDeliveries: WebhookDelivery[] = [];
+
+function demoSignature(secret: string, body: string): string {
+  // Demo-only deterministic digest (not cryptographic); live API uses HMAC-SHA256.
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  const s = secret + ":" + body;
+  for (let i = 0; i < s.length; i++) {
+    h1 = Math.imul(h1 ^ s.charCodeAt(i), 16777619) >>> 0;
+    h2 = Math.imul(h2 + s.charCodeAt(i) * (i + 7), 2246822519) >>> 0;
+  }
+  const hex = (n: number) => n.toString(16).padStart(8, "0");
+  return "sha256=" + (hex(h1) + hex(h2) + hex(h1 ^ h2) + hex(Math.imul(h1, h2) >>> 0)).repeat(2);
+}
+
+function demoMatches(subs: string[], event: string): boolean {
+  return subs.some((s) => s === "*" || s === event || (s.endsWith(".*") && event.startsWith(s.slice(0, -1))));
+}
+
+function demoDeliver(wh: Webhook, event: string, data: Record<string, unknown>): WebhookDelivery {
+  const id = uid("whd");
+  const now = stamp();
+  const payload = { id, type: event, project_id: wh.project_id, webhook_id: wh.id, created_at: now, api_version: "2026-12-01", data };
+  const local = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(wh.url);
+  const d: WebhookDelivery = {
+    id,
+    webhook_id: wh.id,
+    project_id: wh.project_id,
+    event_type: event,
+    payload,
+    status: local ? "delivered" : "stubbed",
+    response_code: 200,
+    attempts: 1,
+    signature: demoSignature(demoWebhookSecrets.get(wh.id) || "whsec_demo", JSON.stringify(payload)),
+    mode: local ? "local" : "stub",
+    duration_ms: local ? 14 : 1,
+    created_at: now,
+    delivered_at: now,
+  };
+  demoDeliveries.push(d);
+  demoPushLog(wh.project_id, "info", "webhooks", "webhook delivery " + event + " for " + wh.url + " -> " + d.status);
+  return { ...d };
+}
+
+function demoEmit(projectId: string, event: string, data: Record<string, unknown>) {
+  for (const wh of demoWebhooks) {
+    if (wh.project_id === projectId && wh.enabled && demoMatches(wh.events, event)) demoDeliver(wh, event, data);
+  }
+}
+
+function demoLSN(): string {
+  const off = 0x01000000 + Math.floor((Date.now() - Date.UTC(2026, 0, 1)) * 16);
+  return Math.floor(off / 2 ** 32).toString(16).toUpperCase() + "/" + (off % 2 ** 32).toString(16).toUpperCase();
+}
+
+const demoLogs: LogEntry[] = [];
+const demoSeededLogs = new Set<string>();
+let demoLogSeq = 0;
+
+function demoPushLog(projectId: string, level: LogLevel, component: string, message: string, fields?: Record<string, unknown>) {
+  demoLogs.push({
+    id: "log_demo_" + (++demoLogSeq).toString(16),
+    timestamp: new Date().toISOString(),
+    level,
+    component,
+    project_id: projectId,
+    request_id: "req_" + Math.random().toString(16).slice(2, 10),
+    message,
+    fields,
+  });
+  if (demoLogs.length > 2000) demoLogs.splice(0, demoLogs.length - 2000);
+}
+
+function demoSeedLogs(projectId: string) {
+  if (demoSeededLogs.has(projectId)) return;
+  demoSeededLogs.add(projectId);
+  const samples: [LogLevel, string, string][] = [
+    ["info", "http", "GET /api/v1/projects/" + projectId + " -> 200"],
+    ["info", "deployments", "deployment dep_demo queued (cloudflare-workers, main)"],
+    ["info", "jobs", "job running: deployment.build (attempt 1)"],
+    ["info", "deployments", "deployment dep_demo ready at https://demo.eco.workers.dev"],
+    ["info", "jobs", "job completed: deployment.build"],
+    ["info", "databases", "database commerce-primary is running"],
+    ["warn", "http", "GET /api/v1/projects/" + projectId + "/missing -> 404"],
+    ["info", "upgrades", "upgrade.started: run upg_demo (canary 2.4.0 -> 2.5.0, stage queued, traffic 0%)"],
+    ["warn", "upgrades", "upgrade.paused: run upg_demo (canary, stage canary_10, traffic 10%)"],
+    ["info", "webhooks", "webhook delivery deployment.ready for https://hooks.example.com/eco/ci -> stubbed"],
+  ];
+  const base = Date.now() - samples.length * 45000;
+  samples.forEach(([level, component, message], i) => {
+    demoLogs.push({
+      id: "log_seed_" + projectId + "_" + i,
+      timestamp: new Date(base + i * 45000).toISOString(),
+      level,
+      component,
+      project_id: projectId,
+      request_id: "req_seed" + i,
+      message,
+      fields: { demo: true },
+    });
+  });
+}
+
+function demoLogQueryString(q: LogQuery): string {
+  const p = new URLSearchParams();
+  if (q.level) p.set("level", q.level);
+  if (q.component) p.set("component", q.component);
+  if (q.q) p.set("q", q.q);
+  if (q.limit) p.set("limit", String(q.limit));
+  if (q.since) p.set("since", q.since);
+  const s = p.toString();
+  return s ? "?" + s : "";
+}
+
+function demoQueryLogs(src: LogEntry[], q: LogQuery, projectId?: string): LogsResponse {
+  const rank: Record<string, number> = { info: 1, warn: 2, error: 3 };
+  const limit = q.limit && q.limit > 0 ? q.limit : 100;
+  const level = (q.level || "").replace(/^=/, "");
+  const out = [...src]
+    .reverse()
+    .filter((l) => !level || (rank[l.level] || 1) >= (rank[level] || 1))
+    .filter((l) => !q.component || l.component === q.component)
+    .filter((l) => !q.q || l.message.toLowerCase().includes(q.q.toLowerCase()) || l.component.includes(q.q.toLowerCase()))
+    .slice(0, limit);
+  const by_level = { info: 0, warn: 0, error: 0 } as Record<LogLevel, number>;
+  out.forEach((l) => (by_level[l.level] += 1));
+  return {
+    logs: out,
+    count: out.length,
+    by_level,
+    components: Array.from(new Set(src.map((l) => l.component))).sort(),
+    buffered: src.length,
+    capacity: 2000,
+    project_id: projectId,
+  };
+}
+
+const demoStartedAt = Date.now();
+
+function demoMetrics(): MetricsSnapshot {
+  const deployments = demoStore.deployments.length;
+  const total = 180 + demoLogs.length * 3;
+  const jobsDone = demoJobs.filter((j) => j.status === "completed").length;
+  return {
+    generated_at: new Date().toISOString(),
+    http: {
+      total,
+      by_status_class: { "2xx": total - 6, "4xx": 5, "5xx": 1 },
+      routes: [
+        { method: "GET", route: "/api/v1/projects/{projectId}/deployments", status_class: "2xx", count: 40 + deployments, avg_ms: 3.2 },
+        { method: "GET", route: "/api/v1/projects/{projectId}/logs", status_class: "2xx", count: 22, avg_ms: 1.8 },
+        { method: "POST", route: "/api/v1/projects/{projectId}/deployments", status_class: "2xx", count: deployments, avg_ms: 6.4 },
+      ],
+    },
+    latency: { count: total, avg_ms: 3.9, p50_ms: 2.4, p95_ms: 11.7, max_ms: 48.2 },
+    jobs_by_type: { "deployment.build": { completed: Math.max(jobsDone, deployments) } },
+    jobs_by_status: { completed: Math.max(jobsDone, deployments) },
+    upgrade_runs_by_status: { completed: 1 },
+    webhook_deliveries_by_status: demoDeliveries.reduce<Record<string, number>>((acc, d) => {
+      acc[d.status] = (acc[d.status] || 0) + 1;
+      return acc;
+    }, {}),
+    runtime: {
+      goroutines: 18,
+      heap_alloc_mb: 14.6,
+      heap_sys_mb: 32.1,
+      gc_cycles: 12,
+      go_version: "demo",
+      uptime_seconds: Math.round((Date.now() - demoStartedAt) / 1000),
+    },
+  };
+}
+
+
+// ---------- Batch 5 demo data: env vars & audit logs ----------
+const demoEnvVars: EnvVar[] = [
+  { id: "env_demo_01", project_id: "prj_edge_01", key: "DATABASE_URL", value: "postgres://eco_app:demo-secret@db.eco.internal:6432/edge_gateway", has_value: true, masked: true, key_version: "local-dev-v1", environment: "production", is_secret: true, description: "Pooled Postgres 17 connection string", created_by: "usr_owner_01", updated_by: "usr_owner_01", created_at: "2026-12-10T09:00:00Z", updated_at: "2026-12-10T09:00:00Z" },
+  { id: "env_demo_02", project_id: "prj_edge_01", key: "NEXT_PUBLIC_API_BASE", value: "https://api.acmecloud.dev", has_value: true, masked: false, key_version: "local-dev-v1", environment: "production", is_secret: false, description: "Public API origin", created_by: "usr_admin_02", updated_by: "usr_admin_02", created_at: "2026-12-11T09:00:00Z", updated_at: "2026-12-11T09:00:00Z" },
+  { id: "env_demo_03", project_id: "prj_edge_01", key: "LOG_LEVEL", value: "debug", has_value: true, masked: false, key_version: "local-dev-v1", environment: "preview", is_secret: false, description: "Verbose logging for previews", created_by: "usr_dev_03", updated_by: "usr_dev_03", created_at: "2026-12-12T09:00:00Z", updated_at: "2026-12-12T09:00:00Z" },
+  { id: "env_demo_04", project_id: "prj_edge_01", key: "STRIPE_WEBHOOK_SECRET", value: "whsec_demo_51Hxyz", has_value: true, masked: true, key_version: "local-dev-v1", environment: "development", is_secret: true, description: "", created_by: "usr_owner_01", updated_by: "usr_owner_01", created_at: "2026-12-13T09:00:00Z", updated_at: "2026-12-13T09:00:00Z" },
+  { id: "env_demo_05", project_id: "prj_pay_02", key: "LEDGER_SIGNING_KEY", value: "demo-ledger-signing-key", has_value: true, masked: true, key_version: "local-dev-v1", environment: "production", is_secret: true, description: "Ledger request signing", created_by: "usr_owner_01", updated_by: "usr_owner_01", created_at: "2026-12-13T09:00:00Z", updated_at: "2026-12-13T09:00:00Z" },
+];
+
+function demoEnvView(v: EnvVar): EnvVar {
+  if (v.is_secret) return { ...v, value: "••••••••", masked: true, has_value: true };
+  return { ...v, masked: false };
+}
+
+const demoAuditLogs: AuditLogEntry[] = [
+  { id: "aud_demo_01", org_id: "org_acme_01", project_id: "prj_edge_01", actor_id: "usr_admin_02", actor_user_id: "usr_admin_02", actor_email: "amara@acmecloud.dev", action: "deployment.created", resource_type: "deployment", resource_id: "dep_demo_01", summary: "deployment.created on deployment dep_demo_01", metadata: { target: "cloudflare-workers", branch: "main" }, request_id: "req_demo01", created_at: "2026-12-17T08:12:00Z" },
+  { id: "aud_demo_02", org_id: "org_acme_01", project_id: "prj_edge_01", actor_id: "usr_owner_01", actor_user_id: "usr_owner_01", actor_email: "gidion@acmecloud.dev", action: "env_var.created", resource_type: "env_var", resource_id: "env_demo_01", summary: "env_var.created: DATABASE_URL (production) by gidion@acmecloud.dev", metadata: { key: "DATABASE_URL", environment: "production", is_secret: true }, request_id: "req_demo02", created_at: "2026-12-16T09:00:00Z" },
+  { id: "aud_demo_03", org_id: "org_acme_01", actor_id: "usr_owner_01", actor_user_id: "usr_owner_01", actor_email: "gidion@acmecloud.dev", action: "member.role_updated", resource_type: "member", resource_id: "usr_dev_03", summary: "member.role_updated on member usr_dev_03", metadata: { from: "viewer", to: "developer" }, request_id: "req_demo03", created_at: "2026-12-15T14:30:00Z" },
+];
+
+function demoAudit(projectId: string, action: string, resourceType: string, resourceId: string, role: OrgRole, metadata: Record<string, unknown>) {
+  const u = DEMO_USERS[role];
+  const proj = demoStore.projects.find((p) => p.id === projectId);
+  const key = typeof metadata.key === "string" ? metadata.key : resourceId;
+  demoAuditLogs.unshift({
+    id: uid("aud"), org_id: proj?.org_id || "org_acme_01", project_id: projectId, actor_id: u.id, actor_user_id: u.id, actor_email: u.email,
+    action, resource_type: resourceType, resource_id: resourceId,
+    summary: action + ": " + key + (metadata.environment ? " (" + String(metadata.environment) + ")" : "") + " by " + u.email,
+    metadata, request_id: uid("req"), created_at: new Date().toISOString(),
+  });
+}
+
+function auditQueryString(q: AuditLogQuery): string {
+  const p = new URLSearchParams();
+  if (q.action) p.set("action", q.action);
+  if (q.resource_type) p.set("resource_type", q.resource_type);
+  if (q.actor) p.set("actor", q.actor);
+  if (q.limit) p.set("limit", String(q.limit));
+  const s = p.toString();
+  return s ? "?" + s : "";
+}
+
+function demoFilterAudit(src: AuditLogEntry[], q: AuditLogQuery): AuditLogEntry[] {
+  return src
+    .filter((l) => {
+      if (q.action) {
+        if (q.action.endsWith("*")) {
+          if (!l.action.startsWith(q.action.slice(0, -1))) return false;
+        } else if (l.action !== q.action) return false;
+      }
+      if (q.resource_type && l.resource_type !== q.resource_type) return false;
+      if (q.actor) {
+        const a = q.actor.toLowerCase();
+        if (!(l.actor_email || "").toLowerCase().includes(a) && !l.actor_id.toLowerCase().includes(a)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .slice(0, q.limit && q.limit > 0 ? q.limit : 100);
+}
+
+
+const DEMO_RELEASE_META: Record<string, { changelog: string[]; migrations: string[]; compat: string; deprecations: string[] }> = {
+  "2.4.0": {
+    changelog: ["R2 jurisdiction routing (auto / eu / fedramp) enforced at the binding layer", "PgBouncer transaction pooling enabled by default for new Postgres 17.2 instances", "Zero-downtime Worker binding updates during blue-green cutover"],
+    migrations: ["004_storage_r2: r2_buckets.jurisdiction column + index", "Runtime: R2 binding manifest v2 (backward compatible)"],
+    compat: "2026-08-01",
+    deprecations: [],
+  },
+  "2.5.0": {
+    changelog: ["Workers Smart Placement v2 reduces edge-to-database p95 latency by ~28%", "Automated pre-upgrade Postgres WAL snapshots", "Canary traffic shifting with operator gates (10% -> 50% -> 100%)"],
+    migrations: ["006_jobs_and_staged_rollouts: upgrade_runs rollout columns, jobs table", "Runtime: snapshot manifest records WAL LSN for rollback"],
+    compat: "2026-09-15",
+    deprecations: ["Manual snapshot step is deprecated; snapshots are now automatic"],
+  },
+  "3.0.0-canary.1": {
+    changelog: ["Native Cloudflare Hyperdrive SQL multiplexing", "Strict RBAC v2 with project-scoped roles", "Drops legacy v1 session token format"],
+    migrations: ["Contract-phase: remove legacy v1 token columns (irreversible after 24h window)", "Expand-phase: RBAC v2 role grants table", "Runtime: Hyperdrive connection string rewrite"],
+    compat: "2026-12-01",
+    deprecations: ["Legacy v1 token format removed; clients must re-authenticate", "Direct (unpooled) database connections from Workers are discouraged"],
+  },
+};
+
+function enrichDemoRelease(r: UpgradeRelease): UpgradeRelease {
+  const m = DEMO_RELEASE_META[r.version];
+  return {
+    ...r,
+    channel: r.channel === "canary" ? "candidate" : r.channel,
+    changelog: m ? m.changelog : [r.summary],
+    migrations_included: m ? m.migrations : [],
+    worker_compat_date: m ? m.compat : "2026-09-15",
+    min_from_version: r.min_compatible_version,
+    deprecation_notes: m ? m.deprecations : [],
+  };
+}
+
+export 
+// Batch 7 Demo Mode in-memory state
+const demoTokens: APIToken[] = [
+  {
+    id: "pat_demo_01",
+    user_id: "usr_owner_01",
+    org_id: "org_acme_01",
+    name: "github-actions-deploy",
+    token_prefix: "eco_pat_9f4e2a1b",
+    scopes: ["*"],
+    last_used_at: new Date(Date.now() - 3600_000).toISOString(),
+    created_at: new Date(Date.now() - 86400_000 * 5).toISOString(),
+  },
+];
+
+const demoBackups: Record<string, DatabaseBackup[]> = {
+  db_primary_01: [
+    {
+      id: "bkp_demo_01",
+      database_id: "db_primary_01",
+      project_id: "prj_edge_01",
+      label: "nightly-20261218",
+      status: "completed",
+      size_mb: 142.8,
+      wal_lsn: "0/1A4F8C20",
+      backup_type: "scheduled",
+      created_by: "usr_owner_01",
+      created_at: new Date(Date.now() - 3600_000 * 6).toISOString(),
+      completed_at: new Date(Date.now() - 3600_000 * 6 + 4000).toISOString(),
+    },
+  ],
+};
+
+const demoGitConns: Record<string, { conn: GitConnection; secret: string }> = {
+  prj_edge_01: {
+    conn: {
+      id: "git_demo_01",
+      project_id: "prj_edge_01",
+      provider: "github",
+      repo_owner: "acme-cloud",
+      repo_name: "edge-commerce-api",
+      default_branch: "main",
+      webhook_secret_prefix: "whsec_git_4d…",
+      auto_deploy: true,
+      pr_previews: true,
+      last_sync_at: new Date(Date.now() - 1800_000).toISOString(),
+      created_at: new Date(Date.now() - 86400_000 * 3).toISOString(),
+      updated_at: new Date(Date.now() - 1800_000).toISOString(),
+    },
+    secret: "whsec_git_4d8f2a9c0e1b3f5a7c9d",
+  },
+};
+
+const demoPreviews: Deployment[] = [
+  {
+    id: "dep_pr_42",
+    project_id: "prj_edge_01",
+    target: "cloudflare-pages",
+    environment: "preview",
+    branch: "feat/mpesa-checkout",
+    commit_sha: "a4f9c21",
+    commit_message: "PR #42: Add M-Pesa instant checkout flow",
+    preview_url: "https://pr-42-edge-commerce-api.pages.dev",
+    status: "ready",
+    created_by: "git:github",
+    created_at: new Date(Date.now() - 1800_000).toISOString(),
+    finished_at: new Date(Date.now() - 1785_000).toISOString(),
+    pr_number: 42,
+    is_preview: true,
+  },
+];
+
+
+// Batch 8 Demo Mode state (billing plans, org subscriptions, invoices, regions & residency policies)
+const demoPlans: BillingPlan[] = [
+  {
+    id: "free",
+    name: "Free",
+    monthly_base_cents: 0,
+    included_quotas: { "deployment.triggered": 50, "deployment.preview_created": 10, "db.provisioned": 2, "db.backup_created": 5, "r2.bucket_created": 3, "r2.presign_put": 1000, "webhook.delivered": 500 },
+    overage_rates: { "deployment.triggered": 5, "deployment.preview_created": 3, "db.provisioned": 250, "db.backup_created": 15, "r2.bucket_created": 50, "r2.presign_put": 1, "webhook.delivered": 1 },
+    features: ["Up to 2 Postgres databases", "50 deployments & 10 PR previews / month", "Global Cloudflare Edge", "Community support"],
+    is_public: true,
+    created_at: "2026-12-01T00:00:00Z",
+  },
+  {
+    id: "pro",
+    name: "Pro",
+    monthly_base_cents: 2900,
+    included_quotas: { "deployment.triggered": 500, "deployment.preview_created": 150, "db.provisioned": 10, "db.backup_created": 50, "r2.bucket_created": 25, "r2.presign_put": 50000, "webhook.delivered": 25000 },
+    overage_rates: { "deployment.triggered": 3, "deployment.preview_created": 2, "db.provisioned": 150, "db.backup_created": 10, "r2.bucket_created": 25, "r2.presign_put": 0.5, "webhook.delivered": 0.5 },
+    features: ["10 Postgres databases + PITR backups", "500 deployments & 150 PR previews / month", "Regional data residency policies", "Audit logs & priority support"],
+    is_public: true,
+    created_at: "2026-12-01T00:00:00Z",
+  },
+  {
+    id: "enterprise",
+    name: "Enterprise",
+    monthly_base_cents: 29900,
+    included_quotas: { "deployment.triggered": 5000, "deployment.preview_created": 1500, "db.provisioned": 100, "db.backup_created": 500, "r2.bucket_created": 250, "r2.presign_put": 1000000, "webhook.delivered": 500000 },
+    overage_rates: { "deployment.triggered": 1, "deployment.preview_created": 1, "db.provisioned": 75, "db.backup_created": 5, "r2.bucket_created": 10, "r2.presign_put": 0.2, "webhook.delivered": 0.2 },
+    features: ["100 Postgres databases + dedicated hybrid cells", "5,000 deployments & 1,500 PR previews / month", "Strict EU/US/AF/APAC residency enforcement", "Dedicated SLA, BYOC control plane & key rotation"],
+    is_public: true,
+    created_at: "2026-12-01T00:00:00Z",
+  },
+];
+
+const demoRegions: Region[] = [
+  { code: "global-edge", display_name: "Global Edge (Cloudflare)", provider: "cloudflare", jurisdiction: "GLOBAL", capabilities: ["workers", "pages", "r2"], status: "active", latency_tier: "ultra-low", created_at: "2026-12-01T00:00:00Z" },
+  { code: "us-east", display_name: "US East (Ashburn / IAD)", provider: "cloudflare", jurisdiction: "US", capabilities: ["workers", "r2", "postgres"], status: "active", latency_tier: "low", created_at: "2026-12-01T00:00:00Z" },
+  { code: "eu-west", display_name: "EU West (Frankfurt / FRA)", provider: "cloudflare", jurisdiction: "EU", capabilities: ["workers", "r2", "postgres"], status: "active", latency_tier: "low", created_at: "2026-12-01T00:00:00Z" },
+  { code: "af-south", display_name: "Africa South (Johannesburg / JNB)", provider: "hybrid", jurisdiction: "AF", capabilities: ["workers", "r2", "postgres"], status: "active", latency_tier: "standard", created_at: "2026-12-01T00:00:00Z" },
+  { code: "ap-south", display_name: "Asia Pacific South (Singapore / SIN)", provider: "hybrid", jurisdiction: "APAC", capabilities: ["workers", "r2", "postgres"], status: "active", latency_tier: "standard", created_at: "2026-12-01T00:00:00Z" },
+];
+
+const demoOrgPlanMap: Record<string, { plan_id: string; billing_email: string }> = {
+  org_acme_01: { plan_id: "enterprise", billing_email: "billing@acmecloud.dev" },
+};
+const demoInvoices: Invoice[] = [];
+const demoProjectRegionPolicy: Record<string, { primary_region: string; data_residency: DataResidency }> = {
+  prj_edge_01: { primary_region: "global-edge", data_residency: "any" },
+  prj_pay_02: { primary_region: "eu-west", data_residency: "eu" },
+};
+
+class EcoApiClient {
+  private token = "";
+  private demoMode = true;
+  private activeRole: OrgRole = "owner";
+
+  setMode(demoMode: boolean) { this.demoMode = demoMode; }
+  isDemoMode(): boolean { return this.demoMode; }
+  setToken(token: string) { this.token = token; }
+  getToken(): string { return this.token || readStoredToken(); }
+
+  async me(): Promise<AuthSessionResponse> {
+    if (this.demoMode) {
+      const user = readStoredUser() || DEMO_USERS[this.activeRole];
+      const role = (Object.entries(DEMO_USERS).find(([, u]) => u.email === user.email)?.[0] as OrgRole) || this.activeRole;
+      return { token: "demo_jwt_" + role, user, memberships: [{ org_id: "org_acme_01", org_name: "Acme Cloud", org_slug: "acme-cloud", role, joined_at: user.created_at }] };
+    }
+    return this.request<AuthSessionResponse>("/api/v1/auth/me");
+  }
+  setActiveRole(role: OrgRole) { this.activeRole = role; }
+
+  async checkHealth(): Promise<{ online: boolean; backend: string }> {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 1500);
+      const res = await fetch(API_BASE_URL + "/healthz", { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!res.ok) return { online: false, backend: "demo" };
+      const data = await res.json();
+      return { online: true, backend: data.backend || "live" };
+    } catch {
+      return { online: false, backend: "demo" };
+    }
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}, retries = 1): Promise<T> {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+          ...(init.headers as Record<string, string> | undefined),
+        };
+        const bearer = this.token || readStoredToken();
+        if (bearer && !bearer.startsWith("demo_jwt_")) headers["Authorization"] = "Bearer " + bearer;
+        const res = await fetch(API_BASE_URL + path, { ...init, headers });
+        const text = await res.text();
+        const json = text ? JSON.parse(text) : {};
+        if (!res.ok) {
+          if (res.status === 401 && !path.startsWith("/api/v1/auth/login")) {
+            clearStoredSession();
+            this.token = "";
+            emitUnauthorized();
+          }
+          const env = json as ApiErrorEnvelope;
+          throw new ApiClientError(
+            res.status,
+            env?.error?.code || "api_error",
+            env?.error?.message || "Request failed with status " + res.status,
+            env?.error?.request_id,
+            env?.error?.details
+          );
+        }
+        return json as T;
+      } catch (err) {
+        if (err instanceof ApiClientError && err.status < 500) throw err;
+        lastErr = err;
+        if (attempt < retries) await sleep(250 * (attempt + 1));
+      }
+    }
+    throw lastErr instanceof ApiClientError
+      ? lastErr
+      : new ApiClientError(0, "network_error", "Could not reach ECO Control Plane API. Retry or use Demo Mode.");
+  }
+
+  async login(
+    email: string,
+    name?: string,
+    opts?: { password?: string; mfa_code?: string; sso_assertion?: string }
+  ): Promise<AuthSessionResponse> {
+    if (this.demoMode) {
+      const matched = Object.entries(DEMO_USERS).find(([, u]) => u.email === email);
+      const role = (matched?.[0] as OrgRole) || this.activeRole;
+      const user = matched?.[1] || DEMO_USERS[role];
+      this.activeRole = role;
+      return {
+        token: "demo_jwt_" + role,
+        user,
+        memberships: [{ org_id: "org_acme_01", org_name: "Acme Cloud", org_slug: "acme-cloud", role, joined_at: user.created_at }],
+      };
+    }
+    const res = await this.request<AuthSessionResponse>("/api/v1/auth/login", {
+      method: "POST",
+      body: JSON.stringify({
+        email,
+        name,
+        ...(opts?.password ? { password: opts.password } : {}),
+        ...(opts?.mfa_code ? { mfa_code: opts.mfa_code } : {}),
+        ...(opts?.sso_assertion ? { sso_assertion: opts.sso_assertion } : {}),
+      }),
+    });
+    this.token = res.token;
+    return res;
+  }
+
+  async listOrgs(): Promise<Organization[]> {
+    if (this.demoMode) return demoStore.orgs.map((o) => ({ ...o, role: this.activeRole }));
+    const res = await this.request<{ organizations: Organization[] }>("/api/v1/orgs");
+    return res.organizations;
+  }
+
+  async listProjects(orgId: string): Promise<Project[]> {
+    if (this.demoMode) return demoStore.projects.filter((p) => p.org_id === orgId);
+    const res = await this.request<{ projects: Project[] }>("/api/v1/orgs/" + orgId + "/projects");
+    return res.projects;
+  }
+
+  async listDeployments(projectId: string): Promise<Deployment[]> {
+    if (this.demoMode) return demoStore.deployments.filter((d) => d.project_id === projectId);
+    const res = await this.request<{ deployments: Deployment[] }>("/api/v1/projects/" + projectId + "/deployments");
+    return res.deployments;
+  }
+
+  async createDeployment(projectId: string, input: { target: "cloudflare-workers" | "cloudflare-pages"; environment: "production" | "preview"; branch: string; commit_message: string }): Promise<Deployment> {
+    if (this.demoMode) {
+      await sleep(220);
+      assertDemoRole(this.activeRole, "developer");
+      const proj = demoStore.projects.find((p) => p.id === projectId);
+      const sha = Math.random().toString(16).slice(2, 9);
+      const now = new Date().toISOString();
+      const safeBranch = (input.branch || "main").replaceAll("/", "-");
+      const dep: Deployment = {
+        id: uid("dep"),
+        project_id: projectId,
+        target: input.target,
+        environment: input.environment,
+        branch: input.branch || "main",
+        commit_sha: sha,
+        commit_message: input.commit_message || "Manual deployment from ECO Console",
+        preview_url:
+          input.target === "cloudflare-pages"
+            ? "https://" + safeBranch + "." + (proj?.slug || "app") + ".pages.dev"
+            : "https://" + (proj?.slug || "app") + ".eco.workers.dev",
+        status: "ready",
+        created_by: DEMO_USERS[this.activeRole].id,
+        created_at: now,
+        finished_at: now,
+      };
+      demoStore.deployments.unshift(dep);
+      demoRecordUsage(projectId, "deployment.triggered");
+      dep.status = "queued";
+      demoPushLog(projectId, "info", "deployments", "deployment " + dep.id + " queued (" + dep.target + ", " + dep.branch + ")");
+      demoEmit(projectId, "deployment.queued", { deployment_id: dep.id, status: "queued", branch: dep.branch, preview_url: dep.preview_url });
+      dep.finished_at = undefined;
+      const job = demoCreateJob(projectId, "eco.jobs.deployments", "deployment.build", dep.id);
+      const resId = dep.id;
+      setTimeout(() => {
+        job.status = "running";
+        job.attempts = 1;
+        job.started_at = stamp();
+        demoJobLog(job, "info", "worker picked up job");
+      }, 600);
+      setTimeout(() => {
+        const d = demoStore.deployments.find((x) => x.id === resId);
+        if (d && d.status !== "rolled_back") {
+          d.status = "ready";
+          d.finished_at = stamp();
+          demoPushLog(projectId, "info", "deployments", "deployment " + d.id + " ready at " + d.preview_url);
+          demoEmit(projectId, "deployment.ready", { deployment_id: d.id, status: "ready", branch: d.branch, preview_url: d.preview_url });
+        }
+        job.status = "completed";
+        job.finished_at = stamp();
+        demoJobLog(job, "info", "job completed");
+      }, 2400);
+      return { ...dep, job_id: job.id } as Deployment;
+    }
+    return this.request<Deployment>("/api/v1/projects/" + projectId + "/deployments", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }, 0);
+  }
+
+  async rollbackDeployment(projectId: string, deploymentId: string): Promise<Deployment> {
+    if (this.demoMode) {
+      await sleep(180);
+      assertDemoRole(this.activeRole, "developer");
+      const dep = demoStore.deployments.find((d) => d.id === deploymentId && d.project_id === projectId);
+      if (!dep) throw new ApiClientError(404, "deployment_not_found", "Deployment not found");
+      dep.status = "rolled_back";
+      dep.finished_at = new Date().toISOString();
+      demoPushLog(projectId, "warn", "deployments", "deployment " + dep.id + " rolled back");
+      demoEmit(projectId, "deployment.rolled_back", { deployment_id: dep.id, status: "rolled_back" });
+      return { ...dep };
+    }
+    return this.request<Deployment>("/api/v1/projects/" + projectId + "/deployments/" + deploymentId + "/rollback", { method: "POST" }, 0);
+  }
+
+  async listBuckets(projectId: string): Promise<R2Bucket[]> {
+    if (this.demoMode) return demoStore.buckets.filter((b) => b.project_id === projectId);
+    const res = await this.request<{ buckets: R2Bucket[] }>("/api/v1/projects/" + projectId + "/storage/buckets");
+    return res.buckets;
+  }
+
+  async createBucket(projectId: string, input: { name: string; jurisdiction: R2Jurisdiction; public_access: boolean; custom_domain?: string }): Promise<R2Bucket> {
+    if (this.demoMode) {
+      await sleep(200);
+      assertDemoRole(this.activeRole, "admin");
+      if (demoStore.buckets.some((b) => b.project_id === projectId && b.name === input.name)) {
+        throw new ApiClientError(409, "bucket_exists", "An R2 bucket with that name already exists in this project.");
+      }
+      const bucket: R2Bucket = {
+        id: uid("bkt"),
+        project_id: projectId,
+        name: input.name,
+        jurisdiction: input.jurisdiction,
+        public_access: input.public_access,
+        custom_domain: input.custom_domain || "",
+        object_count: 0,
+        total_size_bytes: 0,
+        created_at: new Date().toISOString(),
+      };
+      demoStore.buckets.push(bucket);
+      demoRecordUsage(projectId, "r2.bucket_created");
+      return bucket;
+    }
+    return this.request<R2Bucket>("/api/v1/projects/" + projectId + "/storage/buckets", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }, 0);
+  }
+
+  async deleteBucket(projectId: string, bucketId: string): Promise<void> {
+    if (this.demoMode) {
+      await sleep(160);
+      assertDemoRole(this.activeRole, "admin");
+      demoStore.buckets = demoStore.buckets.filter((b) => !(b.project_id === projectId && b.id === bucketId));
+      demoStore.objects = demoStore.objects.filter((o) => o.bucket_id !== bucketId);
+      return;
+    }
+    await this.request("/api/v1/projects/" + projectId + "/storage/buckets/" + bucketId, { method: "DELETE" }, 0);
+  }
+
+  async listObjects(projectId: string, bucketId: string): Promise<{ bucket: R2Bucket; objects: R2Object[] }> {
+    if (this.demoMode) {
+      const bucket = demoStore.buckets.find((b) => b.id === bucketId && b.project_id === projectId);
+      if (!bucket) throw new ApiClientError(404, "bucket_not_found", "Bucket not found");
+      return { bucket: { ...bucket }, objects: demoStore.objects.filter((o) => o.bucket_id === bucketId) };
+    }
+    return this.request<{ bucket: R2Bucket; objects: R2Object[] }>("/api/v1/projects/" + projectId + "/storage/buckets/" + bucketId + "/objects");
+  }
+
+  async presignObject(projectId: string, bucketId: string, input: { object_key: string; content_type: string; size_bytes: number }): Promise<PresignResponse> {
+    if (this.demoMode) {
+      await sleep(180);
+      assertDemoRole(this.activeRole, "developer");
+      const bucket = demoStore.buckets.find((b) => b.id === bucketId && b.project_id === projectId);
+      if (!bucket) throw new ApiClientError(404, "bucket_not_found", "Bucket not found");
+      const obj: R2Object = {
+        id: uid("obj"),
+        bucket_id: bucketId,
+        object_key: input.object_key,
+        content_type: input.content_type || "application/octet-stream",
+        size_bytes: input.size_bytes || 4096,
+        etag: '"' + Math.random().toString(16).slice(2, 12) + '"',
+        uploaded_by: DEMO_USERS[this.activeRole].id,
+        uploaded_at: new Date().toISOString(),
+      };
+      demoStore.objects = demoStore.objects.filter((o) => !(o.bucket_id === bucketId && o.object_key === input.object_key));
+      demoStore.objects.push(obj);
+      demoRecordUsage(projectId, "r2.presign_put");
+      const bObjs = demoStore.objects.filter((o) => o.bucket_id === bucketId);
+      bucket.object_count = bObjs.length;
+      bucket.total_size_bytes = bObjs.reduce((s, o) => s + o.size_bytes, 0);
+      return {
+        upload_url: "https://demo-cf-account-001.r2.cloudflarestorage.com/" + bucket.name + "/" + input.object_key + "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=900&X-Amz-Signature=" + uid("sig"),
+        method: "PUT",
+        expires_at: new Date(Date.now() + 15 * 60000).toISOString(),
+        object: obj,
+      };
+    }
+    return this.request<PresignResponse>("/api/v1/projects/" + projectId + "/storage/buckets/" + bucketId + "/objects/presign", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }, 0);
+  }
+
+  async deleteObject(projectId: string, bucketId: string, objectKey: string): Promise<void> {
+    if (this.demoMode) {
+      await sleep(150);
+      assertDemoRole(this.activeRole, "developer");
+      demoStore.objects = demoStore.objects.filter((o) => !(o.bucket_id === bucketId && o.object_key === objectKey));
+      const bucket = demoStore.buckets.find((b) => b.id === bucketId);
+      if (bucket) {
+        const bObjs = demoStore.objects.filter((o) => o.bucket_id === bucketId);
+        bucket.object_count = bObjs.length;
+        bucket.total_size_bytes = bObjs.reduce((s, o) => s + o.size_bytes, 0);
+      }
+      return;
+    }
+    await this.request("/api/v1/projects/" + projectId + "/storage/buckets/" + bucketId + "/objects/" + encodeURIComponent(objectKey), { method: "DELETE" }, 0);
+  }
+
+  async listDatabases(projectId: string): Promise<DatabaseInstance[]> {
+    if (this.demoMode) return demoStore.databases.filter((d) => d.project_id === projectId);
+    const res = await this.request<{ databases: DatabaseInstance[] }>("/api/v1/projects/" + projectId + "/databases");
+    return res.databases;
+  }
+
+  async createDatabase(projectId: string, input: { name: string; tier: DatabaseTier; region: string; pooling_enabled: boolean }): Promise<DatabaseInstance> {
+    if (this.demoMode) {
+      await sleep(240);
+      assertDemoRole(this.activeRole, "admin");
+      const storageMap: Record<DatabaseTier, number> = { nano: 10, micro: 20, small: 50, medium: 100 };
+      const port = input.pooling_enabled ? 6432 : 5432;
+      const secret = uid("ecopg");
+      const uri = "postgres://eco_app:" + secret + "@" + input.name + ".db.eco-upgradable.internal:" + port + "/" + input.name.replaceAll("-", "_") + "?sslmode=require";
+      const db: DatabaseInstance = {
+        id: uid("db"),
+        project_id: projectId,
+        name: input.name,
+        engine: "postgres",
+        version: "17.2",
+        tier: input.tier,
+        region: input.region,
+        status: "running",
+        pooling_enabled: input.pooling_enabled,
+        storage_gb: storageMap[input.tier],
+        connection_uri: uri,
+        masked_uri: uri.replace(secret, "••••••••"),
+        created_at: new Date().toISOString(),
+      };
+      demoStore.databases.push(db);
+      demoRecordUsage(projectId, "db.provisioned");
+      db.status = "provisioning";
+      const job = demoCreateJob(projectId, "eco.jobs.databases", "database.provision", db.id);
+      const resId = db.id;
+      setTimeout(() => {
+        job.status = "running";
+        job.attempts = 1;
+        job.started_at = stamp();
+        demoJobLog(job, "info", "worker picked up job");
+      }, 600);
+      setTimeout(() => {
+        const d = demoStore.databases.find((x) => x.id === resId);
+        if (d) d.status = "running";
+        job.status = "completed";
+        job.finished_at = stamp();
+        demoJobLog(job, "info", "job completed");
+      }, 2400);
+      return { ...db, job_id: job.id } as DatabaseInstance;
+    }
+    return this.request<DatabaseInstance>("/api/v1/projects/" + projectId + "/databases", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }, 0);
+  }
+
+  async pauseDatabase(projectId: string, dbId: string): Promise<DatabaseInstance> {
+    if (this.demoMode) {
+      await sleep(160);
+      assertDemoRole(this.activeRole, "admin");
+      const db = demoStore.databases.find((d) => d.id === dbId && d.project_id === projectId);
+      if (!db) throw new ApiClientError(404, "database_not_found", "Database not found");
+      if (db.status !== "running" && db.status !== "ready") {
+        throw new ApiClientError(409, "invalid_database_state", 'cannot pause database in status "' + db.status + '"' + (db.status === "paused" ? ": database is already paused" : ""));
+      }
+      db.status = "pausing";
+      demoPushLog(projectId, "info", "databases", "database " + db.name + " -> pausing");
+      const pid = db.id;
+      setTimeout(() => {
+        const d = demoStore.databases.find((x) => x.id === pid);
+        if (d && d.status === "pausing") {
+          d.status = "paused";
+          d.paused_at = stamp();
+          d.wal_lsn = demoLSN();
+          demoPushLog(projectId, "info", "databases", "database " + d.name + " paused at LSN " + d.wal_lsn);
+        }
+      }, 1500);
+      return { ...db, job_id: uid("job") };
+    }
+    return this.request<DatabaseInstance>("/api/v1/projects/" + projectId + "/databases/" + dbId + "/pause", { method: "POST" }, 0);
+  }
+
+  async resumeDatabase(projectId: string, dbId: string): Promise<DatabaseInstance> {
+    if (this.demoMode) {
+      await sleep(160);
+      assertDemoRole(this.activeRole, "admin");
+      const db = demoStore.databases.find((d) => d.id === dbId && d.project_id === projectId);
+      if (!db) throw new ApiClientError(404, "database_not_found", "Database not found");
+      if (db.status !== "paused") {
+        throw new ApiClientError(409, "invalid_database_state", 'cannot resume database in status "' + db.status + '"' + (db.status === "running" ? ": database is already running" : ""));
+      }
+      db.status = "resuming";
+      demoPushLog(projectId, "info", "databases", "database " + db.name + " -> resuming");
+      const rid = db.id;
+      setTimeout(() => {
+        const d = demoStore.databases.find((x) => x.id === rid);
+        if (d && d.status === "resuming") {
+          d.status = "running";
+          d.resumed_at = stamp();
+          demoPushLog(projectId, "info", "databases", "database " + d.name + " resumed");
+        }
+      }, 1800);
+      return { ...db, job_id: uid("job") };
+    }
+    return this.request<DatabaseInstance>("/api/v1/projects/" + projectId + "/databases/" + dbId + "/resume", { method: "POST" }, 0);
+  }
+
+  async branchDatabase(projectId: string, dbId: string, name: string, pointInTime?: string): Promise<DatabaseInstance> {
+    if (this.demoMode) {
+      await sleep(220);
+      assertDemoRole(this.activeRole, "developer");
+      const parent = demoStore.databases.find((d) => d.id === dbId && d.project_id === projectId);
+      if (!parent) throw new ApiClientError(404, "database_not_found", "Source database not found");
+      if (parent.status !== "running" && parent.status !== "ready") {
+        throw new ApiClientError(409, "invalid_database_state", 'cannot branch database in status "' + parent.status + '": branches can only be created from a running database');
+      }
+      if (demoStore.databases.some((d) => d.project_id === projectId && d.name === name)) {
+        throw new ApiClientError(409, "database_exists", "A database instance with that branch name already exists");
+      }
+      const secret = uid("ecopg");
+      const uri = "postgres://eco_app:" + secret + "@" + name + ".db.eco-upgradable.internal:6432/" + name.replaceAll("-", "_") + "?sslmode=require";
+      const branch: DatabaseInstance = {
+        ...parent,
+        id: uid("db"),
+        name,
+        status: "running",
+        parent_db_id: parent.id,
+        parent_id: parent.id,
+        branch_name: name,
+        branch_point_lsn: demoLSN(),
+        branch_point_in_time: pointInTime || stamp(),
+        paused_at: undefined,
+        resumed_at: undefined,
+        connection_uri: uri,
+        masked_uri: uri.replace(secret, "••••••••"),
+        created_at: new Date().toISOString(),
+      };
+      demoStore.databases.push(branch);
+      demoRecordUsage(projectId, "db.branched");
+      branch.status = "branching";
+      const job = demoCreateJob(projectId, "eco.jobs.databases", "database.branch", branch.id);
+      const resId = branch.id;
+      setTimeout(() => {
+        job.status = "running";
+        job.attempts = 1;
+        job.started_at = stamp();
+        demoJobLog(job, "info", "worker picked up job");
+      }, 600);
+      setTimeout(() => {
+        const d = demoStore.databases.find((x) => x.id === resId);
+        if (d) d.status = "running";
+        job.status = "completed";
+        job.finished_at = stamp();
+        demoJobLog(job, "info", "job completed");
+      }, 2400);
+      return { ...branch, job_id: job.id } as DatabaseInstance;
+    }
+    return this.request<DatabaseInstance>("/api/v1/projects/" + projectId + "/databases/" + dbId + "/branch", {
+      method: "POST",
+      body: JSON.stringify(pointInTime ? { branch_name: name, point_in_time: pointInTime } : { branch_name: name }),
+    }, 0);
+  }
+
+  async deleteDatabase(projectId: string, dbId: string): Promise<void> {
+    if (this.demoMode) {
+      await sleep(160);
+      assertDemoRole(this.activeRole, "admin");
+      demoStore.databases = demoStore.databases.filter((d) => !(d.id === dbId && d.project_id === projectId));
+      return;
+    }
+    await this.request("/api/v1/projects/" + projectId + "/databases/" + dbId, { method: "DELETE" }, 0);
+  }
+
+  async listUpgradeReleases(): Promise<UpgradeRelease[]> {
+    if (this.demoMode) return demoStore.releases.map((r) => enrichDemoRelease(r));
+    const res = await this.request<{ releases: UpgradeRelease[] }>("/api/v1/upgrades/releases");
+    return res.releases;
+  }
+
+  async listProjectUpgrades(projectId: string): Promise<ProjectUpgradesResponse> {
+    if (this.demoMode) {
+      const proj = demoStore.projects.find((p) => p.id === projectId);
+      return {
+        project_id: projectId,
+        current_version: proj?.platform_version || "2.4.0",
+        runs: demoStore.upgradeRuns.filter((r) => r.project_id === projectId),
+      };
+    }
+    return this.request<ProjectUpgradesResponse>("/api/v1/projects/" + projectId + "/upgrades");
+  }
+
+  async runUpgradePreflight(projectId: string, targetVersion: string): Promise<PreflightResult> {
+    if (this.demoMode) {
+      await sleep(260);
+      assertDemoRole(this.activeRole, "developer");
+      const proj = demoStore.projects.find((p) => p.id === projectId);
+      const rel = demoStore.releases.find((r) => r.version === targetVersion);
+      if (!proj || !rel) throw new ApiClientError(404, "release_not_found", "Release not found");
+      const compatible = proj.platform_version >= rel.min_compatible_version && proj.platform_version <= rel.version &&
+        !demoStore.upgradeRuns.some((r) => r.project_id === projectId && ["pending", "running", "paused"].includes(r.status)) &&
+        !demoStore.databases.some((d) => d.project_id === projectId && d.status !== "running");
+      const bucketCount = demoStore.buckets.filter((b) => b.project_id === projectId).length;
+      const dbCount = demoStore.databases.filter((d) => d.project_id === projectId).length;
+      const result: PreflightResult = {
+        project_id: projectId,
+        current_version: proj.platform_version,
+        target_version: targetVersion,
+        compatible,
+        checked_at: new Date().toISOString(),
+        checks: (() => {
+          const activeRun = demoStore.upgradeRuns.some((r) => r.project_id === projectId && ["pending", "running", "paused"].includes(r.status));
+          const dbs = demoStore.databases.filter((d) => d.project_id === projectId);
+          const unhealthy = dbs.filter((d) => d.status !== "running");
+          const noPool = dbs.filter((d) => !d.pooling_enabled);
+          const downgrade = proj.platform_version > rel.version;
+          const blocked = !compatible || downgrade;
+          return [
+            {
+              name: "version_path",
+              status: blocked ? "failed" : "passed",
+              severity: "blocker",
+              duration_ms: 3,
+              detail: blocked
+                ? downgrade
+                  ? "Downgrades are not supported (" + proj.platform_version + " -> " + targetVersion + ")"
+                  : "Project version " + proj.platform_version + " is below minimum compatible " + rel.min_compatible_version
+                : "Upgrade path " + proj.platform_version + " -> " + targetVersion + " is supported (min " + rel.min_compatible_version + ")",
+              remediation: blocked ? "Choose a newer release whose minimum compatible version is satisfied." : undefined,
+              evidence: { current: proj.platform_version, target: targetVersion, min_compatible: rel.min_compatible_version },
+            },
+            {
+              name: "schema_migrations",
+              status: "passed",
+              severity: "blocker",
+              duration_ms: 6,
+              detail: "Pending SQL migrations are expand-contract safe across " + dbCount + " Postgres 17 instance(s)",
+              evidence: { pending_migrations: 0, contract_phase: false },
+            },
+            {
+              name: "worker_runtime_compat",
+              status: rel.breaking ? "warning" : "passed",
+              severity: rel.breaking ? "warning" : "info",
+              duration_ms: 4,
+              detail: rel.breaking ? targetVersion + " includes breaking runtime changes" : "Workers compatibility_date and nodejs_compat flags verified",
+              remediation: rel.breaking ? "Test on a preview deployment and prefer a canary rollout with manual gates." : undefined,
+              evidence: { compatibility_date: "2026-12-01", nodejs_compat: true },
+            },
+            {
+              name: "r2_bindings",
+              status: bucketCount > 0 ? "passed" : "warning",
+              severity: bucketCount > 0 ? "info" : "warning",
+              duration_ms: 5,
+              detail: bucketCount > 0 ? "Verified " + bucketCount + " Cloudflare R2 bucket binding(s) and CORS policies" : "No R2 buckets bound to this project",
+              remediation: bucketCount > 0 ? undefined : "Create or bind an R2 bucket if the release depends on object storage.",
+              evidence: { buckets: bucketCount },
+            },
+            {
+              name: "database_health",
+              status: unhealthy.length > 0 ? "failed" : noPool.length > 0 ? "warning" : "passed",
+              severity: unhealthy.length > 0 ? "blocker" : noPool.length > 0 ? "warning" : "info",
+              duration_ms: 8,
+              detail:
+                unhealthy.length > 0
+                  ? unhealthy.length + " database instance(s) not ready (paused/provisioning)"
+                  : noPool.length > 0
+                    ? noPool.length + " instance(s) without connection pooling"
+                    : dbs.length + " Postgres 17 instance(s) ready with pooling enabled",
+              remediation: unhealthy.length > 0 ? "Resume paused databases and wait for provisioning to finish." : noPool.length > 0 ? "Enable connection pooling before upgrading." : undefined,
+              evidence: { total: dbs.length, not_ready: unhealthy.length, pooling_disabled: noPool.length },
+            },
+            {
+              name: "active_deployments",
+              status: activeRun ? "failed" : "passed",
+              severity: "blocker",
+              duration_ms: 2,
+              detail: activeRun ? "Another upgrade run is in progress" : "No conflicting deployment or upgrade run in progress",
+              remediation: activeRun ? "Wait for the active run to finish or roll it back." : undefined,
+            },
+            {
+              name: "rollback_snapshot",
+              status: "passed",
+              severity: "info",
+              duration_ms: 3,
+              detail: "Snapshot target ready; rollback window 7 days to " + proj.platform_version,
+              evidence: { rollback_window_hours: 168, target: proj.platform_version },
+            },
+          ] as PreflightResult["checks"];
+        })(),
+      };
+      const enrichedRel = enrichDemoRelease(rel);
+      result.checks = result.checks.map((c) => ({
+        ...c,
+        evidence: {
+          ...(c.evidence || {}),
+          current_version: proj.platform_version,
+          target_version: targetVersion,
+          pending_migrations: rel.breaking ? 3 : 1,
+          migrations_included: enrichedRel.migrations_included,
+          r2_buckets_checked: bucketCount,
+          db_instances_checked: dbCount,
+          active_deployments_count: demoStore.deployments.filter((d) => d.project_id === projectId && ["queued", "building"].includes(d.status)).length,
+          compat_date: enrichedRel.worker_compat_date,
+          snapshot_target: "snap_" + projectId + "_" + proj.platform_version.replace(/\./g, "_"),
+          estimated_downtime_ms: rel.breaking ? 4500 : 0,
+          release_channel: enrichedRel.channel,
+        },
+      }));
+      demoAudit(projectId, "upgrade.preflight", "upgrade_preflight", projectId, this.activeRole, { from: proj.platform_version, to: targetVersion, compatible: result.compatible });
+      return result;
+    }
+    return this.request<PreflightResult>("/api/v1/projects/" + projectId + "/upgrades/preflight", {
+      method: "POST",
+      body: JSON.stringify({ target_version: targetVersion }),
+    }, 0);
+  }
+
+  async applyUpgrade(projectId: string, targetVersion: string, strategy: UpgradeStrategy, autoAdvance = true): Promise<UpgradeRun> {
+    if (this.demoMode) {
+      await sleep(200);
+      assertDemoRole(this.activeRole, "admin");
+      const proj = demoStore.projects.find((p) => p.id === projectId);
+      if (!proj) throw new ApiClientError(404, "project_not_found", "Project not found");
+      if (demoStore.upgradeRuns.some((r) => r.project_id === projectId && ["pending", "running", "paused"].includes(r.status))) {
+        throw new ApiClientError(409, "upgrade_run_active", "Another upgrade run is already in progress for this project.");
+      }
+      const pre = await this.runUpgradePreflight(projectId, targetVersion);
+      if (!pre.compatible) {
+        throw new ApiClientError(422, "preflight_failed", "Preflight checks failed for " + targetVersion, undefined, pre);
+      }
+      const run: UpgradeRun = {
+        id: uid("upg"),
+        project_id: projectId,
+        from_version: proj.platform_version,
+        to_version: targetVersion,
+        strategy,
+        status: "pending",
+        initiated_by: DEMO_USERS[this.activeRole].id,
+        started_at: stamp(),
+        auto_advance: autoAdvance,
+        current_stage: "queued",
+        traffic_percent: 0,
+        awaiting_advance: false,
+        steps: demoStages(strategy).map((st) => ({ name: st.name, status: "pending", duration_ms: 0, message: "Pending", traffic_percent: st.traffic })),
+        logs: [new Date().toLocaleTimeString() + " run created and queued on eco.jobs.upgrades"],
+      };
+      const job = demoCreateJob(projectId, "eco.jobs.upgrades", "upgrade.apply", run.id);
+      run.job_id = job.id;
+      demoStore.upgradeRuns.unshift(run);
+      demoRecordUsage(projectId, "upgrade.applied");
+      void demoExecuteUpgrade(projectId, run.id);
+      return structuredClone(run);
+    }
+    return this.request<UpgradeRun>("/api/v1/projects/" + projectId + "/upgrades/apply", {
+      method: "POST",
+      body: JSON.stringify({ target_version: targetVersion, strategy, auto_advance: autoAdvance }),
+    }, 0);
+  }
+
+  async rollbackUpgrade(projectId: string, runId: string): Promise<UpgradeRun> {
+    if (this.demoMode) {
+      await sleep(160);
+      assertDemoRole(this.activeRole, "admin");
+      const run = demoStore.upgradeRuns.find((r) => r.id === runId && r.project_id === projectId);
+      if (!run) throw new ApiClientError(404, "upgrade_run_not_found", "Upgrade run not found");
+      if (run.status === "rolled_back") {
+        throw new ApiClientError(409, "already_rolled_back", "This upgrade run was already rolled back.");
+      }
+      if (run.status === "pending" || run.status === "running" || run.status === "paused") {
+        demoControl(runId).rollbackRequested = true;
+        demoRunLog(run, "rollback requested by operator");
+        await sleep(400);
+        return structuredClone(run);
+      }
+      run.status = "rolled_back";
+      run.traffic_percent = 0;
+      run.steps = [
+        ...run.steps,
+        { name: "rollback", status: "rolled_back", duration_ms: 580, message: "Reverted project runtime to " + run.from_version },
+      ];
+      demoRunLog(run, "rolled back to " + run.from_version);
+      const proj = demoStore.projects.find((p) => p.id === projectId);
+      if (proj) proj.platform_version = run.from_version;
+      return structuredClone(run);
+    }
+    return this.request<UpgradeRun>("/api/v1/projects/" + projectId + "/upgrades/" + runId + "/rollback", { method: "POST" }, 0);
+  }
+
+  // ---------------- Batch 2: background jobs ----------------
+
+  async listProjectJobs(projectId: string): Promise<ProjectJobsResponse> {
+    if (this.demoMode) {
+      return {
+        project_id: projectId,
+        bus: "demo",
+        subjects: ["eco.jobs.deployments", "eco.jobs.upgrades", "eco.jobs.databases"],
+        jobs: demoJobs.filter((j) => j.project_id === projectId).map((j) => ({ ...j, logs: [...j.logs] })),
+      };
+    }
+    return this.request<ProjectJobsResponse>("/api/v1/projects/" + projectId + "/jobs");
+  }
+
+  async getJob(jobId: string): Promise<Job> {
+    if (this.demoMode) {
+      const job = demoJobs.find((j) => j.id === jobId);
+      if (!job) throw new ApiClientError(404, "job_not_found", "Job not found");
+      return { ...job, logs: [...job.logs] };
+    }
+    return this.request<Job>("/api/v1/jobs/" + jobId);
+  }
+
+  // ---------------- Batch 2: R2 bucket configuration ----------------
+
+  async getBucketCORS(projectId: string, bucketId: string): Promise<R2CORSResponse> {
+    if (this.demoMode) {
+      const bucket = demoStore.buckets.find((b) => b.id === bucketId && b.project_id === projectId);
+      if (!bucket) throw new ApiClientError(404, "bucket_not_found", "Bucket not found");
+      if (!demoCors.has(bucketId)) {
+        demoCors.set(bucketId, [
+          { id: "default", allowed_origins: ["https://acmecloud.dev"], allowed_methods: ["GET", "PUT", "HEAD"], allowed_headers: ["*"], max_age_seconds: 3600 },
+        ]);
+      }
+      return { bucket_id: bucketId, bucket: bucket.name, rules: demoCors.get(bucketId) || [], r2_mode: "stub" };
+    }
+    return this.request<R2CORSResponse>("/api/v1/projects/" + projectId + "/storage/buckets/" + bucketId + "/cors");
+  }
+
+  async updateBucketCORS(projectId: string, bucketId: string, rules: R2CORSRule[]): Promise<R2CORSResponse> {
+    if (this.demoMode) {
+      await sleep(180);
+      assertDemoRole(this.activeRole, "admin");
+      const bucket = demoStore.buckets.find((b) => b.id === bucketId && b.project_id === projectId);
+      if (!bucket) throw new ApiClientError(404, "bucket_not_found", "Bucket not found");
+      const allowed = new Set(["GET", "PUT", "POST", "DELETE", "HEAD"]);
+      for (const rule of rules) {
+        if (!rule.allowed_origins.length) throw new ApiClientError(400, "invalid_cors", "Each CORS rule needs at least one allowed origin.");
+        if (!rule.allowed_methods.length || rule.allowed_methods.some((m) => !allowed.has(m.toUpperCase()))) {
+          throw new ApiClientError(400, "invalid_cors", "CORS methods must be one of GET, PUT, POST, DELETE, HEAD.");
+        }
+      }
+      const normalized = rules.map((r) => ({ ...r, allowed_methods: r.allowed_methods.map((m) => m.toUpperCase()) }));
+      demoCors.set(bucketId, normalized);
+      return { bucket_id: bucketId, bucket: bucket.name, rules: normalized, r2_mode: "stub" };
+    }
+    return this.request<R2CORSResponse>("/api/v1/projects/" + projectId + "/storage/buckets/" + bucketId + "/cors", {
+      method: "PUT",
+      body: JSON.stringify({ rules }),
+    }, 0);
+  }
+
+  async getBucketUsage(projectId: string, bucketId: string): Promise<R2BucketUsageResponse> {
+    if (this.demoMode) {
+      const bucket = demoStore.buckets.find((b) => b.id === bucketId && b.project_id === projectId);
+      if (!bucket) throw new ApiClientError(404, "bucket_not_found", "Bucket not found");
+      const objs = demoStore.objects.filter((o) => o.bucket_id === bucketId);
+      const payload = objs.reduce((sum, o) => sum + o.size_bytes, 0) || bucket.total_size_bytes;
+      const count = objs.length || bucket.object_count;
+      return {
+        bucket_id: bucketId,
+        jurisdiction: bucket.jurisdiction,
+        r2_mode: "stub",
+        public_access: {
+          r2_dev_enabled: bucket.public_access,
+          r2_dev_domain: bucket.public_access ? "pub-" + bucket.id.replace(/[^a-z0-9]/g, "") + ".r2.dev" : undefined,
+          custom_domains: bucket.custom_domain ? [bucket.custom_domain] : [],
+        },
+        usage: {
+          bucket_name: bucket.name,
+          object_count: count,
+          payload_bytes: payload,
+          metadata_bytes: count * 256,
+          storage_class: "Standard",
+          class_a_ops_estimate: count * 2 + 12,
+          class_b_ops_estimate: count * 40 + 180,
+          measured_at: stamp(),
+        },
+      };
+    }
+    return this.request<R2BucketUsageResponse>("/api/v1/projects/" + projectId + "/storage/buckets/" + bucketId + "/usage");
+  }
+
+  async presignGetObject(projectId: string, bucketId: string, objectKey: string, expiresIn = 900): Promise<PresignGetResponse> {
+    if (this.demoMode) {
+      await sleep(140);
+      const bucket = demoStore.buckets.find((b) => b.id === bucketId && b.project_id === projectId);
+      if (!bucket) throw new ApiClientError(404, "bucket_not_found", "Bucket not found");
+      if (!demoStore.objects.some((o) => o.bucket_id === bucketId && o.object_key === objectKey)) {
+        throw new ApiClientError(404, "object_not_found", "R2 object not found");
+      }
+      demoRecordUsage(projectId, "r2.presign_get");
+      return {
+        download_url: demoSigV4(bucket.name, objectKey, "GET"),
+        method: "GET",
+        expires_at: new Date(Date.now() + expiresIn * 1000).toISOString(),
+        signed_headers: "host",
+        object_key: objectKey,
+        r2_mode: "stub",
+      };
+    }
+    return this.request<PresignGetResponse>("/api/v1/projects/" + projectId + "/storage/buckets/" + bucketId + "/objects/presign-get", {
+      method: "POST",
+      body: JSON.stringify({ object_key: objectKey, expires_in_seconds: expiresIn }),
+    }, 0);
+  }
+
+  // ---------------- Batch 2: staged upgrade controls ----------------
+
+  async getUpgradeRun(projectId: string, runId: string): Promise<UpgradeRun> {
+    if (this.demoMode) {
+      const run = demoStore.upgradeRuns.find((r) => r.id === runId && r.project_id === projectId);
+      if (!run) throw new ApiClientError(404, "upgrade_run_not_found", "Upgrade run not found");
+      return structuredClone(run);
+    }
+    return this.request<UpgradeRun>("/api/v1/projects/" + projectId + "/upgrades/" + runId);
+  }
+
+  async pauseUpgrade(projectId: string, runId: string): Promise<UpgradeRun> {
+    if (this.demoMode) {
+      await sleep(120);
+      assertDemoRole(this.activeRole, "admin");
+      const run = demoStore.upgradeRuns.find((r) => r.id === runId && r.project_id === projectId);
+      if (!run) throw new ApiClientError(404, "upgrade_run_not_found", "Upgrade run not found");
+      if (run.status !== "running" && run.status !== "pending") {
+        throw new ApiClientError(409, "invalid_run_state", "Only a running rollout can be paused (status: " + run.status + ").");
+      }
+      demoControl(runId).pauseRequested = true;
+      demoRunLog(run, "pause requested by operator");
+      return structuredClone(run);
+    }
+    return this.request<UpgradeRun>("/api/v1/projects/" + projectId + "/upgrades/" + runId + "/pause", { method: "POST" }, 0);
+  }
+
+  async advanceUpgrade(projectId: string, runId: string): Promise<UpgradeRun> {
+    if (this.demoMode) {
+      await sleep(120);
+      assertDemoRole(this.activeRole, "admin");
+      const run = demoStore.upgradeRuns.find((r) => r.id === runId && r.project_id === projectId);
+      if (!run) throw new ApiClientError(404, "upgrade_run_not_found", "Upgrade run not found");
+      if (run.status !== "paused") {
+        throw new ApiClientError(409, "invalid_run_state", "Only a paused rollout can be advanced (status: " + run.status + ").");
+      }
+      const c = demoControl(runId);
+      c.advanceCredits++;
+      demoRunLog(run, "advance requested by operator");
+      return structuredClone(run);
+    }
+    return this.request<UpgradeRun>("/api/v1/projects/" + projectId + "/upgrades/" + runId + "/advance", { method: "POST" }, 0);
+  }
+
+
+  // ---------------- Batch 3: usage metering & public access ----------------
+
+  async getProjectUsage(projectId: string, query: { meter?: string; limit?: number } = {}): Promise<ProjectUsageResponse> {
+    const limit = query.limit && query.limit > 0 ? query.limit : 25;
+    if (this.demoMode) {
+      let events = demoUsage.filter((e) => e.project_id === projectId);
+      const summary = demoSummarize("project", projectId);
+      if (query.meter) {
+        events = events.filter((e) => e.meter === query.meter);
+        summary.meters = summary.meters.filter((m) => m.meter === query.meter);
+        summary.total_events = summary.meters.reduce((s, m) => s + m.events, 0);
+        summary.estimated_total_usd_cents = summary.meters.reduce((s, m) => s + m.estimated_usd_cents, 0);
+        summary.estimated_total_usd = summary.estimated_total_usd_cents / 100;
+      }
+      return {
+        project_id: projectId,
+        summary,
+        recent_events: events.slice(-limit).reverse(),
+        stub_pricing_usd_cents: DEMO_PRICES,
+      };
+    }
+    const qs = new URLSearchParams();
+    if (query.meter) qs.set("meter", query.meter);
+    qs.set("limit", String(limit));
+    return this.request<ProjectUsageResponse>("/api/v1/projects/" + projectId + "/usage?" + qs.toString());
+  }
+
+  async getOrgUsage(orgId: string): Promise<OrgUsageResponse> {
+    if (this.demoMode) {
+      return { org_id: orgId, summary: demoSummarize("org", orgId), stub_pricing_usd_cents: DEMO_PRICES };
+    }
+    return this.request<OrgUsageResponse>("/api/v1/orgs/" + orgId + "/usage");
+  }
+
+  async recordUsageEvent(projectId: string, input: { meter: string; quantity?: number; unit?: string }): Promise<UsageEvent> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "developer");
+      demoRecordUsage(projectId, input.meter, input.quantity || 1, input.unit || "count");
+      return demoUsage[demoUsage.length - 1];
+    }
+    return this.request<UsageEvent>("/api/v1/projects/" + projectId + "/usage/events", { method: "POST", body: JSON.stringify(input) }, 0);
+  }
+
+  async updateBucketPublicAccess(projectId: string, bucketId: string, input: { public_access?: boolean; custom_domain?: string }): Promise<R2PublicAccessResponse> {
+    if (this.demoMode) {
+      await sleep(150);
+      assertDemoRole(this.activeRole, "admin");
+      const bucket = demoStore.buckets.find((b) => b.id === bucketId && b.project_id === projectId);
+      if (!bucket) throw new ApiClientError(404, "bucket_not_found", "Bucket not found");
+      if (input.public_access !== undefined) bucket.public_access = input.public_access;
+      if (input.custom_domain !== undefined) bucket.custom_domain = input.custom_domain;
+      return {
+        bucket_id: bucketId,
+        bucket: bucket.name,
+        public_access: bucket.public_access,
+        custom_domain: bucket.custom_domain,
+        r2_public_access: { r2_dev_enabled: bucket.public_access, custom_domains: bucket.custom_domain ? [bucket.custom_domain] : [] },
+        config: {
+          bucket_id: bucketId,
+          location_hint: "",
+          storage_class: "Standard",
+          jurisdiction: bucket.jurisdiction,
+          cors_rules: demoCors.get(bucketId) || [],
+          public_access: bucket.public_access,
+          r2_dev_enabled: bucket.public_access,
+          custom_domain: bucket.custom_domain,
+          updated_at: new Date().toISOString(),
+        },
+        r2_mode: "stub",
+      };
+    }
+    return this.request<R2PublicAccessResponse>("/api/v1/projects/" + projectId + "/storage/buckets/" + bucketId + "/public-access", {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }, 0);
+  }
+
+  async listMembers(orgId: string): Promise<MemberRecord[]> {
+    if (this.demoMode) return demoStore.members.filter((m) => m.org_id === orgId);
+    const res = await this.request<{ members: MemberRecord[] }>("/api/v1/orgs/" + orgId + "/members");
+    return res.members;
+  }
+
+  async addMember(orgId: string, input: { email: string; name: string; role: OrgRole }): Promise<MemberRecord> {
+    if (this.demoMode) {
+      await sleep(180);
+      assertDemoRole(this.activeRole, "admin");
+      if (input.role === "owner" && this.activeRole !== "owner") {
+        throw new ApiClientError(403, "owner_only", "Only an organization owner can assign the owner role.");
+      }
+      const existing = demoStore.members.find((m) => m.org_id === orgId && m.email.toLowerCase() === input.email.toLowerCase());
+      if (existing) {
+        existing.role = input.role;
+        return { ...existing };
+      }
+      const rec: MemberRecord = {
+        org_id: orgId,
+        user_id: uid("usr"),
+        email: input.email.toLowerCase(),
+        name: input.name || input.email.split("@")[0],
+        role: input.role,
+        joined_at: new Date().toISOString(),
+      };
+      demoStore.members.push(rec);
+      return rec;
+    }
+    return this.request<MemberRecord>("/api/v1/orgs/" + orgId + "/members", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }, 0);
+  }
+
+  async updateMemberRole(orgId: string, userId: string, role: OrgRole): Promise<MemberRecord> {
+    if (this.demoMode) {
+      await sleep(160);
+      assertDemoRole(this.activeRole, "admin");
+      const m = demoStore.members.find((x) => x.org_id === orgId && x.user_id === userId);
+      if (!m) throw new ApiClientError(404, "member_not_found", "Member not found");
+      if ((m.role === "owner" || role === "owner") && this.activeRole !== "owner") {
+        throw new ApiClientError(403, "owner_only", "Only an organization owner can modify owner roles.");
+      }
+      if (m.role === "owner" && role !== "owner" && demoStore.members.filter((x) => x.org_id === orgId && x.role === "owner").length <= 1) {
+        throw new ApiClientError(409, "last_owner", "Cannot demote the last remaining owner of an organization.");
+      }
+      m.role = role;
+      return { ...m };
+    }
+    return this.request<MemberRecord>("/api/v1/orgs/" + orgId + "/members/" + userId, {
+      method: "PATCH",
+      body: JSON.stringify({ role }),
+    }, 0);
+  }
+
+  async removeMember(orgId: string, userId: string): Promise<void> {
+    if (this.demoMode) {
+      await sleep(160);
+      assertDemoRole(this.activeRole, "admin");
+      const m = demoStore.members.find((x) => x.org_id === orgId && x.user_id === userId);
+      if (!m) throw new ApiClientError(404, "member_not_found", "Member not found");
+      if (m.role === "owner") throw new ApiClientError(409, "last_owner", "Cannot remove the organization owner.");
+      demoStore.members = demoStore.members.filter((x) => !(x.org_id === orgId && x.user_id === userId));
+      return;
+    }
+    await this.request("/api/v1/orgs/" + orgId + "/members/" + userId, { method: "DELETE" }, 0);
+  }
+
+  // ---------------- Batch 4: settings, webhooks, observability, DB lifecycle ----------------
+
+  async updateOrg(orgId: string, input: { name?: string; slug?: string; plan?: string }): Promise<Organization> {
+    if (this.demoMode) {
+      await sleep(180);
+      assertDemoRole(this.activeRole, "admin");
+      const org = demoStore.orgs.find((o) => o.id === orgId);
+      if (!org) throw new ApiClientError(404, "org_not_found", "Organization not found");
+      if (input.slug) {
+        const slug = demoSlugify(input.slug);
+        if (demoStore.orgs.some((o) => o.id !== orgId && o.slug === slug)) throw new ApiClientError(409, "org_slug_exists", "An organization with that slug already exists");
+        org.slug = slug;
+      }
+      if (input.name) org.name = input.name;
+      if (input.plan) org.plan = input.plan;
+      org.updated_at = stamp();
+      return { ...org, role: this.activeRole };
+    }
+    return this.request<Organization>("/api/v1/orgs/" + orgId, { method: "PATCH", body: JSON.stringify(input) }, 0);
+  }
+
+  async getProject(projectId: string): Promise<Project> {
+    if (this.demoMode) {
+      const p = demoStore.projects.find((x) => x.id === projectId);
+      if (!p) throw new ApiClientError(404, "project_not_found", "Project not found");
+      return { ...p };
+    }
+    return this.request<Project>("/api/v1/projects/" + projectId);
+  }
+
+  async updateProject(projectId: string, input: { name?: string; slug?: string; region?: string; metadata?: Record<string, unknown> }): Promise<Project> {
+    if (this.demoMode) {
+      await sleep(180);
+      assertDemoRole(this.activeRole, "admin");
+      const p = demoStore.projects.find((x) => x.id === projectId);
+      if (!p) throw new ApiClientError(404, "project_not_found", "Project not found");
+      if (input.slug) {
+        const slug = demoSlugify(input.slug);
+        if (demoStore.projects.some((x) => x.id !== projectId && x.org_id === p.org_id && x.slug === slug)) {
+          throw new ApiClientError(409, "project_slug_exists", "A project with that slug already exists in this organization");
+        }
+        p.slug = slug;
+      }
+      if (input.name) p.name = input.name;
+      if (input.region) p.region = input.region;
+      if (input.metadata) p.metadata = { ...input.metadata };
+      p.updated_at = stamp();
+      return { ...p };
+    }
+    return this.request<Project>("/api/v1/projects/" + projectId, { method: "PATCH", body: JSON.stringify(input) }, 0);
+  }
+
+  async listWebhooks(projectId: string): Promise<WebhookListResponse> {
+    if (this.demoMode) {
+      return {
+        project_id: projectId,
+        webhooks: demoWebhooks.filter((w) => w.project_id === projectId).map((w) => ({ ...w })),
+        event_catalog: [...DEMO_EVENT_CATALOG],
+        delivery_mode: "stub",
+        recent_deliveries: demoDeliveries.filter((d) => d.project_id === projectId).slice(-25).reverse().map((d) => ({ ...d })),
+      };
+    }
+    return this.request<WebhookListResponse>("/api/v1/projects/" + projectId + "/webhooks");
+  }
+
+  async createWebhook(projectId: string, input: { url: string; secret?: string; events: string[]; description?: string }): Promise<Webhook> {
+    if (this.demoMode) {
+      await sleep(200);
+      assertDemoRole(this.activeRole, "admin");
+      if (!/^https?:\/\/[^\s/]+/.test(input.url)) throw new ApiClientError(400, "invalid_webhook_url", "url must be an absolute http(s) URL");
+      if (demoWebhooks.some((w) => w.project_id === projectId && w.url.toLowerCase() === input.url.toLowerCase())) {
+        throw new ApiClientError(409, "webhook_exists", "A webhook with that URL already exists in this project");
+      }
+      const secret = input.secret || "whsec_" + Math.random().toString(16).slice(2, 14) + Math.random().toString(16).slice(2, 14);
+      const wh: Webhook = {
+        id: uid("wh"),
+        project_id: projectId,
+        url: input.url,
+        secret_hint: "whsec_…" + secret.slice(-4),
+        events: input.events.length ? input.events : ["deployment.*", "upgrade.*"],
+        enabled: true,
+        description: input.description,
+        created_at: stamp(),
+        updated_at: stamp(),
+      };
+      demoWebhooks.push(wh);
+      demoWebhookSecrets.set(wh.id, secret);
+      demoPushLog(projectId, "info", "webhooks", "webhook created for " + wh.url);
+      return input.secret ? { ...wh } : { ...wh, secret };
+    }
+    return this.request<Webhook>("/api/v1/projects/" + projectId + "/webhooks", { method: "POST", body: JSON.stringify(input) }, 0);
+  }
+
+  async updateWebhook(projectId: string, webhookId: string, input: { url?: string; events?: string[]; enabled?: boolean; description?: string }): Promise<Webhook> {
+    if (this.demoMode) {
+      await sleep(140);
+      assertDemoRole(this.activeRole, "admin");
+      const wh = demoWebhooks.find((w) => w.id === webhookId && w.project_id === projectId);
+      if (!wh) throw new ApiClientError(404, "webhook_not_found", "Webhook not found");
+      if (input.url !== undefined) wh.url = input.url;
+      if (input.events !== undefined) wh.events = input.events;
+      if (input.enabled !== undefined) wh.enabled = input.enabled;
+      if (input.description !== undefined) wh.description = input.description;
+      wh.updated_at = stamp();
+      return { ...wh };
+    }
+    return this.request<Webhook>("/api/v1/projects/" + projectId + "/webhooks/" + webhookId, { method: "PATCH", body: JSON.stringify(input) }, 0);
+  }
+
+  async deleteWebhook(projectId: string, webhookId: string): Promise<void> {
+    if (this.demoMode) {
+      await sleep(140);
+      assertDemoRole(this.activeRole, "admin");
+      const idx = demoWebhooks.findIndex((w) => w.id === webhookId && w.project_id === projectId);
+      if (idx < 0) throw new ApiClientError(404, "webhook_not_found", "Webhook not found");
+      demoWebhooks.splice(idx, 1);
+      for (let i = demoDeliveries.length - 1; i >= 0; i--) if (demoDeliveries[i].webhook_id === webhookId) demoDeliveries.splice(i, 1);
+      return;
+    }
+    await this.request("/api/v1/projects/" + projectId + "/webhooks/" + webhookId, { method: "DELETE" }, 0);
+  }
+
+  async listWebhookDeliveries(projectId: string, webhookId: string): Promise<WebhookDelivery[]> {
+    if (this.demoMode) {
+      return demoDeliveries.filter((d) => d.project_id === projectId && d.webhook_id === webhookId).slice(-50).reverse().map((d) => ({ ...d }));
+    }
+    const res = await this.request<{ deliveries: WebhookDelivery[] }>("/api/v1/projects/" + projectId + "/webhooks/" + webhookId + "/deliveries");
+    return res.deliveries;
+  }
+
+  async testWebhook(projectId: string, webhookId: string): Promise<WebhookDelivery> {
+    if (this.demoMode) {
+      await sleep(260);
+      assertDemoRole(this.activeRole, "admin");
+      const wh = demoWebhooks.find((w) => w.id === webhookId && w.project_id === projectId);
+      if (!wh) throw new ApiClientError(404, "webhook_not_found", "Webhook not found");
+      return demoDeliver(wh, "webhook.test", { message: "ECO UPGRADABLE test delivery", webhook_id: wh.id });
+    }
+    return this.request<WebhookDelivery>("/api/v1/projects/" + projectId + "/webhooks/" + webhookId + "/test", { method: "POST" }, 0);
+  }
+
+  async getProjectLogs(projectId: string, query: LogQuery = {}): Promise<LogsResponse> {
+    if (this.demoMode) {
+      demoSeedLogs(projectId);
+      return demoQueryLogs(demoLogs.filter((l) => l.project_id === projectId), query, projectId);
+    }
+    return this.request<LogsResponse>("/api/v1/projects/" + projectId + "/logs" + demoLogQueryString(query));
+  }
+
+  async getGlobalLogs(query: LogQuery = {}): Promise<LogsResponse> {
+    if (this.demoMode) {
+      for (const p of demoStore.projects) demoSeedLogs(p.id);
+      return demoQueryLogs(demoLogs, query);
+    }
+    return this.request<LogsResponse>("/api/v1/observability/logs" + demoLogQueryString(query));
+  }
+
+  async getMetrics(): Promise<MetricsSnapshot> {
+    if (this.demoMode) return demoMetrics();
+    return this.request<MetricsSnapshot>("/api/v1/observability/metrics");
+  }
+
+  async getLogsHistory(query: LogQuery & { project_id?: string; org_id?: string } = {}): Promise<LogsResponse & { source?: string; backend?: string }> {
+    if (this.demoMode) {
+      for (const p of demoStore.projects) demoSeedLogs(p.id);
+      const filtered = query.project_id ? demoLogs.filter((l) => l.project_id === query.project_id) : demoLogs;
+      return { ...demoQueryLogs(filtered, query, query.project_id), source: "durable", backend: "demo" };
+    }
+    const p = new URLSearchParams();
+    if (query.project_id) p.set("project_id", query.project_id);
+    if (query.org_id) p.set("org_id", query.org_id);
+    if (query.level) p.set("level", query.level);
+    if (query.component) p.set("component", query.component);
+    if (query.q) p.set("q", query.q);
+    if (query.limit) p.set("limit", String(query.limit));
+    const qs = p.toString() ? "?" + p.toString() : "";
+    return this.request<LogsResponse & { source?: string; backend?: string }>("/api/v1/observability/logs/history" + qs);
+  }
+
+  async getMetricsHistory(limit = 24): Promise<ObservabilityMetricsHistoryResponse> {
+    if (this.demoMode) {
+      const m = demoMetrics();
+      const now = new Date();
+      now.setUTCMinutes(0, 0, 0);
+      const rollup: ObservabilityMetricRollup = {
+        id: "mrup_demo_01",
+        bucket_start: now.toISOString(),
+        window_minutes: 60,
+        total_requests: m.http.total,
+        status_2xx: m.http.by_status_class["2xx"] || 0,
+        status_4xx: m.http.by_status_class["4xx"] || 0,
+        status_5xx: m.http.by_status_class["5xx"] || 0,
+        p95_latency_ms: m.latency.p95_ms,
+        jobs_completed: 2,
+        jobs_failed: 0,
+        jobs_dead_lettered: 0,
+        created_at: now.toISOString(),
+      };
+      return { rollups: [rollup], count: 1, backend: "demo" };
+    }
+    return this.request<ObservabilityMetricsHistoryResponse>("/api/v1/observability/metrics/history?limit=" + encodeURIComponent(String(limit)));
+  }
+
+  async snapshotMetrics(): Promise<ObservabilityMetricsSnapshotResponse> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "admin");
+      const hist = await this.getMetricsHistory(1);
+      return { rollup: hist.rollups[0], backend: "demo" };
+    }
+    return this.request<ObservabilityMetricsSnapshotResponse>("/api/v1/observability/metrics/snapshot", { method: "POST" }, 0);
+  }
+
+  async pruneLogs(retentionDays = 30): Promise<ObservabilityLogPruneResponse> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "admin");
+      return { deleted_count: 0, retention_days: retentionDays, cutoff: new Date(Date.now() - retentionDays * 86400_000).toISOString() };
+    }
+    return this.request<ObservabilityLogPruneResponse>("/api/v1/observability/logs/prune", {
+      method: "POST",
+      body: JSON.stringify({ retention_days: retentionDays }),
+    }, 0);
+  }
+
+
+  private demoRetentionPolicies: Record<string, ObservabilityRetentionPolicy> = {};
+
+  async getObservabilityRetention(orgId: string): Promise<ObservabilityRetentionPolicyResponse> {
+    if (this.demoMode) {
+      const policy: ObservabilityRetentionPolicy = this.demoRetentionPolicies[orgId] || {
+        org_id: orgId,
+        log_retention_days: 30,
+        metric_retention_days: 90,
+        auto_prune_enabled: true,
+        prune_interval_minutes: 60,
+        last_pruned_at: null,
+        updated_at: new Date().toISOString(),
+      };
+      this.demoRetentionPolicies[orgId] = policy;
+      return { policy, backend: "demo" };
+    }
+    return this.request<ObservabilityRetentionPolicyResponse>(
+      "/api/v1/orgs/" + encodeURIComponent(orgId) + "/observability/retention"
+    );
+  }
+
+  async updateObservabilityRetention(
+    orgId: string,
+    payload: {
+      log_retention_days?: number;
+      metric_retention_days?: number;
+      auto_prune_enabled?: boolean;
+      prune_interval_minutes?: number;
+    }
+  ): Promise<ObservabilityRetentionPolicyResponse> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "admin");
+      const current = (await this.getObservabilityRetention(orgId)).policy;
+      const updated: ObservabilityRetentionPolicy = {
+        ...current,
+        ...payload,
+        org_id: orgId,
+        updated_at: new Date().toISOString(),
+      };
+      this.demoRetentionPolicies[orgId] = updated;
+      return { policy: updated, backend: "demo" };
+    }
+    return this.request<ObservabilityRetentionPolicyResponse>(
+      "/api/v1/orgs/" + encodeURIComponent(orgId) + "/observability/retention",
+      { method: "PUT", body: JSON.stringify(payload) },
+      0
+    );
+  }
+
+  async pruneOrgObservability(
+    orgId: string,
+    payload?: { log_retention_days?: number; metric_retention_days?: number }
+  ): Promise<ObservabilityOrgPruneResponse> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "admin");
+      const current = (await this.getObservabilityRetention(orgId)).policy;
+      const now = new Date();
+      const logDays = payload?.log_retention_days ?? current.log_retention_days;
+      const metricDays = payload?.metric_retention_days ?? current.metric_retention_days;
+      const updated: ObservabilityRetentionPolicy = {
+        ...current,
+        last_pruned_at: now.toISOString(),
+        updated_at: now.toISOString(),
+      };
+      this.demoRetentionPolicies[orgId] = updated;
+      return {
+        org_id: orgId,
+        pruned_logs: 0,
+        pruned_metrics: 0,
+        log_retention_days: logDays,
+        metric_retention_days: metricDays,
+        log_cutoff: new Date(now.getTime() - logDays * 86400_000).toISOString(),
+        metric_cutoff: new Date(now.getTime() - metricDays * 86400_000).toISOString(),
+        pruned_at: now.toISOString(),
+        policy: updated,
+      };
+    }
+    return this.request<ObservabilityOrgPruneResponse>(
+      "/api/v1/orgs/" + encodeURIComponent(orgId) + "/observability/prune",
+      { method: "POST", body: JSON.stringify(payload || {}) },
+      0
+    );
+  }
+
+  // ---------- Batch 5: environment variables ----------
+  async listEnvVars(projectId: string, environment: EnvVarEnvironment | "all" = "all"): Promise<EnvVarListResponse> {
+    if (this.demoMode) {
+      const list = demoEnvVars
+        .filter((v) => v.project_id === projectId && (environment === "all" || v.environment === environment))
+        .map((v) => demoEnvView(v))
+        .sort((a, b) => a.environment.localeCompare(b.environment) || a.key.localeCompare(b.key));
+      return { env_vars: list, environment: environment === "all" ? "" : environment, encryption: { algorithm: "AES-256-GCM", key_version: "local-dev-v1" } };
+    }
+    return this.request<EnvVarListResponse>("/api/v1/projects/" + projectId + "/env-vars?environment=" + encodeURIComponent(environment));
+  }
+
+  async saveEnvVar(projectId: string, input: EnvVarInput): Promise<EnvVar> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "admin");
+      const environment = input.environment || "production";
+      const key = (input.key || "").trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new ApiClientError(400, "invalid_key", "key must match ^[A-Za-z_][A-Za-z0-9_]*$");
+      const now = new Date().toISOString();
+      let rec = demoEnvVars.find((v) => v.project_id === projectId && v.environment === environment && v.key === key);
+      const action = rec ? "env_var.updated" : "env_var.created";
+      if (rec) {
+        rec.value = input.value ?? rec.value;
+        if (input.is_secret !== undefined) rec.is_secret = input.is_secret;
+        if (input.description !== undefined) rec.description = input.description;
+        rec.updated_at = now;
+      } else {
+        rec = {
+          id: uid("env"), project_id: projectId, key, value: input.value ?? "", has_value: true, masked: false, key_version: "local-dev-v1",
+          environment, is_secret: input.is_secret ?? true, description: input.description || "", created_by: DEMO_USERS[this.activeRole].id,
+          updated_by: DEMO_USERS[this.activeRole].id, created_at: now, updated_at: now,
+        };
+        demoEnvVars.push(rec);
+      }
+      demoAudit(projectId, action, "env_var", rec.id, this.activeRole, { key, environment, is_secret: rec.is_secret });
+      return demoEnvView(rec);
+    }
+    return this.request<EnvVar>("/api/v1/projects/" + projectId + "/env-vars", { method: "POST", body: JSON.stringify(input) }, 0);
+  }
+
+  async updateEnvVar(projectId: string, envVarId: string, input: EnvVarInput): Promise<EnvVar> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "admin");
+      const rec = demoEnvVars.find((v) => v.project_id === projectId && v.id === envVarId);
+      if (!rec) throw new ApiClientError(404, "env_var_not_found", "environment variable not found");
+      if (input.value !== undefined) rec.value = input.value;
+      if (input.is_secret !== undefined) rec.is_secret = input.is_secret;
+      if (input.description !== undefined) rec.description = input.description;
+      rec.updated_at = new Date().toISOString();
+      demoAudit(projectId, "env_var.updated", "env_var", rec.id, this.activeRole, { key: rec.key, environment: rec.environment });
+      return demoEnvView(rec);
+    }
+    return this.request<EnvVar>("/api/v1/projects/" + projectId + "/env-vars/" + envVarId, { method: "PATCH", body: JSON.stringify(input) }, 0);
+  }
+
+  async deleteEnvVar(projectId: string, envVarId: string): Promise<void> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "admin");
+      const idx = demoEnvVars.findIndex((v) => v.project_id === projectId && v.id === envVarId);
+      if (idx < 0) throw new ApiClientError(404, "env_var_not_found", "environment variable not found");
+      const [rec] = demoEnvVars.splice(idx, 1);
+      demoAudit(projectId, "env_var.deleted", "env_var", rec.id, this.activeRole, { key: rec.key, environment: rec.environment });
+      return;
+    }
+    await this.request("/api/v1/projects/" + projectId + "/env-vars/" + envVarId, { method: "DELETE" }, 0);
+  }
+
+  async revealEnvVar(projectId: string, envVarId: string): Promise<EnvVarRevealResponse> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "admin");
+      const rec = demoEnvVars.find((v) => v.project_id === projectId && v.id === envVarId);
+      if (!rec) throw new ApiClientError(404, "env_var_not_found", "environment variable not found");
+      demoAudit(projectId, "env_var.revealed", "env_var", rec.id, this.activeRole, { key: rec.key, environment: rec.environment });
+      return { id: rec.id, key: rec.key, environment: rec.environment, is_secret: rec.is_secret, value: rec.value, key_version: rec.key_version };
+    }
+    return this.request<EnvVarRevealResponse>("/api/v1/projects/" + projectId + "/env-vars/" + envVarId + "/reveal", { method: "POST" }, 0);
+  }
+
+  // ---------- Batch 5: audit logs ----------
+  async listOrgAuditLogs(orgId: string, q: AuditLogQuery = {}): Promise<AuditLogResponse> {
+    if (this.demoMode) {
+      const logs = demoFilterAudit(demoAuditLogs.filter((l) => l.org_id === orgId), q);
+      return { audit_logs: logs, count: logs.length, scope: "org", scope_id: orgId };
+    }
+    return this.request<AuditLogResponse>("/api/v1/orgs/" + orgId + "/audit-logs" + auditQueryString(q));
+  }
+
+  async listProjectAuditLogs(projectId: string, q: AuditLogQuery = {}): Promise<AuditLogResponse> {
+    if (this.demoMode) {
+      const logs = demoFilterAudit(demoAuditLogs.filter((l) => l.project_id === projectId), q);
+      return { audit_logs: logs, count: logs.length, scope: "project", scope_id: projectId };
+    }
+    return this.request<AuditLogResponse>("/api/v1/projects/" + projectId + "/audit-logs" + auditQueryString(q));
+  }
+
+  // ---------- Batch 7: Personal Access Tokens ----------
+  async listApiTokens(): Promise<{ tokens: APIToken[]; count: number }> {
+    if (this.demoMode) {
+      return { tokens: [...demoTokens], count: demoTokens.length };
+    }
+    return this.request<{ tokens: APIToken[]; count: number }>("/api/v1/auth/tokens");
+  }
+
+  async createApiToken(input: { name: string; expires_in_days?: number; scopes?: string[] }): Promise<CreateAPITokenResponse> {
+    if (this.demoMode) {
+      const rand = Math.random().toString(16).slice(2) + Math.random().toString(16).slice(2);
+      const plaintext = "eco_pat_" + rand.slice(0, 32).padEnd(32, "a");
+      const now = new Date().toISOString();
+      const tok: APIToken = {
+        id: uid("pat"),
+        user_id: DEMO_USERS[this.activeRole].id,
+        org_id: "org_acme_01",
+        name: input.name.trim(),
+        token_prefix: plaintext.slice(0, 16),
+        scopes: input.scopes && input.scopes.length > 0 ? input.scopes : ["*"],
+        expires_at: input.expires_in_days ? new Date(Date.now() + input.expires_in_days * 86400_000).toISOString() : undefined,
+        created_at: now,
+      };
+      demoTokens.unshift(tok);
+      return { token: tok, plaintext_token: plaintext };
+    }
+    return this.request<CreateAPITokenResponse>("/api/v1/auth/tokens", { method: "POST", body: JSON.stringify(input) }, 0);
+  }
+
+  async revokeApiToken(tokenId: string): Promise<{ revoked: boolean; token: APIToken }> {
+    if (this.demoMode) {
+      const t = demoTokens.find((x) => x.id === tokenId);
+      if (!t) throw new ApiClientError(404, "token_not_found", "API token not found");
+      t.revoked_at = new Date().toISOString();
+      return { revoked: true, token: t };
+    }
+    return this.request<{ revoked: boolean; token: APIToken }>("/api/v1/auth/tokens/" + tokenId, { method: "DELETE" }, 0);
+  }
+
+  // ---------- Batch 7: Database Backups & Restore ----------
+  async listDatabaseBackups(projectId: string, dbId: string): Promise<DatabaseBackupsResponse> {
+    if (this.demoMode) {
+      const list = demoBackups[dbId] || [];
+      return { database_id: dbId, last_backup_at: list[0]?.created_at, backups: [...list], count: list.length };
+    }
+    return this.request<DatabaseBackupsResponse>("/api/v1/projects/" + projectId + "/databases/" + dbId + "/backups");
+  }
+
+  async createDatabaseBackup(projectId: string, dbId: string, input: { label?: string; backup_type?: "manual" | "scheduled" | "pre_upgrade" } = {}): Promise<{ backup: DatabaseBackup; database_id: string; last_backup_at?: string }> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "admin");
+      const now = new Date().toISOString();
+      const bkp: DatabaseBackup = {
+        id: uid("bkp"),
+        database_id: dbId,
+        project_id: projectId,
+        label: input.label?.trim() || "manual-" + now.slice(0, 10),
+        status: "completed",
+        size_mb: Math.round((80 + Math.random() * 120) * 10) / 10,
+        wal_lsn: "0/" + Math.floor(Math.random() * 0xffffffff).toString(16).toUpperCase().padStart(8, "0"),
+        wal_start_lsn: "0/" + Math.floor(Math.random() * 0x7fffffff).toString(16).toUpperCase().padStart(8, "0"),
+        wal_end_lsn: "0/" + Math.floor(Math.random() * 0xffffffff).toString(16).toUpperCase().padStart(8, "0"),
+        archive_uri: "r2://eco-wal-archives/" + projectId + "/" + dbId + "/demo.tar.gz",
+        checksum_sha256: "a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0",
+        storage_mode: "stub",
+        backup_type: input.backup_type || "manual",
+        created_by: DEMO_USERS[this.activeRole].id,
+        created_at: now,
+        completed_at: now,
+      };
+      demoBackups[dbId] = [bkp, ...(demoBackups[dbId] || [])];
+      return { backup: bkp, database_id: dbId, last_backup_at: now };
+    }
+    return this.request<{ backup: DatabaseBackup; database_id: string; last_backup_at?: string }>(
+      "/api/v1/projects/" + projectId + "/databases/" + dbId + "/backups",
+      { method: "POST", body: JSON.stringify(input) },
+      0
+    );
+  }
+
+  async verifyDatabaseBackup(projectId: string, dbId: string, backupId: string): Promise<BackupVerifyResponse> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "admin");
+      const list = demoBackups[dbId] || [];
+      const idx = list.findIndex((x) => x.id === backupId);
+      if (idx === -1) throw new ApiClientError(404, "backup_not_found", "database backup not found");
+      const verified: DatabaseBackup = { ...list[idx], verified_at: new Date().toISOString() };
+      demoBackups[dbId] = list.map((x, i) => (i === idx ? verified : x));
+      return { backup: verified, verified: true, checksum_match: true, details: "demo WAL checksum verified" };
+    }
+    return this.request<BackupVerifyResponse>(
+      "/api/v1/projects/" + projectId + "/databases/" + dbId + "/backups/" + backupId + "/verify",
+      { method: "POST" },
+      0
+    );
+  }
+
+  async restoreDatabaseBackup(projectId: string, dbId: string, backupId: string): Promise<{ restored: boolean; restored_at: string; backup: DatabaseBackup }> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "admin");
+      const b = (demoBackups[dbId] || []).find((x) => x.id === backupId);
+      if (!b) throw new ApiClientError(404, "backup_not_found", "database backup not found");
+      return { restored: true, restored_at: new Date().toISOString(), backup: b };
+    }
+    return this.request<{ restored: boolean; restored_at: string; backup: DatabaseBackup }>(
+      "/api/v1/projects/" + projectId + "/databases/" + dbId + "/backups/" + backupId + "/restore",
+      { method: "POST" },
+      0
+    );
+  }
+
+  // ---------- Batch 7: Git Integration & PR Preview Environments ----------
+  async getGitConnection(projectId: string): Promise<GitConnectionResponse> {
+    if (this.demoMode) {
+      const entry = demoGitConns[projectId];
+      return {
+        connected: !!entry,
+        connection: entry ? entry.conn : null,
+        webhook_url: "/api/v1/webhooks/git/" + projectId,
+      };
+    }
+    return this.request<GitConnectionResponse>("/api/v1/projects/" + projectId + "/git");
+  }
+
+  async saveGitConnection(
+    projectId: string,
+    input: { provider: GitProvider; repo_owner: string; repo_name: string; default_branch: string; auto_deploy: boolean; pr_previews: boolean; webhook_secret?: string }
+  ): Promise<GitConnectionResponse> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "admin");
+      const now = new Date().toISOString();
+      const existing = demoGitConns[projectId];
+      const secret = input.webhook_secret?.trim() || existing?.secret || "whsec_git_" + Math.random().toString(16).slice(2, 18);
+      const conn: GitConnection = {
+        id: existing?.conn.id || uid("git"),
+        project_id: projectId,
+        provider: input.provider,
+        repo_owner: input.repo_owner.trim(),
+        repo_name: input.repo_name.trim(),
+        default_branch: input.default_branch.trim() || "main",
+        webhook_secret_prefix: secret.slice(0, 12) + "…",
+        auto_deploy: input.auto_deploy,
+        pr_previews: input.pr_previews,
+        last_sync_at: existing?.conn.last_sync_at,
+        created_at: existing?.conn.created_at || now,
+        updated_at: now,
+      };
+      demoGitConns[projectId] = { conn, secret };
+      return {
+        connected: true,
+        connection: conn,
+        webhook_url: "/api/v1/webhooks/git/" + projectId,
+        webhook_secret: !existing || input.webhook_secret ? secret : undefined,
+      };
+    }
+    return this.request<GitConnectionResponse>("/api/v1/projects/" + projectId + "/git", { method: "PUT", body: JSON.stringify(input) }, 0);
+  }
+
+  async deleteGitConnection(projectId: string): Promise<void> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "admin");
+      delete demoGitConns[projectId];
+      return;
+    }
+    await this.request("/api/v1/projects/" + projectId + "/git", { method: "DELETE" }, 0);
+  }
+
+  async listPreviews(projectId: string): Promise<PreviewsResponse> {
+    if (this.demoMode) {
+      const list = demoPreviews.filter((p) => p.project_id === projectId);
+      const active = list.filter((p) => p.status !== "archived").length;
+      return { previews: list, count: list.length, active_count: active, archived_count: list.length - active };
+    }
+    return this.request<PreviewsResponse>("/api/v1/projects/" + projectId + "/previews");
+  }
+
+  async simulateGitPRWebhook(projectId: string, prNumber: number, action: "opened" | "closed", webhookSecret?: string): Promise<Record<string, unknown>> {
+    if (this.demoMode) {
+      const now = new Date().toISOString();
+      if (action === "opened") {
+        const dep: Deployment = {
+          id: uid("dep"),
+          project_id: projectId,
+          target: "cloudflare-pages",
+          environment: "preview",
+          branch: "pr-" + prNumber,
+          commit_sha: Math.random().toString(16).slice(2, 9),
+          commit_message: "Simulated PR #" + prNumber + " preview",
+          preview_url: "https://pr-" + prNumber + "-edge-commerce-api.pages.dev",
+          status: "ready",
+          created_by: "git:github",
+          created_at: now,
+          finished_at: now,
+          pr_number: prNumber,
+          is_preview: true,
+        };
+        demoPreviews.unshift(dep);
+        return { handled: true, event: "pull_request", action: "preview_created", deployment: dep };
+      }
+      let archived = 0;
+      for (const p of demoPreviews) {
+        if (p.project_id === projectId && p.pr_number === prNumber && p.status !== "archived") {
+          p.status = "archived";
+          p.archived_at = now;
+          archived++;
+        }
+      }
+      return { handled: true, event: "pull_request", action: "archived", pr_number: prNumber, archived_count: archived };
+    }
+    // Live mode: sign with Web Crypto HMAC-SHA256 if secret is supplied
+    const body = JSON.stringify({
+      action,
+      pr_number: prNumber,
+      branch: "feat/pr-" + prNumber,
+      commit_sha: Math.random().toString(16).slice(2, 9),
+      commit_message: "Simulated PR #" + prNumber + " webhook from Console",
+    });
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      "X-GitHub-Event": "pull_request",
+    };
+    if (webhookSecret && typeof crypto !== "undefined" && crypto.subtle) {
+      const enc = new TextEncoder();
+      const key = await crypto.subtle.importKey("raw", enc.encode(webhookSecret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+      const sigBuf = await crypto.subtle.sign("HMAC", key, enc.encode(body));
+      const hex = Array.from(new Uint8Array(sigBuf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+      headers["X-Hub-Signature-256"] = "sha256=" + hex;
+    }
+    const resp = await fetch(API_BASE_URL + "/api/v1/webhooks/git/" + projectId, { method: "POST", headers, body });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new ApiClientError(resp.status, data?.error?.code || "webhook_error", data?.error?.message || "Git webhook failed");
+    }
+    return data;
+  }
+
+  // ---------- Batch 8: Billing & Multi-Region ----------
+
+  async listBillingPlans(): Promise<{ plans: BillingPlan[] }> {
+    if (this.demoMode) return { plans: demoPlans };
+    return this.request("/api/v1/billing/plans");
+  }
+
+  async getOrgSubscription(orgId: string): Promise<OrgSubscriptionResponse> {
+    if (this.demoMode) {
+      const cfg = demoOrgPlanMap[orgId] || { plan_id: "free", billing_email: "" };
+      const plan = demoPlans.find((p) => p.id === cfg.plan_id) || demoPlans[0];
+      const used: Record<string, number> = {
+        "deployment.triggered": 14,
+        "deployment.preview_created": 4,
+        "db.provisioned": 3,
+        "db.backup_created": 2,
+        "r2.bucket_created": 3,
+        "r2.presign_put": 120,
+        "webhook.delivered": 42,
+      };
+      const quotas = Object.keys(plan.included_quotas).sort().map((meter) => {
+        const inc = plan.included_quotas[meter] || 0;
+        const u = used[meter] || 0;
+        const ov = Math.max(0, u - inc);
+        const rate = plan.overage_rates[meter] || 0;
+        const pct = inc > 0 ? Math.round((u / inc) * 1000) / 10 : u > 0 ? 100 : 0;
+        return {
+          meter,
+          included: inc,
+          used: u,
+          overage: ov,
+          utilization_pct: pct,
+          overage_rate_cents: rate,
+          overage_cost_cents: Math.round(ov * rate * 100) / 100,
+          status: (ov > 0 ? "exceeded" : pct >= 80 ? "warning" : "ok") as "ok" | "warning" | "exceeded",
+        };
+      });
+      const overageCents = quotas.reduce((acc, q) => acc + Math.round(q.overage * q.overage_rate_cents), 0);
+      return {
+        subscription: {
+          id: "sub_demo_" + orgId,
+          org_id: orgId,
+          plan_id: plan.id,
+          status: "active",
+          billing_email: cfg.billing_email,
+          current_period_start: "2026-12-01T00:00:00Z",
+          current_period_end: "2027-01-01T00:00:00Z",
+          created_at: "2026-12-01T00:00:00Z",
+          updated_at: new Date().toISOString(),
+        },
+        plan,
+        quotas,
+        estimated_overage_cents: overageCents,
+        estimated_total_cents: plan.monthly_base_cents + overageCents,
+        warnings: quotas.filter((q) => q.status !== "ok").map((q) => q.meter + " at " + q.utilization_pct + "%"),
+      };
+    }
+    return this.request("/api/v1/orgs/" + orgId + "/billing/subscription");
+  }
+
+  async updateOrgSubscription(orgId: string, body: { plan_id: string; billing_email?: string }): Promise<OrgSubscriptionResponse> {
+    if (this.demoMode) {
+      const prev = demoOrgPlanMap[orgId] || { plan_id: "free", billing_email: "" };
+      demoOrgPlanMap[orgId] = { plan_id: body.plan_id, billing_email: body.billing_email ?? prev.billing_email };
+      return this.getOrgSubscription(orgId);
+    }
+    return this.request("/api/v1/orgs/" + orgId + "/billing/subscription", { method: "PUT", body: JSON.stringify(body) });
+  }
+
+  async listInvoices(orgId: string): Promise<{ invoices: Invoice[] }> {
+    if (this.demoMode) {
+      return { invoices: demoInvoices.filter((i) => i.org_id === orgId) };
+    }
+    return this.request("/api/v1/orgs/" + orgId + "/billing/invoices");
+  }
+
+  async generateInvoice(orgId: string): Promise<Invoice> {
+    if (this.demoMode) {
+      const sub = await this.getOrgSubscription(orgId);
+      const now = new Date().toISOString();
+      const seq = String(demoInvoices.filter((i) => i.org_id === orgId).length + 1).padStart(4, "0");
+      const items = [
+        {
+          code: "plan." + sub.plan.id,
+          description: sub.plan.name + " Plan — Monthly Base (Dec 2026)",
+          quantity: 1,
+          billable_units: 1,
+          unit_price_cents: sub.plan.monthly_base_cents,
+          amount_cents: sub.plan.monthly_base_cents,
+        },
+        ...sub.quotas.filter((q) => q.overage > 0).map((q) => ({
+          code: "overage." + q.meter,
+          description: "Usage overage: " + q.meter,
+          meter: q.meter,
+          quantity: q.used,
+          included: q.included,
+          billable_units: q.overage,
+          unit_price_cents: q.overage_rate_cents,
+          amount_cents: Math.round(q.overage * q.overage_rate_cents),
+        })),
+      ];
+      const inv: Invoice = {
+        id: "inv_demo_" + Math.random().toString(36).slice(2, 8),
+        org_id: orgId,
+        subscription_id: sub.subscription.id,
+        invoice_number: "INV-202612-" + seq,
+        period_start: sub.subscription.current_period_start,
+        period_end: sub.subscription.current_period_end,
+        status: "issued",
+        subtotal_cents: sub.plan.monthly_base_cents,
+        overage_cents: sub.estimated_overage_cents,
+        total_cents: sub.estimated_total_cents,
+        currency: "USD",
+        line_items: items,
+        issued_at: now,
+        created_at: now,
+      };
+      demoInvoices.unshift(inv);
+      return inv;
+    }
+    return this.request("/api/v1/orgs/" + orgId + "/billing/invoices/generate", { method: "POST", body: JSON.stringify({}) });
+  }
+
+  async markInvoicePaid(orgId: string, invoiceId: string): Promise<Invoice> {
+    if (this.demoMode) {
+      const inv = demoInvoices.find((i) => i.org_id === orgId && i.id === invoiceId);
+      if (!inv) throw new ApiClientError(404, "invoice_not_found", "invoice not found");
+      inv.status = "paid";
+      inv.paid_at = new Date().toISOString();
+      return { ...inv };
+    }
+    return this.request("/api/v1/orgs/" + orgId + "/billing/invoices/" + invoiceId + "/mark-paid", { method: "POST" });
+  }
+
+  async listRegions(filters?: { capability?: string; jurisdiction?: string }): Promise<{ regions: Region[] }> {
+    if (this.demoMode) {
+      let list = [...demoRegions];
+      if (filters?.capability) list = list.filter((r) => r.capabilities.includes(filters.capability!));
+      if (filters?.jurisdiction) list = list.filter((r) => r.jurisdiction.toLowerCase() === filters.jurisdiction!.toLowerCase());
+      return { regions: list };
+    }
+    const qs = new URLSearchParams();
+    if (filters?.capability) qs.set("capability", filters.capability);
+    if (filters?.jurisdiction) qs.set("jurisdiction", filters.jurisdiction);
+    const suffix = qs.toString() ? "?" + qs.toString() : "";
+    return this.request("/api/v1/regions" + suffix);
+  }
+
+  async getProjectRegionPolicy(projectId: string): Promise<ProjectRegionPolicy> {
+    if (this.demoMode) {
+      const pol = demoProjectRegionPolicy[projectId] || { primary_region: "global-edge", data_residency: "any" as DataResidency };
+      const allowed = pol.data_residency === "any"
+        ? demoRegions
+        : demoRegions.filter((r) => r.jurisdiction.toLowerCase() === pol.data_residency);
+      return {
+        project_id: projectId,
+        primary_region: pol.primary_region,
+        data_residency: pol.data_residency,
+        allowed_regions: allowed,
+        placement: [
+          { kind: "database", id: "db_demo_01", name: "primary-pg", location: pol.primary_region === "global-edge" ? "iad-us-east" : pol.primary_region, compliant: true },
+          { kind: "r2_bucket", id: "bkt_demo_01", name: "assets", location: pol.data_residency === "eu" ? "eu" : "auto", compliant: true },
+        ],
+      };
+    }
+    return this.request("/api/v1/projects/" + projectId + "/region-policy");
+  }
+
+  async recommendPlacement(projectId: string, body: { workload_type: PlacementWorkloadType; preferred_region?: string }): Promise<PlacementDecision> {
+    if (this.demoMode) {
+      const pol = demoProjectRegionPolicy[projectId] || { primary_region: "global-edge", data_residency: "any" as DataResidency };
+      const candidates = demoRegions.map((r) => {
+        const resOk = pol.data_residency === "any" || r.jurisdiction.toLowerCase() === pol.data_residency;
+        const capOk = r.capabilities.includes(body.workload_type);
+        const eligible = resOk && capOk;
+        let score = 0;
+        if (eligible) {
+          score = 50 + (r.status === "active" ? 20 : 5) + (r.latency_tier === "ultra-low" ? 15 : r.latency_tier === "low" ? 12 : 8);
+          if (body.preferred_region && r.code === body.preferred_region) score = Math.min(100, score + 15);
+          else if (r.code === pol.primary_region) score = Math.min(100, score + 12);
+        }
+        return {
+          region_code: r.code,
+          display_name: r.display_name,
+          provider: r.provider,
+          jurisdiction: r.jurisdiction,
+          status: r.status,
+          latency_tier: r.latency_tier,
+          capabilities: r.capabilities,
+          score,
+          eligible,
+          reason: eligible ? "supports " + body.workload_type + ", " + r.status + ", " + r.latency_tier + " latency" : !resOk ? "excluded by residency" : "missing capability",
+        };
+      }).sort((a, b) => (a.eligible === b.eligible ? b.score - a.score || a.region_code.localeCompare(b.region_code) : a.eligible ? -1 : 1));
+      const top = candidates.find((c) => c.eligible);
+      const failover = candidates.find((c) => c.eligible && c.region_code !== top?.region_code);
+      return {
+        project_id: projectId,
+        workload_type: body.workload_type,
+        data_residency: pol.data_residency,
+        primary_region: pol.primary_region,
+        selected_region: top?.region_code || "us-east",
+        failover_region: failover?.region_code || "",
+        score: top?.score || 0,
+        reason: top ? "selected " + top.region_code + " (score " + top.score + "/100)" : "no eligible region",
+        candidates,
+      };
+    }
+    return this.request<PlacementDecision>("/api/v1/projects/" + projectId + "/placement/recommend", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  async updateProjectRegionPolicy(projectId: string, body: { primary_region: string; data_residency: DataResidency }): Promise<ProjectRegionPolicy> {
+    if (this.demoMode) {
+      const reg = demoRegions.find((r) => r.code === body.primary_region);
+      if (!reg) throw new ApiClientError(400, "invalid_region", "unknown region code: " + body.primary_region);
+      if (body.data_residency !== "any" && reg.jurisdiction.toLowerCase() !== body.data_residency) {
+        throw new ApiClientError(400, "residency_violation", "primary_region " + reg.code + " violates data_residency " + body.data_residency);
+      }
+      demoProjectRegionPolicy[projectId] = body;
+      return this.getProjectRegionPolicy(projectId);
+    }
+    return this.request("/api/v1/projects/" + projectId + "/region-policy", { method: "PUT", body: JSON.stringify(body) });
+  }
+
+  async getDeploymentBundle(projectId: string, deploymentId: string): Promise<DeploymentBundle> {
+    if (this.demoMode) {
+      return {
+        id: "bnd_demo_01",
+        deployment_id: deploymentId,
+        project_id: projectId,
+        filename: "hello-eco-worker.tar.gz",
+        content_type: "application/gzip",
+        size_bytes: 2048,
+        sha256_checksum: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        manifest_json: {
+          name: "hello-eco-worker",
+          target: "workers",
+          region: "global-edge",
+          entry: "src/index.ts",
+          env_required: ["API_GREETING"],
+        },
+        warnings: [],
+        created_by: "usr_owner_01",
+        created_at: new Date().toISOString(),
+      };
+    }
+    return this.request("/api/v1/projects/" + projectId + "/deployments/" + deploymentId + "/bundle");
+  }
+
+  async getCloudflareStatus(): Promise<CloudflareStatusReport> {
+    if (this.demoMode) {
+      return {
+        status: "stub_ready",
+        r2_mode: "stub",
+        deploy_mode: "stub",
+        configured: false,
+        account_id_masked: "demo-c...",
+        api_token_configured: false,
+        r2_s3_keys_configured: false,
+        missing_env_vars: [],
+        checks: [
+          { name: "r2_adapter", status: "stub", message: "R2 adapter running in safe local stub mode (no external calls)" },
+          { name: "deploy_adapter", status: "stub", message: "Workers/Pages deploy adapter running in safe local stub mode (no external calls)" },
+        ],
+        checked_at: new Date().toISOString(),
+      };
+    }
+    return this.request("/api/v1/system/cloudflare/status");
+  }
+
+  async verifyCloudflare(): Promise<CloudflareVerifyResult> {
+    if (this.demoMode) {
+      const base = await this.getCloudflareStatus();
+      return {
+        ...base,
+        verified: true,
+        token_status: "stub_skipped",
+        checks: [
+          ...base.checks,
+          { name: "token_verify", status: "stub", message: "Skipped external token verification because both R2 and deploy adapters are in stub mode" },
+        ],
+      };
+    }
+    return this.request("/api/v1/system/cloudflare/verify", { method: "POST" });
+  }
+
+  private demoMfa: MFAStatus = { enabled: false, enrolled: false, recovery_codes_remaining: 0 };
+  private demoMfaSecret = "";
+  private demoSso: Record<string, OrgSSOConfig> = {};
+  private demoCheckouts: Record<string, CheckoutSession> = {};
+
+  async createCheckoutSession(orgId: string, input: { invoice_id?: string; plan_id?: string }): Promise<CheckoutCreateResponse> {
+    if (this.demoMode) {
+      const inv = demoInvoices.find((i) => i.org_id === orgId && i.id === input.invoice_id) || demoInvoices.find((i) => i.org_id === orgId);
+      const extId = "cs_stub_" + Math.random().toString(16).slice(2, 12);
+      const sess: CheckoutSession = {
+        id: uid("chk"),
+        org_id: orgId,
+        invoice_id: inv ? inv.id : (input.invoice_id || "inv_demo"),
+        provider: "stripe_stub",
+        external_session_id: extId,
+        status: "open",
+        amount_cents: inv ? inv.total_cents : 2900,
+        currency: inv ? inv.currency : "USD",
+        checkout_url: "https://checkout.eco-stub.local/pay/" + extId,
+        created_at: new Date().toISOString(),
+      };
+      this.demoCheckouts[sess.id] = sess;
+      return {
+        session: sess,
+        customer: {
+          id: "pcus_demo_01",
+          org_id: orgId,
+          provider: "stripe_stub",
+          external_customer_id: "cus_stub_demo01",
+          email: "billing@acmecloud.dev",
+          default_payment_method: "pm_card_visa_stub",
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+      };
+    }
+    return this.request("/api/v1/orgs/" + orgId + "/billing/checkout", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  async getCheckoutSession(orgId: string, sessionId: string): Promise<CheckoutSession> {
+    if (this.demoMode && this.demoCheckouts[sessionId]) {
+      return this.demoCheckouts[sessionId];
+    }
+    return this.request("/api/v1/orgs/" + orgId + "/billing/checkout/" + sessionId);
+  }
+
+  async completeStubCheckout(orgId: string, sessionId: string): Promise<CheckoutCompleteResponse> {
+    if (this.demoMode) {
+      const now = new Date().toISOString();
+      const sess = this.demoCheckouts[sessionId] || {
+        id: sessionId,
+        org_id: orgId,
+        invoice_id: "inv_demo",
+        provider: "stripe_stub",
+        external_session_id: "cs_stub_demo",
+        status: "open" as const,
+        amount_cents: 2900,
+        currency: "USD",
+        checkout_url: "https://checkout.eco-stub.local/pay/cs_stub_demo",
+        created_at: now,
+      };
+      sess.status = "completed";
+      sess.completed_at = now;
+      this.demoCheckouts[sess.id] = sess;
+      let inv = demoInvoices.find((i) => i.org_id === orgId && i.id === sess.invoice_id);
+      if (inv) {
+        inv.status = "paid";
+        inv.paid_at = now;
+      } else {
+        inv = {
+          id: sess.invoice_id,
+          org_id: orgId,
+          invoice_number: "INV-DEMO-001",
+          period_start: now,
+          period_end: now,
+          status: "paid",
+          subtotal_cents: sess.amount_cents,
+          overage_cents: 0,
+          total_cents: sess.amount_cents,
+          currency: sess.currency,
+          line_items: [],
+          paid_at: now,
+          created_at: now,
+        };
+      }
+      return { session: sess, invoice: inv, stub_mode: true };
+    }
+    return this.request("/api/v1/orgs/" + orgId + "/billing/checkout/" + sessionId + "/complete-stub", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  }
+
+  async getMFAStatus(): Promise<MFAStatus> {
+    if (this.demoMode) {
+      return { ...this.demoMfa };
+    }
+    return this.request("/api/v1/auth/mfa/status");
+  }
+
+  async enrollMFA(): Promise<MFAEnrollResponse> {
+    if (this.demoMode) {
+      const secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+      this.demoMfaSecret = secret;
+      this.demoMfa = { enabled: false, enrolled: true, recovery_codes_remaining: 8, enrolled_at: new Date().toISOString() };
+      return {
+        secret,
+        otpauth_uri: "otpauth://totp/ECO%20UPGRADABLE:gidion%40acmecloud.dev?secret=" + secret + "&issuer=ECO%20UPGRADABLE&algorithm=SHA1&digits=6&period=30",
+        recovery_codes: ["A1B2-C3D4", "E5F6-7890", "11AA-22BB", "33CC-44DD", "55EE-66FF", "77AA-88BB", "99CC-00DD", "ABCD-EF12"],
+        enabled: false,
+      };
+    }
+    return this.request("/api/v1/auth/mfa/enroll", { method: "POST", body: JSON.stringify({}) });
+  }
+
+  async verifyMFA(code: string): Promise<MFAVerifyResponse> {
+    if (this.demoMode) {
+      if (!code.trim() || !this.demoMfaSecret) throw new Error("Enter a 6-digit code or recovery code");
+      const now = new Date().toISOString();
+      this.demoMfa = { enabled: true, enrolled: true, recovery_codes_remaining: 8, verified_at: now };
+      return { enabled: true, enrolled: true, verified_at: now, recovery_codes_remaining: 8 };
+    }
+    return this.request("/api/v1/auth/mfa/verify", { method: "POST", body: JSON.stringify({ code }) });
+  }
+
+  async disableMFA(code?: string): Promise<{ disabled: boolean; enabled: boolean }> {
+    if (this.demoMode) {
+      this.demoMfa = { enabled: false, enrolled: false, recovery_codes_remaining: 0 };
+      this.demoMfaSecret = "";
+      return { disabled: true, enabled: false };
+    }
+    return this.request("/api/v1/auth/mfa", {
+      method: "DELETE",
+      body: JSON.stringify(code ? { code } : {}),
+    });
+  }
+
+  async regenerateMFARecoveryCodes(code?: string): Promise<MFARegenerateRecoveryCodesResponse> {
+    if (this.demoMode) {
+      const codes = ["R1A2-B3C4", "R5D6-E7F8", "R9A0-B1C2", "R3D4-E5F6", "R7A8-B9C0", "R1D2-E3F4", "R5A6-B7C8", "R9D0-E1F2"];
+      this.demoMfa = { ...this.demoMfa, recovery_codes_remaining: codes.length };
+      return { recovery_codes: codes, recovery_codes_remaining: codes.length };
+    }
+    return this.request("/api/v1/auth/mfa/recovery-codes/regenerate", {
+      method: "POST",
+      body: JSON.stringify(code ? { code } : {}),
+    });
+  }
+
+  async restoreDatabaseBackupDryRun(projectId: string, dbId: string, backupId: string): Promise<BackupRestoreDryRunResult> {
+    if (this.demoMode) {
+      return {
+        safe_to_restore: true,
+        backup_id: backupId,
+        database_id: dbId,
+        backup_format: "logical_sql",
+        isolation_level: "schema",
+        wal_start_lsn: "0/1A4F000",
+        wal_end_lsn: "0/1A4F2C0",
+        estimated_rto_seconds: 12,
+        checks: [
+          { name: "backup_status", status: "pass", detail: "backup status is completed" },
+          { name: "archive_integrity", status: "pass", detail: "stub checksum verified" },
+          { name: "wal_lsn_continuity", status: "pass", detail: "WAL LSN range present" },
+          { name: "target_database_readiness", status: "pass", detail: "target database is ready" },
+        ],
+      };
+    }
+    return this.request("/api/v1/projects/" + projectId + "/databases/" + dbId + "/backups/" + backupId + "/restore-dry-run", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  }
+
+  async getOrgSSO(orgId: string): Promise<OrgSSOConfig> {
+    if (this.demoMode) {
+      return (
+        this.demoSso[orgId] || {
+          configured: false,
+          org_id: orgId,
+          client_secret_configured: false,
+          sso_domains: [],
+          enforced: false,
+          enabled: false,
+        }
+      );
+    }
+    return this.request("/api/v1/orgs/" + orgId + "/sso");
+  }
+
+  async updateOrgSSO(
+    orgId: string,
+    input: {
+      provider: "oidc" | "saml";
+      issuer_url: string;
+      client_id: string;
+      client_secret?: string;
+      sso_domains: string[];
+      enforced: boolean;
+      enabled: boolean;
+    }
+  ): Promise<OrgSSOConfig> {
+    if (this.demoMode) {
+      const cfg: OrgSSOConfig = {
+        configured: true,
+        id: "sso_demo_01",
+        org_id: orgId,
+        provider: input.provider,
+        issuer_url: input.issuer_url,
+        client_id: input.client_id,
+        client_secret_configured: !!input.client_secret || !!this.demoSso[orgId]?.client_secret_configured,
+        sso_domains: input.sso_domains,
+        enforced: input.enforced,
+        enabled: input.enabled,
+        updated_at: new Date().toISOString(),
+      };
+      this.demoSso[orgId] = cfg;
+      return cfg;
+    }
+    return this.request("/api/v1/orgs/" + orgId + "/sso", {
+      method: "PUT",
+      body: JSON.stringify(input),
+    });
+  }
+
+  async authorizeSSO(input: { org_id?: string; email?: string }): Promise<SSOAuthorizeResponse> {
+    if (this.demoMode) {
+      const orgId = input.org_id || "org_acme_01";
+      const cfg = this.demoSso[orgId];
+      if (!cfg || !cfg.enabled) throw new Error("SSO is not enabled for this organization");
+      const state = Math.random().toString(16).slice(2, 18);
+      return {
+        redirect_url: (cfg.issuer_url || "https://idp.example.com") + "/authorize?client_id=" + encodeURIComponent(cfg.client_id || "") + "&state=" + state,
+        state,
+        provider: cfg.provider || "oidc",
+        org_id: orgId,
+        issuer_url: cfg.issuer_url || "https://idp.example.com",
+        stub_mode: true,
+      };
+    }
+    return this.request("/api/v1/auth/sso/authorize", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+}
+
+export const apiClient = new EcoApiClient();

@@ -1,0 +1,19 @@
+{
+  "name": "eco-upgradable",
+  "version": "0.2.0",
+  "private": true,
+  "packageManager": "pnpm@10.34.10",
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "control-plane:dev": "cd services/control-plane && go run ./cmd/server",
+    "control-plane:test": "cd services/control-plane && go test -v ./...",
+    "control-plane:build": "cd services/control-plane && go build ./..."
+  },
+  "devDependencies": {
+    "turbo": "^2.5.0",
+    "typescript": "^5.8.0"
+  }
+}

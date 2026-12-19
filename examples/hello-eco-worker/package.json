@@ -1,0 +1,12 @@
+{
+  "name": "hello-eco-worker",
+  "version": "0.9.0",
+  "private": true,
+  "description": "Sample Cloudflare Worker for the ECO UPGRADABLE Developer Preview",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "deploy": "./deploy.sh",
+    "deploy:dry-run": "./deploy.sh --dry-run"
+  }
+}

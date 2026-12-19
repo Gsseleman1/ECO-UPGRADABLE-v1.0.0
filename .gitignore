@@ -1,0 +1,12 @@
+node_modules/
+.next/
+.turbo/
+dist/
+build/
+out/
+coverage/
+*.log
+.env
+.env.local
+services/control-plane/bin/
+services/control-plane/control-plane

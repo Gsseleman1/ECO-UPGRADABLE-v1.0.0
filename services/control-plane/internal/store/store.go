@@ -1,0 +1,189 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/eco-upgradable/control-plane/internal/domain"
+)
+
+var (
+	ErrNotFound = errors.New("resource not found")
+	ErrConflict = errors.New("resource already exists")
+)
+
+type Store interface {
+	BackendName() string
+	Ping(ctx context.Context) error
+
+	// Users & Identity
+	FindOrCreateUser(ctx context.Context, email, name string) (domain.User, error)
+	GetUserByID(ctx context.Context, id string) (domain.User, error)
+	GetUserByEmail(ctx context.Context, email string) (domain.User, error)
+	ListUserMemberships(ctx context.Context, userID string) ([]domain.OrgMembership, error)
+	GetOrgMemberRole(ctx context.Context, orgID, userID string) (domain.OrgRole, error)
+	ListOrgMembers(ctx context.Context, orgID string) ([]domain.MemberRecord, error)
+	UpsertOrgMember(ctx context.Context, orgID, userID string, role domain.OrgRole) (domain.MemberRecord, error)
+	RemoveOrgMember(ctx context.Context, orgID, userID string) error
+	CountOrgOwners(ctx context.Context, orgID string) (int, error)
+
+	// Organizations
+	ListOrgsForUser(ctx context.Context, userID string) ([]domain.Organization, error)
+	GetOrg(ctx context.Context, orgID string) (domain.Organization, error)
+	CreateOrg(ctx context.Context, org domain.Organization, ownerUserID string) (domain.Organization, error)
+	UpdateOrg(ctx context.Context, org domain.Organization) (domain.Organization, error)
+	DeleteOrg(ctx context.Context, orgID string) error
+
+	// Projects
+	ListProjectsByOrg(ctx context.Context, orgID string) ([]domain.Project, error)
+	GetProject(ctx context.Context, projectID string) (domain.Project, error)
+	CreateProject(ctx context.Context, p domain.Project) (domain.Project, error)
+	UpdateProject(ctx context.Context, p domain.Project) (domain.Project, error)
+	DeleteProject(ctx context.Context, projectID string) error
+
+	// Deployments
+	ListDeployments(ctx context.Context, projectID string) ([]domain.Deployment, error)
+	GetDeployment(ctx context.Context, projectID, deploymentID string) (domain.Deployment, error)
+	CreateDeployment(ctx context.Context, d domain.Deployment) (domain.Deployment, error)
+	UpdateDeployment(ctx context.Context, d domain.Deployment) (domain.Deployment, error)
+
+	// R2 Storage
+	ListBuckets(ctx context.Context, projectID string) ([]domain.R2Bucket, error)
+	GetBucket(ctx context.Context, projectID, bucketID string) (domain.R2Bucket, error)
+	CreateBucket(ctx context.Context, b domain.R2Bucket) (domain.R2Bucket, error)
+	DeleteBucket(ctx context.Context, projectID, bucketID string) error
+	ListObjects(ctx context.Context, bucketID string) ([]domain.R2Object, error)
+	UpsertObject(ctx context.Context, obj domain.R2Object) (domain.R2Object, error)
+	DeleteObject(ctx context.Context, bucketID, objectKey string) error
+
+	// Databases
+	ListDatabases(ctx context.Context, projectID string) ([]domain.DatabaseInstance, error)
+	GetDatabase(ctx context.Context, projectID, dbID string) (domain.DatabaseInstance, error)
+	CreateDatabase(ctx context.Context, db domain.DatabaseInstance) (domain.DatabaseInstance, error)
+	UpdateDatabase(ctx context.Context, db domain.DatabaseInstance) (domain.DatabaseInstance, error)
+	DeleteDatabase(ctx context.Context, projectID, dbID string) error
+
+	// Upgrade Engine
+	ListUpgradeReleases(ctx context.Context) ([]domain.UpgradeRelease, error)
+	GetUpgradeRelease(ctx context.Context, version string) (domain.UpgradeRelease, error)
+	ListUpgradeRuns(ctx context.Context, projectID string) ([]domain.UpgradeRun, error)
+	GetUpgradeRun(ctx context.Context, projectID, runID string) (domain.UpgradeRun, error)
+	CreateUpgradeRun(ctx context.Context, run domain.UpgradeRun) (domain.UpgradeRun, error)
+	UpdateUpgradeRun(ctx context.Context, run domain.UpgradeRun) (domain.UpgradeRun, error)
+
+	// Audit Logs
+	AppendAuditLog(ctx context.Context, log domain.AuditLog) error
+
+	// Background jobs (Batch 3, persisted)
+	CreateJob(ctx context.Context, job domain.Job) (domain.Job, error)
+	GetJob(ctx context.Context, jobID string) (domain.Job, error)
+	ListJobsByProject(ctx context.Context, projectID string) ([]domain.Job, error)
+	UpdateJob(ctx context.Context, job domain.Job) (domain.Job, error)
+
+	// R2 bucket configuration (Batch 3, persisted)
+	GetR2BucketConfig(ctx context.Context, bucketID string) (domain.R2BucketConfig, error)
+	UpsertR2BucketConfig(ctx context.Context, cfg domain.R2BucketConfig) (domain.R2BucketConfig, error)
+	DeleteR2BucketConfig(ctx context.Context, bucketID string) error
+
+	// Usage metering (Batch 3)
+	RecordUsageEvent(ctx context.Context, ev domain.UsageEvent) (domain.UsageEvent, error)
+	ListUsageEventsByProject(ctx context.Context, projectID string, limit int) ([]domain.UsageEvent, error)
+	GetUsageSummary(ctx context.Context, scope, scopeID string) (domain.UsageSummary, error)
+
+	// Webhooks & deliveries (Batch 4, persisted)
+	ListWebhooks(ctx context.Context, projectID string) ([]domain.Webhook, error)
+	GetWebhook(ctx context.Context, projectID, webhookID string) (domain.Webhook, error)
+	CreateWebhook(ctx context.Context, wh domain.Webhook) (domain.Webhook, error)
+	UpdateWebhook(ctx context.Context, wh domain.Webhook) (domain.Webhook, error)
+	DeleteWebhook(ctx context.Context, projectID, webhookID string) error
+	CreateWebhookDelivery(ctx context.Context, d domain.WebhookDelivery) (domain.WebhookDelivery, error)
+	UpdateWebhookDelivery(ctx context.Context, d domain.WebhookDelivery) (domain.WebhookDelivery, error)
+	ListWebhookDeliveries(ctx context.Context, projectID, webhookID string, limit int) ([]domain.WebhookDelivery, error)
+	ListProjectWebhookDeliveries(ctx context.Context, projectID string, limit int) ([]domain.WebhookDelivery, error)
+
+	// Project environment variables (Batch 5, values encrypted at rest)
+	ListEnvVars(ctx context.Context, projectID, environment string) ([]domain.EnvVar, error)
+	GetEnvVar(ctx context.Context, projectID, envVarID string) (domain.EnvVar, error)
+	FindEnvVar(ctx context.Context, projectID, environment, key string) (domain.EnvVar, error)
+	CreateEnvVar(ctx context.Context, v domain.EnvVar) (domain.EnvVar, error)
+	UpdateEnvVar(ctx context.Context, v domain.EnvVar) (domain.EnvVar, error)
+	DeleteEnvVar(ctx context.Context, projectID, envVarID string) error
+
+	// Audit log queries (Batch 5)
+	ListAuditLogsByOrg(ctx context.Context, orgID string, f domain.AuditFilter) ([]domain.AuditLog, error)
+	ListAuditLogsByProject(ctx context.Context, projectID string, f domain.AuditFilter) ([]domain.AuditLog, error)
+
+	// Batch 7: Password auth & Personal Access Tokens
+	CreateUserWithPassword(ctx context.Context, email, name, passwordHash string) (domain.User, error)
+	UpdateUserPassword(ctx context.Context, userID, passwordHash string) error
+	CreateAPIToken(ctx context.Context, tok domain.APIToken) (domain.APIToken, error)
+	ListAPITokens(ctx context.Context, userID string) ([]domain.APIToken, error)
+	GetAPITokenByHash(ctx context.Context, tokenHash string) (domain.APIToken, error)
+	TouchAPIToken(ctx context.Context, tokenID string, usedAt time.Time) error
+	RevokeAPIToken(ctx context.Context, userID, tokenID string) (domain.APIToken, error)
+
+	// Batch 7: Database backups
+	ListDatabaseBackups(ctx context.Context, projectID, dbID string) ([]domain.DatabaseBackup, error)
+	GetDatabaseBackup(ctx context.Context, projectID, dbID, backupID string) (domain.DatabaseBackup, error)
+	CreateDatabaseBackup(ctx context.Context, b domain.DatabaseBackup) (domain.DatabaseBackup, error)
+	UpdateDatabaseBackup(ctx context.Context, b domain.DatabaseBackup) (domain.DatabaseBackup, error)
+
+	// Batch 7: Git integration & preview environments
+	GetGitConnection(ctx context.Context, projectID string) (domain.GitConnection, error)
+	UpsertGitConnection(ctx context.Context, gc domain.GitConnection) (domain.GitConnection, error)
+	DeleteGitConnection(ctx context.Context, projectID string) error
+	ListPreviewDeployments(ctx context.Context, projectID string) ([]domain.Deployment, error)
+	ArchivePRPreviews(ctx context.Context, projectID string, prNumber int) (int, error)
+
+	// Batch 8: Billing plans, subscriptions, invoices & multi-region readiness
+	ListBillingPlans(ctx context.Context, publicOnly bool) ([]domain.BillingPlan, error)
+	GetBillingPlan(ctx context.Context, planID string) (domain.BillingPlan, error)
+	GetOrgSubscription(ctx context.Context, orgID string) (domain.OrgSubscription, error)
+	UpsertOrgSubscription(ctx context.Context, sub domain.OrgSubscription) (domain.OrgSubscription, error)
+	ListInvoices(ctx context.Context, orgID string) ([]domain.Invoice, error)
+	GetInvoice(ctx context.Context, orgID, invoiceID string) (domain.Invoice, error)
+	CreateInvoice(ctx context.Context, inv domain.Invoice) (domain.Invoice, error)
+	UpdateInvoice(ctx context.Context, inv domain.Invoice) (domain.Invoice, error)
+	GetOrgUsageInPeriod(ctx context.Context, orgID string, start, end time.Time) ([]MeterRow, error)
+	ListRegions(ctx context.Context, capability, jurisdiction string) ([]domain.Region, error)
+	GetRegion(ctx context.Context, code string) (domain.Region, error)
+	UpdateProjectRegionPolicy(ctx context.Context, projectID, primaryRegion, dataResidency string) (domain.Project, error)
+
+	// Phase 2 Batch 1: Deployment bundles
+	CreateDeploymentBundle(ctx context.Context, b domain.DeploymentBundle) (domain.DeploymentBundle, error)
+	GetDeploymentBundleByDeployment(ctx context.Context, projectID, deploymentID string) (domain.DeploymentBundle, error)
+	GetDeploymentBundle(ctx context.Context, projectID, bundleID string) (domain.DeploymentBundle, error)
+
+	// Phase 2 Batch 3: Payments, TOTP MFA & Org SSO
+	GetPaymentCustomerByOrg(ctx context.Context, orgID string) (domain.PaymentCustomer, error)
+	UpsertPaymentCustomer(ctx context.Context, c domain.PaymentCustomer) (domain.PaymentCustomer, error)
+	CreateCheckoutSession(ctx context.Context, cs domain.CheckoutSession) (domain.CheckoutSession, error)
+	GetCheckoutSession(ctx context.Context, orgID, sessionID string) (domain.CheckoutSession, error)
+	GetCheckoutSessionByExternalID(ctx context.Context, externalSessionID string) (domain.CheckoutSession, error)
+	UpdateCheckoutSession(ctx context.Context, cs domain.CheckoutSession) (domain.CheckoutSession, error)
+	GetUserMFA(ctx context.Context, userID string) (domain.UserMFA, error)
+	UpsertUserMFA(ctx context.Context, mfa domain.UserMFA) (domain.UserMFA, error)
+	DeleteUserMFA(ctx context.Context, userID string) error
+	GetOrgSSOConfig(ctx context.Context, orgID string) (domain.OrgSSOConfig, error)
+	UpsertOrgSSOConfig(ctx context.Context, cfg domain.OrgSSOConfig) (domain.OrgSSOConfig, error)
+	FindOrgSSOByDomain(ctx context.Context, emailDomain string) (domain.OrgSSOConfig, error)
+
+	// Phase 2 Batch 4: Durable observability
+	InsertObservabilityLog(ctx context.Context, entry domain.ObservabilityLog) error
+	QueryObservabilityLogs(ctx context.Context, filter domain.ObservabilityLogFilter) ([]domain.ObservabilityLog, error)
+	PruneObservabilityLogs(ctx context.Context, cutoff time.Time) (int64, error)
+	UpsertObservabilityMetricRollup(ctx context.Context, rollup domain.ObservabilityMetricRollup) (domain.ObservabilityMetricRollup, error)
+	ListObservabilityMetricRollups(ctx context.Context, limit int) ([]domain.ObservabilityMetricRollup, error)
+
+	// Production Batch 1 (v1.0.0-rc1): Payment webhook idempotency
+	GetPaymentWebhookEvent(ctx context.Context, eventID string) (domain.PaymentWebhookEvent, error)
+	RecordPaymentWebhookEvent(ctx context.Context, ev domain.PaymentWebhookEvent) (bool, error) // returns (inserted, err)
+
+	// Production Batch 2 (v1.0.0): Durable observability retention & pruning
+	GetObservabilityRetentionPolicy(ctx context.Context, orgID string) (domain.ObservabilityRetentionPolicy, bool, error)
+	UpsertObservabilityRetentionPolicy(ctx context.Context, p domain.ObservabilityRetentionPolicy) (domain.ObservabilityRetentionPolicy, error)
+	ListObservabilityRetentionPolicies(ctx context.Context) ([]domain.ObservabilityRetentionPolicy, error)
+	PruneObservabilityLogsForOrg(ctx context.Context, orgID string, cutoff time.Time) (int64, error)
+	PruneObservabilityMetricRollups(ctx context.Context, cutoff time.Time) (int64, error)
+}

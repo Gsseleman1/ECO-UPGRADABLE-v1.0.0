@@ -1,0 +1,12 @@
+name = "hello-eco-worker"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+API_GREETING = "Hello from ECO UPGRADABLE!"
+ECO_REGION = "global-edge"
+
+# Bind the R2 bucket provisioned by deploy.sh (bucket name "assets").
+# [[r2_buckets]]
+# binding = "ASSETS"
+# bucket_name = "assets"

@@ -1,0 +1,435 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  FolderOpen,
+  Globe,
+  HardDrive,
+  Lock,
+  Plus,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import type { PresignResponse, R2Bucket, R2Jurisdiction, R2Object } from "@eco/shared-types";
+import { apiClient } from "@/lib/api";
+import { formatBytes } from "@/lib/demo-data";
+import { useConsole } from "@/components/ConsoleProvider";
+import { BucketInsights } from "@/components/BucketInsights";
+import {
+  ActionButton,
+  CopyButton,
+  EmptyState,
+  ErrorBanner,
+  Modal,
+  SkeletonCard,
+  SkeletonTable,
+} from "@/components/ui";
+
+export default function StoragePage() {
+  const { activeProject, notify, handleError } = useConsole();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [buckets, setBuckets] = useState<R2Bucket[]>([]);
+  const [selectedBucketId, setSelectedBucketId] = useState<string | null>(null);
+  const [objects, setObjects] = useState<R2Object[]>([]);
+  const [loadingObjects, setLoadingObjects] = useState(false);
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [bucketName, setBucketName] = useState("");
+  const [jurisdiction, setJurisdiction] = useState<R2Jurisdiction>("auto");
+  const [publicAccess, setPublicAccess] = useState(false);
+  const [customDomain, setCustomDomain] = useState("");
+  const [submittingBucket, setSubmittingBucket] = useState(false);
+
+  const [presignOpen, setPresignOpen] = useState(false);
+  const [objectKey, setObjectKey] = useState("");
+  const [contentType, setContentType] = useState("application/json");
+  const [sizeBytes, setSizeBytes] = useState("16384");
+  const [presigning, setPresigning] = useState(false);
+  const [lastPresign, setLastPresign] = useState<PresignResponse | null>(null);
+
+  const loadBuckets = useCallback(async () => {
+    if (!activeProject) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const list = await apiClient.listBuckets(activeProject.id);
+      setBuckets(list);
+      setSelectedBucketId((prev) => (list.some((b) => b.id === prev) ? prev : list[0]?.id || null));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load R2 buckets");
+    } finally {
+      setLoading(false);
+    }
+  }, [activeProject]);
+
+  useEffect(() => {
+    loadBuckets();
+  }, [loadBuckets]);
+
+  const loadObjects = useCallback(async (bucketId: string) => {
+    if (!activeProject) return;
+    setLoadingObjects(true);
+    try {
+      const res = await apiClient.listObjects(activeProject.id, bucketId);
+      setObjects(res.objects);
+      setBuckets((prev) => prev.map((b) => (b.id === res.bucket.id ? res.bucket : b)));
+    } catch (err) {
+      handleError(err, "Failed to load bucket objects");
+    } finally {
+      setLoadingObjects(false);
+    }
+  }, [activeProject, handleError]);
+
+  useEffect(() => {
+    if (selectedBucketId) {
+      loadObjects(selectedBucketId);
+    } else {
+      setObjects([]);
+    }
+  }, [selectedBucketId, loadObjects]);
+
+  const handleCreateBucket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeProject) return;
+    setSubmittingBucket(true);
+    try {
+      const created = await apiClient.createBucket(activeProject.id, {
+        name: bucketName.trim().toLowerCase(),
+        jurisdiction,
+        public_access: publicAccess,
+        custom_domain: customDomain.trim(),
+      });
+      setBuckets((prev) => [...prev, created]);
+      setSelectedBucketId(created.id);
+      setCreateOpen(false);
+      setBucketName("");
+      setCustomDomain("");
+      notify("R2 bucket created", "success", created.name + " (" + created.jurisdiction + ")");
+    } catch (err) {
+      handleError(err, "Failed to create R2 bucket");
+    } finally {
+      setSubmittingBucket(false);
+    }
+  };
+
+  const handleDeleteBucket = async (bucket: R2Bucket) => {
+    if (!activeProject) return;
+    try {
+      await apiClient.deleteBucket(activeProject.id, bucket.id);
+      const remaining = buckets.filter((b) => b.id !== bucket.id);
+      setBuckets(remaining);
+      if (selectedBucketId === bucket.id) setSelectedBucketId(remaining[0]?.id || null);
+      notify("R2 bucket deleted", "info", bucket.name);
+    } catch (err) {
+      handleError(err, "Failed to delete bucket");
+    }
+  };
+
+  const handlePresign = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeProject || !selectedBucketId) return;
+    setPresigning(true);
+    try {
+      const res = await apiClient.presignObject(activeProject.id, selectedBucketId, {
+        object_key: objectKey.trim(),
+        content_type: contentType.trim() || "application/octet-stream",
+        size_bytes: parseInt(sizeBytes, 10) || 4096,
+      });
+      setLastPresign(res);
+      await loadObjects(selectedBucketId);
+      setObjectKey("");
+      notify("Presigned PUT URL generated", "success", res.object.object_key);
+    } catch (err) {
+      handleError(err, "Failed to presign upload URL");
+    } finally {
+      setPresigning(false);
+    }
+  };
+
+  const handleDeleteObject = async (key: string) => {
+    if (!activeProject || !selectedBucketId) return;
+    try {
+      await apiClient.deleteObject(activeProject.id, selectedBucketId, key);
+      await loadObjects(selectedBucketId);
+      notify("Object deleted", "info", key);
+    } catch (err) {
+      handleError(err, "Failed to delete object");
+    }
+  };
+
+  const selectedBucket = buckets.find((b) => b.id === selectedBucketId) || null;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-semibold text-zinc-100">Storage (Cloudflare R2)</h1>
+          <p className="mt-1 text-xs text-zinc-400">
+            S3-compatible zero-egress object storage with jurisdiction routing and presigned PUT URLs.
+          </p>
+        </div>
+        <ActionButton onClick={() => setCreateOpen(true)}>
+          <Plus className="h-3.5 w-3.5" />
+          Create Bucket
+        </ActionButton>
+      </div>
+
+      {error && <ErrorBanner message={error} onRetry={loadBuckets} />}
+
+      {loading ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <SkeletonCard />
+          <SkeletonCard />
+        </div>
+      ) : buckets.length === 0 ? (
+        <EmptyState
+          icon={<HardDrive className="h-5 w-5" />}
+          title="No R2 buckets yet"
+          description="Create a Cloudflare R2 bucket to store assets, backups, or user uploads with $0 egress."
+          action={
+            <ActionButton onClick={() => setCreateOpen(true)}>
+              <Plus className="h-3.5 w-3.5" /> Create Bucket
+            </ActionButton>
+          }
+        />
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {buckets.map((b) => {
+              const active = b.id === selectedBucketId;
+              return (
+                <div
+                  key={b.id}
+                  onClick={() => setSelectedBucketId(b.id)}
+                  className={
+                    "cursor-pointer rounded-xl border p-4 transition " +
+                    (active
+                      ? "border-emerald-500/50 bg-[#111113] ring-1 ring-emerald-500/20"
+                      : "border-[#27272a] bg-[#111113] hover:border-zinc-600")
+                  }
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <HardDrive className="h-4 w-4 text-emerald-400" />
+                      <span className="font-mono text-sm font-semibold text-zinc-100">{b.name}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteBucket(b);
+                      }}
+                      className="rounded p-1 text-zinc-500 hover:bg-rose-500/10 hover:text-rose-400"
+                      aria-label="Delete bucket"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center gap-2 font-mono text-[11px] text-zinc-400">
+                    <span className="rounded border border-[#27272a] bg-zinc-900 px-1.5 py-0.5 uppercase">
+                      {b.jurisdiction}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded border border-[#27272a] bg-zinc-900 px-1.5 py-0.5">
+                      {b.public_access ? <Globe className="h-3 w-3 text-sky-400" /> : <Lock className="h-3 w-3 text-zinc-400" />}
+                      {b.public_access ? "public" : "private"}
+                    </span>
+                  </div>
+                  <div className="mt-3 flex items-center justify-between border-t border-[#27272a] pt-3 font-mono text-[11px] text-zinc-400">
+                    <span>{b.object_count} object(s)</span>
+                    <span className="text-zinc-200">{formatBytes(b.total_size_bytes)}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {selectedBucket && activeProject && (
+            <BucketInsights projectId={activeProject.id} bucket={selectedBucket} objects={objects} />
+          )}
+
+          {selectedBucket && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <FolderOpen className="h-4 w-4 text-sky-400" />
+                  <h2 className="text-sm font-semibold text-zinc-100">
+                    Objects in <span className="font-mono text-emerald-400">{selectedBucket.name}</span>
+                  </h2>
+                  {selectedBucket.custom_domain && (
+                    <span className="rounded border border-[#27272a] bg-zinc-900 px-2 py-0.5 font-mono text-[11px] text-sky-300">
+                      https://{selectedBucket.custom_domain}
+                    </span>
+                  )}
+                </div>
+                <ActionButton size="sm" onClick={() => { setLastPresign(null); setPresignOpen(true); }}>
+                  <Upload className="h-3.5 w-3.5" />
+                  Generate Presigned Upload URL
+                </ActionButton>
+              </div>
+
+              {loadingObjects ? (
+                <SkeletonTable rows={3} />
+              ) : objects.length === 0 ? (
+                <EmptyState
+                  icon={<FolderOpen className="h-5 w-5" />}
+                  title="Bucket is empty"
+                  description="Generate a presigned S3 PUT URL to upload your first object into this R2 bucket."
+                />
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-[#27272a] bg-[#111113]">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-[#27272a] bg-zinc-950/60 font-mono text-[11px] uppercase text-zinc-400">
+                      <tr>
+                        <th className="px-5 py-3">Object Key</th>
+                        <th className="px-5 py-3">Content-Type</th>
+                        <th className="px-5 py-3">Size</th>
+                        <th className="px-5 py-3">ETag</th>
+                        <th className="px-5 py-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#27272a]">
+                      {objects.map((o) => (
+                        <tr key={o.id} className="hover:bg-zinc-900/40">
+                          <td className="px-5 py-3.5 font-mono text-zinc-100">{o.object_key}</td>
+                          <td className="px-5 py-3.5 font-mono text-zinc-400">{o.content_type}</td>
+                          <td className="px-5 py-3.5 font-mono text-zinc-200">{formatBytes(o.size_bytes)}</td>
+                          <td className="px-5 py-3.5 font-mono text-zinc-500">{o.etag}</td>
+                          <td className="px-5 py-3.5 text-right">
+                            <ActionButton size="sm" variant="danger" onClick={() => handleDeleteObject(o.object_key)}>
+                              <Trash2 className="h-3 w-3" />
+                            </ActionButton>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Create Bucket Modal */}
+      <Modal
+        open={createOpen}
+        title="Create Cloudflare R2 Bucket"
+        description="Requires admin role or higher."
+        onClose={() => setCreateOpen(false)}
+      >
+        <form onSubmit={handleCreateBucket} className="space-y-4 text-xs">
+          <div>
+            <label className="mb-1.5 block font-medium text-zinc-300">Bucket Name</label>
+            <input
+              type="text"
+              required
+              pattern="[a-z0-9][a-z0-9-]{1,61}[a-z0-9]"
+              value={bucketName}
+              onChange={(e) => setBucketName(e.target.value)}
+              placeholder="user-avatars"
+              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1.5 block font-medium text-zinc-300">Jurisdiction</label>
+              <select
+                value={jurisdiction}
+                onChange={(e) => setJurisdiction(e.target.value as R2Jurisdiction)}
+                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-emerald-500 focus:outline-none"
+              >
+                <option value="auto">auto (Global)</option>
+                <option value="eu">eu (European Union)</option>
+                <option value="fedramp">fedramp</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block font-medium text-zinc-300">Custom Domain (optional)</label>
+              <input
+                type="text"
+                value={customDomain}
+                onChange={(e) => setCustomDomain(e.target.value)}
+                placeholder="assets.example.com"
+                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-zinc-300">
+            <input
+              type="checkbox"
+              checked={publicAccess}
+              onChange={(e) => setPublicAccess(e.target.checked)}
+              className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 accent-emerald-500"
+            />
+            Allow public read access via r2.dev / custom domain
+          </label>
+          <div className="flex justify-end gap-2 pt-2">
+            <ActionButton variant="secondary" onClick={() => setCreateOpen(false)}>Cancel</ActionButton>
+            <ActionButton type="submit" loading={submittingBucket}>Create Bucket</ActionButton>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Presign Object Modal */}
+      <Modal
+        open={presignOpen}
+        title="Generate Presigned R2 Upload URL"
+        description="Creates an AWS4-HMAC-SHA256 signed PUT URL (15m TTL) and registers the object key."
+        onClose={() => setPresignOpen(false)}
+      >
+        <form onSubmit={handlePresign} className="space-y-4 text-xs">
+          <div>
+            <label className="mb-1.5 block font-medium text-zinc-300">Object Key</label>
+            <input
+              type="text"
+              required
+              value={objectKey}
+              onChange={(e) => setObjectKey(e.target.value)}
+              placeholder="uploads/2026/report.json"
+              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1.5 block font-medium text-zinc-300">Content-Type</label>
+              <input
+                type="text"
+                value={contentType}
+                onChange={(e) => setContentType(e.target.value)}
+                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block font-medium text-zinc-300">Size (bytes)</label>
+              <input
+                type="number"
+                min={1}
+                value={sizeBytes}
+                onChange={(e) => setSizeBytes(e.target.value)}
+                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {lastPresign && (
+            <div className="space-y-2 rounded-lg border border-emerald-500/30 bg-emerald-950/20 p-3">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[11px] font-medium text-emerald-300">
+                  PUT URL Ready (expires in 15m)
+                </span>
+                <CopyButton text={lastPresign.upload_url} label="Copy URL" />
+              </div>
+              <p className="break-all font-mono text-[10px] text-zinc-300">{lastPresign.upload_url}</p>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <ActionButton variant="secondary" onClick={() => setPresignOpen(false)}>Close</ActionButton>
+            <ActionButton type="submit" loading={presigning}>Generate URL</ActionButton>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

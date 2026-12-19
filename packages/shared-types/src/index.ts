@@ -1,0 +1,1150 @@
+export type OrgRole = "owner" | "admin" | "developer" | "viewer";
+
+export interface ApiErrorEnvelope {
+  error: {
+    code: string;
+    message: string;
+    details?: unknown;
+    request_id?: string;
+  };
+}
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  avatar_url?: string;
+  created_at: string;
+}
+
+export interface OrgMembership {
+  org_id: string;
+  org_name: string;
+  org_slug: string;
+  role: OrgRole;
+  joined_at: string;
+}
+
+export interface AuthSessionResponse {
+  token: string;
+  user: User;
+  memberships: OrgMembership[];
+}
+
+export interface Organization {
+  id: string;
+  name: string;
+  slug: string;
+  plan: string;
+  role?: OrgRole;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MemberRecord {
+  org_id: string;
+  user_id: string;
+  email: string;
+  name: string;
+  role: OrgRole;
+  joined_at: string;
+}
+
+export interface Project {
+  id: string;
+  org_id: string;
+  name: string;
+  slug: string;
+  region: string;
+  platform_version: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  metadata?: Record<string, unknown>;
+  primary_region?: string;
+  data_residency?: DataResidency;
+}
+
+export type DeploymentStatus = "queued" | "building" | "ready" | "failed" | "rolled_back" | "archived";
+
+export interface Deployment {
+  id: string;
+  project_id: string;
+  target: "cloudflare-workers" | "cloudflare-pages";
+  environment: "production" | "preview";
+  branch: string;
+  commit_sha: string;
+  commit_message: string;
+  preview_url: string;
+  status: DeploymentStatus;
+  created_by: string;
+  created_at: string;
+  finished_at?: string;
+  // Batch 7: PR preview environments
+  pr_number?: number;
+  is_preview?: boolean;
+  archived_at?: string;
+  // Phase 2 Batch 1: Bundle uploads & eco.json manifests
+  bundle_id?: string;
+  manifest_json?: Record<string, unknown>;
+  bundle_sha256?: string;
+}
+
+export type R2Jurisdiction = "auto" | "eu" | "fedramp";
+
+export interface R2Bucket {
+  id: string;
+  project_id: string;
+  name: string;
+  jurisdiction: R2Jurisdiction;
+  public_access: boolean;
+  custom_domain: string;
+  object_count: number;
+  total_size_bytes: number;
+  created_at: string;
+  cors_rules?: R2CORSRule[];
+}
+
+export interface R2Object {
+  id: string;
+  bucket_id: string;
+  object_key: string;
+  content_type: string;
+  size_bytes: number;
+  etag: string;
+  uploaded_by: string;
+  uploaded_at: string;
+}
+
+export interface ApplyUpgradeRequest {
+  target_version: string;
+  strategy: UpgradeStrategy;
+  auto_advance?: boolean;
+}
+
+export interface PresignResponse {
+  upload_url: string;
+  method: "PUT";
+  expires_at: string;
+  object: R2Object;
+}
+
+export type DatabaseTier = "nano" | "micro" | "small" | "medium";
+export type DatabaseStatus = "provisioning" | "running" | "ready" | "pausing" | "paused" | "resuming" | "branching" | "deleting" | "failed";
+
+export interface DatabaseInstance {
+  id: string;
+  project_id: string;
+  name: string;
+  engine: "postgres";
+  version: string;
+  tier: DatabaseTier;
+  region: string;
+  status: DatabaseStatus;
+  pooling_enabled: boolean;
+  storage_gb: number;
+  parent_db_id?: string;
+  connection_uri: string;
+  masked_uri: string;
+  created_at: string;
+  // Batch 4 lifecycle
+  parent_id?: string;
+  branch_name?: string;
+  branch_point_lsn?: string;
+  branch_point_in_time?: string;
+  paused_at?: string;
+  resumed_at?: string;
+  storage_mb?: number;
+  last_backup_at?: string;
+  wal_lsn?: string;
+  job_id?: string;
+  // Phase 2 Batch 2: tenant provisioning & regional placement
+  provision_mode?: "stub" | "local_postgres";
+  tenant_schema?: string;
+  failover_region?: string;
+  placement_score?: number;
+  placement_reason?: string;
+  // Production Batch 1 (v1.0.0-rc1): stronger tenant isolation
+  isolation_level?: "schema" | "database" | "dedicated_cluster_stub" | string;
+  tenant_db?: string;
+  tenant_role?: string;
+}
+
+export type UpgradeChannel = "stable" | "canary" | "candidate" | "lts";
+export type UpgradeStrategy = "blue-green" | "canary";
+export type UpgradeRunStatus = "pending" | "running" | "paused" | "completed" | "failed" | "rolled_back";
+
+export interface UpgradeRelease {
+  version: string;
+  channel: UpgradeChannel;
+  min_compatible_version: string;
+  breaking: boolean;
+  summary: string;
+  release_notes: string;
+  released_at: string;
+  // Batch 5 catalog metadata
+  changelog?: string[];
+  migrations_included?: string[];
+  worker_compat_date?: string;
+  min_from_version?: string;
+  deprecation_notes?: string[];
+}
+
+export type PreflightSeverity = "blocker" | "warning" | "info";
+
+export type PreflightCheckName =
+  | "version_path"
+  | "schema_migrations"
+  | "worker_runtime_compat"
+  | "r2_bindings"
+  | "database_health"
+  | "active_deployments"
+  | "rollback_snapshot";
+
+export interface PreflightCheck {
+  name: string;
+  status: "passed" | "warning" | "failed";
+  severity?: PreflightSeverity;
+  detail: string;
+  duration_ms?: number;
+  remediation?: string;
+  evidence?: Record<string, unknown>;
+}
+
+export interface PreflightResult {
+  project_id: string;
+  current_version: string;
+  target_version: string;
+  compatible: boolean;
+  checks: PreflightCheck[];
+  checked_at: string;
+}
+
+export type UpgradeStepStatus = "pending" | "running" | "completed" | "paused" | "failed" | "rolled_back" | "skipped";
+
+export type CanaryStage = "preflight" | "snapshot" | "migrate" | "canary_10" | "canary_50" | "rollout_100" | "verify" | "completed";
+export type BlueGreenStage = "preflight" | "snapshot" | "migrate" | "green_deploy" | "health_gate" | "traffic_cutover" | "verify" | "completed";
+export type UpgradeStage = CanaryStage | BlueGreenStage | "rollback";
+
+export interface UpgradeStep {
+  name: string;
+  status: UpgradeStepStatus;
+  duration_ms: number;
+  message: string;
+  traffic_percent?: number;
+  started_at?: string;
+  completed_at?: string;
+  logs?: string[];
+}
+
+export interface UpgradeHealth {
+  error_rate_pct: number;
+  p95_latency_ms: number;
+  healthy: boolean;
+  sampled_at: string;
+}
+
+export interface UpgradeRun {
+  id: string;
+  project_id: string;
+  from_version: string;
+  to_version: string;
+  strategy: UpgradeStrategy;
+  status: UpgradeRunStatus;
+  steps: UpgradeStep[];
+  initiated_by: string;
+  started_at: string;
+  completed_at?: string;
+  auto_advance?: boolean;
+  current_stage?: string;
+  traffic_percent?: number;
+  awaiting_advance?: boolean;
+  job_id?: string;
+  health?: UpgradeHealth;
+  logs?: string[];
+}
+
+export interface ProjectUpgradesResponse {
+  project_id: string;
+  current_version: string;
+  runs: UpgradeRun[];
+}
+
+// ---------- Batch 2: Cloudflare R2 adapter surface ----------
+
+export type R2StorageClass = "Standard" | "InfrequentAccess";
+export type R2LocationHint = "wnam" | "enam" | "weur" | "eeur" | "apac" | "oc";
+
+export interface R2CORSRule {
+  id?: string;
+  allowed_origins: string[];
+  allowed_methods: string[];
+  allowed_headers?: string[];
+  expose_headers?: string[];
+  max_age_seconds?: number;
+}
+
+export interface R2CORSResponse {
+  bucket_id: string;
+  bucket: string;
+  rules: R2CORSRule[];
+  r2_mode: "stub" | "live";
+}
+
+export interface R2BucketUsage {
+  bucket_name: string;
+  object_count: number;
+  payload_bytes: number;
+  metadata_bytes: number;
+  storage_class: string;
+  class_a_ops_estimate: number;
+  class_b_ops_estimate: number;
+  measured_at: string;
+}
+
+export interface R2PublicAccess {
+  r2_dev_enabled?: boolean;
+  r2_dev_domain?: string;
+  custom_domains?: string[];
+  [key: string]: unknown;
+}
+
+export interface R2BucketUsageResponse {
+  bucket_id: string;
+  usage: R2BucketUsage;
+  public_access?: R2PublicAccess;
+  jurisdiction: R2Jurisdiction;
+  r2_mode: "stub" | "live";
+}
+
+export interface PresignGetResponse {
+  download_url: string;
+  method: "GET";
+  expires_at: string;
+  signed_headers: string;
+  object_key: string;
+  r2_mode: "stub" | "live";
+}
+
+export interface SigV4QueryParams {
+  "X-Amz-Algorithm": "AWS4-HMAC-SHA256";
+  "X-Amz-Credential": string;
+  "X-Amz-Date": string;
+  "X-Amz-Expires": string;
+  "X-Amz-SignedHeaders": string;
+  "X-Amz-Signature": string;
+}
+
+// ---------- Batch 2: background jobs (NATS JetStream / in-memory bus) ----------
+
+export type JobSubject = "eco.jobs.deployments" | "eco.jobs.upgrades" | "eco.jobs.databases";
+export type JobStatus = "queued" | "running" | "completed" | "failed";
+
+export interface JobLogEntry {
+  at: string;
+  level: string;
+  message: string;
+}
+
+export interface Job {
+  id: string;
+  project_id: string;
+  subject: JobSubject;
+  type: string;
+  resource_id: string;
+  status: JobStatus;
+  attempts: number;
+  max_attempts: number;
+  payload?: Record<string, unknown>;
+  logs: JobLogEntry[];
+  last_error?: string;
+  created_at: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
+export interface ProjectJobsResponse {
+  project_id: string;
+  bus: "nats-jetstream" | "memory" | "disabled" | "demo";
+  subjects: JobSubject[];
+  jobs: Job[];
+}
+
+/** Deployment / database create responses may carry the enqueued background job id (HTTP 202). */
+export interface AsyncJobRef {
+  job_id?: string;
+}
+
+// ---------- Batch 3: persisted R2 config + usage metering ----------
+
+export interface R2BucketConfig {
+  bucket_id: string;
+  location_hint: string;
+  storage_class: string;
+  jurisdiction: string;
+  cors_rules: R2CORSRule[];
+  public_access: boolean;
+  r2_dev_enabled: boolean;
+  custom_domain: string;
+  updated_at: string;
+}
+
+export interface R2PublicAccessUpdate {
+  public_access?: boolean;
+  custom_domain?: string;
+}
+
+export interface R2PublicAccessResponse {
+  bucket_id: string;
+  bucket: string;
+  public_access: boolean;
+  custom_domain: string;
+  r2_public_access: R2PublicAccess;
+  config: R2BucketConfig;
+  r2_mode: "stub" | "live";
+}
+
+export type UsageMeter =
+  | "deployment.triggered"
+  | "r2.bucket_created"
+  | "r2.presign_put"
+  | "r2.presign_get"
+  | "db.provisioned"
+  | "db.branched"
+  | "upgrade.applied"
+  // Batch 6
+  | "deployment.rolled_back"
+  | "r2.cors_updated"
+  | "r2.public_access_updated"
+  | "db.paused"
+  | "db.resumed"
+  | "upgrade.rolled_back"
+  | "env.secret_revealed"
+  | "env.keys_rotated"
+  | "webhook.delivered"
+  | (string & {});
+
+export interface UsageEvent {
+  id: string;
+  org_id: string;
+  project_id: string;
+  meter: UsageMeter;
+  quantity: number;
+  unit: string;
+  metadata?: Record<string, unknown>;
+  recorded_at: string;
+}
+
+export interface UsageMeterTotal {
+  meter: UsageMeter;
+  events: number;
+  quantity: number;
+  unit: string;
+  unit_price_usd_cents: number;
+  estimated_usd_cents: number;
+}
+
+export interface UsageSummary {
+  scope: "project" | "org";
+  scope_id: string;
+  total_events: number;
+  estimated_total_usd_cents: number;
+  estimated_total_usd: number;
+  currency: string;
+  meters: UsageMeterTotal[];
+  generated_at: string;
+}
+
+export interface ProjectUsageResponse {
+  project_id: string;
+  summary: UsageSummary;
+  recent_events: UsageEvent[];
+  stub_pricing_usd_cents: Record<string, number>;
+}
+
+// Batch 6
+export interface ProjectUsageQuery {
+  meter?: string;
+  limit?: number;
+}
+
+export interface ProjectUsageResponseBatch6 extends ProjectUsageResponse {
+  active_meters?: number;
+  known_meters?: string[];
+  meter_filter?: string;
+  limit?: number;
+}
+
+export type JobStatusBatch6 = "queued" | "running" | "completed" | "failed" | "dead_letter";
+
+export interface JobDurabilityFields {
+  attempts: number;
+  max_attempts: number;
+  last_error?: string;
+  next_retry_at?: string;
+  dead_lettered_at?: string;
+  dlq_reason?: string;
+}
+
+export interface EnvKeyStatusResponse {
+  project_id: string;
+  primary_key_version: string;
+  available_key_versions: string[];
+  counts_by_key_version: Record<string, number>;
+  total_env_vars: number;
+  pending_rotation: number;
+  algorithm: string;
+}
+
+export interface EnvKeyRotationResponse {
+  project_id: string;
+  rotated_count: number;
+  already_current_count: number;
+  primary_key_version: string;
+  failed_ids: string[];
+}
+
+export interface OrgUsageResponse {
+  org_id: string;
+  summary: UsageSummary;
+  stub_pricing_usd_cents: Record<string, number>;
+}
+
+// ---------- Batch 4: webhooks, observability, DB lifecycle ----------
+
+export interface DatabaseLifecycleFields {
+  parent_id?: string;
+  branch_name?: string;
+  branch_point_lsn?: string;
+  branch_point_in_time?: string;
+  paused_at?: string;
+  resumed_at?: string;
+  storage_mb?: number;
+  last_backup_at?: string;
+  wal_lsn?: string;
+}
+
+export interface ProjectSettings {
+  slug?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export type WebhookEventPattern =
+  | "*"
+  | "deployment.*"
+  | "upgrade.*"
+  | "deployment.queued"
+  | "deployment.ready"
+  | "deployment.rolled_back"
+  | "upgrade.started"
+  | "upgrade.paused"
+  | "upgrade.completed"
+  | "upgrade.rolled_back";
+
+export interface Webhook {
+  id: string;
+  project_id: string;
+  url: string;
+  secret?: string;
+  secret_hint?: string;
+  events: string[];
+  enabled: boolean;
+  description?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type WebhookDeliveryStatus = "pending" | "delivered" | "failed" | "stubbed";
+
+export interface WebhookDelivery {
+  id: string;
+  webhook_id: string;
+  project_id: string;
+  event_type: string;
+  payload: Record<string, unknown>;
+  status: WebhookDeliveryStatus;
+  response_code: number;
+  attempts: number;
+  error?: string;
+  signature?: string;
+  mode?: string;
+  duration_ms: number;
+  created_at: string;
+  delivered_at?: string;
+}
+
+export interface WebhookListResponse {
+  project_id: string;
+  webhooks: Webhook[];
+  event_catalog: string[];
+  delivery_mode: "stub" | "live";
+  recent_deliveries: WebhookDelivery[];
+}
+
+export type LogLevel = "info" | "warn" | "error";
+
+export interface LogEntry {
+  id: string;
+  timestamp: string;
+  level: LogLevel;
+  component: string;
+  project_id?: string;
+  request_id?: string;
+  message: string;
+  fields?: Record<string, unknown>;
+}
+
+export interface LogsResponse {
+  logs: LogEntry[];
+  count: number;
+  by_level: Record<LogLevel, number>;
+  components: string[];
+  buffered: number;
+  capacity: number;
+  project_id?: string;
+}
+
+export interface LogQuery {
+  level?: string;
+  component?: string;
+  q?: string;
+  limit?: number;
+  since?: string;
+}
+
+export interface MetricsSnapshot {
+  generated_at: string;
+  http: {
+    total: number;
+    by_status_class: Record<string, number>;
+    routes: { method: string; route: string; status_class: string; count: number; avg_ms: number }[];
+  };
+  latency: { count: number; avg_ms: number; p50_ms: number; p95_ms: number; max_ms: number };
+  jobs_by_type: Record<string, Record<string, number>>;
+  jobs_by_status: Record<string, number>;
+  upgrade_runs_by_status: Record<string, number>;
+  webhook_deliveries_by_status: Record<string, number>;
+  runtime: { goroutines: number; heap_alloc_mb: number; heap_sys_mb: number; gc_cycles: number; go_version: string; uptime_seconds: number };
+}
+
+// ---------- Batch 5: auth session, environment variables, audit logs ----------
+
+export type EnvVarEnvironment = "production" | "preview" | "development";
+
+export interface EnvVar {
+  id: string;
+  project_id: string;
+  key: string;
+  value: string;
+  has_value: boolean;
+  masked: boolean;
+  key_version: string;
+  environment: EnvVarEnvironment;
+  is_secret: boolean;
+  description: string;
+  created_by: string;
+  updated_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EnvVarListResponse {
+  env_vars: EnvVar[];
+  environment: string;
+  encryption: { algorithm: string; key_version: string };
+}
+
+export interface EnvVarRevealResponse {
+  id: string;
+  key: string;
+  environment: EnvVarEnvironment;
+  is_secret: boolean;
+  value: string;
+  key_version: string;
+}
+
+export interface EnvVarInput {
+  key?: string;
+  value?: string;
+  environment?: EnvVarEnvironment;
+  is_secret?: boolean;
+  description?: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  org_id: string;
+  project_id?: string;
+  actor_id: string;
+  actor_user_id?: string;
+  actor_email?: string;
+  action: string;
+  resource_type: string;
+  resource_id: string;
+  summary?: string;
+  metadata?: Record<string, unknown>;
+  request_id?: string;
+  created_at: string;
+}
+
+export interface AuditLogQuery {
+  action?: string;
+  resource_type?: string;
+  actor?: string;
+  limit?: number;
+}
+
+export interface AuditLogResponse {
+  audit_logs: AuditLogEntry[];
+  count: number;
+  scope: "org" | "project";
+  scope_id: string;
+}
+
+// ---------- Batch 7: Personal Access Tokens, DB Backups, Git Integration & PR Previews ----------
+
+export interface APIToken {
+  id: string;
+  user_id: string;
+  org_id?: string;
+  name: string;
+  token_prefix: string;
+  scopes: string[];
+  expires_at?: string;
+  last_used_at?: string;
+  revoked_at?: string;
+  created_at: string;
+}
+
+export interface CreateAPITokenResponse {
+  token: APIToken;
+  plaintext_token: string;
+}
+
+export interface DatabaseBackup {
+  id: string;
+  database_id: string;
+  project_id: string;
+  label: string;
+  status: "creating" | "completed" | "restoring" | "failed";
+  size_mb: number;
+  wal_lsn: string;
+  backup_type: "manual" | "scheduled" | "pre_upgrade";
+  created_by: string;
+  created_at: string;
+  completed_at?: string;
+  // Phase 2 Batch 2: WAL-style physical backup metadata & verification
+  wal_start_lsn?: string;
+  wal_end_lsn?: string;
+  archive_uri?: string;
+  checksum_sha256?: string;
+  storage_mode?: "stub" | "local_fs";
+  verified_at?: string;
+  // Production Batch 1 (v1.0.0-rc1): backup format & retention
+  backup_format?: "logical_sql" | "pg_basebackup_stub" | string;
+  retention_days?: number;
+}
+
+export interface BackupRestoreDryRunCheck {
+  name: string;
+  status: "pass" | "warn" | "fail";
+  detail: string;
+}
+
+export interface BackupRestoreDryRunResult {
+  safe_to_restore: boolean;
+  backup_id: string;
+  database_id: string;
+  backup_format: string;
+  isolation_level: string;
+  wal_start_lsn: string;
+  wal_end_lsn: string;
+  estimated_rto_seconds: number;
+  checks: BackupRestoreDryRunCheck[];
+}
+
+export interface BackupVerifyResponse {
+  backup: DatabaseBackup;
+  verified: boolean;
+  checksum_match: boolean;
+  details?: string;
+}
+
+export interface DatabaseBackupsResponse {
+  database_id: string;
+  last_backup_at?: string;
+  backups: DatabaseBackup[];
+  count: number;
+}
+
+export type GitProvider = "github" | "gitlab" | "origin";
+
+export interface GitConnection {
+  id: string;
+  project_id: string;
+  provider: GitProvider;
+  repo_owner: string;
+  repo_name: string;
+  default_branch: string;
+  webhook_secret_prefix?: string;
+  auto_deploy: boolean;
+  pr_previews: boolean;
+  last_sync_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GitConnectionResponse {
+  connected: boolean;
+  connection: GitConnection | null;
+  webhook_url: string;
+  webhook_secret?: string;
+}
+
+export interface PreviewsResponse {
+  previews: Deployment[];
+  count: number;
+  active_count: number;
+  archived_count: number;
+}
+
+// ---------- Batch 8: Billing & Multi-Region Readiness ----------
+
+export interface BillingPlan {
+  id: string;
+  name: string;
+  monthly_base_cents: number;
+  included_quotas: Record<string, number>;
+  overage_rates: Record<string, number>;
+  features: string[];
+  is_public: boolean;
+  created_at: string;
+}
+
+export type SubscriptionStatus = "active" | "past_due" | "canceled";
+
+export interface OrgSubscription {
+  id: string;
+  org_id: string;
+  plan_id: string;
+  status: SubscriptionStatus;
+  billing_email: string;
+  current_period_start: string;
+  current_period_end: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QuotaUsage {
+  meter: string;
+  included: number;
+  used: number;
+  overage: number;
+  utilization_pct: number;
+  overage_rate_cents: number;
+  overage_cost_cents: number;
+  status: "ok" | "warning" | "exceeded";
+}
+
+export interface OrgSubscriptionResponse {
+  subscription: OrgSubscription;
+  plan: BillingPlan;
+  quotas: QuotaUsage[];
+  estimated_overage_cents: number;
+  estimated_total_cents: number;
+  warnings?: string[];
+}
+
+export interface InvoiceLineItem {
+  code: string;
+  description: string;
+  meter?: string;
+  quantity: number;
+  included?: number;
+  billable_units: number;
+  unit_price_cents: number;
+  amount_cents: number;
+}
+
+export type InvoiceStatus = "draft" | "issued" | "paid" | "void";
+
+export interface Invoice {
+  id: string;
+  org_id: string;
+  subscription_id?: string;
+  invoice_number: string;
+  period_start: string;
+  period_end: string;
+  status: InvoiceStatus;
+  subtotal_cents: number;
+  overage_cents: number;
+  total_cents: number;
+  currency: string;
+  line_items: InvoiceLineItem[];
+  issued_at?: string;
+  paid_at?: string;
+  created_at: string;
+}
+
+export type RegionProvider = "cloudflare" | "hybrid" | "self-hosted";
+export type RegionJurisdiction = "GLOBAL" | "US" | "EU" | "AF" | "APAC";
+export type DataResidency = "any" | "us" | "eu" | "af" | "apac";
+
+export interface Region {
+  code: string;
+  display_name: string;
+  provider: RegionProvider;
+  jurisdiction: RegionJurisdiction;
+  capabilities: string[];
+  status: "active" | "degraded" | "planned";
+  latency_tier: string;
+  created_at: string;
+}
+
+export interface RegionPlacementItem {
+  kind: "database" | "r2_bucket";
+  id: string;
+  name: string;
+  location: string;
+  compliant: boolean;
+}
+
+export interface ProjectRegionPolicy {
+  project_id: string;
+  primary_region: string;
+  data_residency: DataResidency;
+  allowed_regions: Region[];
+  placement: RegionPlacementItem[];
+}
+
+export interface DeploymentBundle {
+  id: string;
+  deployment_id: string;
+  project_id: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  sha256_checksum: string;
+  manifest_json: Record<string, unknown>;
+  warnings?: string[];
+  created_by: string;
+  created_at: string;
+}
+
+export interface CloudflareCheck {
+  name: string;
+  status: "pass" | "warn" | "fail" | "stub" | "skipped";
+  detail?: string;
+  message: string;
+  latency_ms?: number;
+}
+
+export interface CloudflareStatusReport {
+  status: "stub_ready" | "live_ready" | "live_misconfigured";
+  r2_mode: "stub" | "live";
+  deploy_mode: "stub" | "live";
+  configured: boolean;
+  account_id_masked: string;
+  api_token_configured: boolean;
+  r2_s3_keys_configured: boolean;
+  missing_env_vars: string[];
+  checks: CloudflareCheck[];
+  checked_at: string;
+}
+
+export interface CloudflareVerifyResult extends CloudflareStatusReport {
+  verified: boolean;
+  ready_for_live?: boolean;
+  token_status: "stub_skipped" | "active" | "invalid" | "error" | "missing_credentials";
+  token_id?: string;
+  error_code?: string;
+}
+
+// Phase 2 Batch 2: Regional Workload Placement Advisor
+export type PlacementWorkloadType = "postgres" | "r2" | "workers";
+
+export interface PlacementCandidate {
+  region_code: string;
+  display_name: string;
+  provider: string;
+  jurisdiction: string;
+  status: string;
+  latency_tier: string;
+  capabilities: string[];
+  score: number;
+  eligible: boolean;
+  reason: string;
+}
+
+export interface PlacementDecision {
+  project_id: string;
+  workload_type: PlacementWorkloadType;
+  data_residency: DataResidency;
+  primary_region: string;
+  selected_region: string;
+  failover_region: string;
+  score: number;
+  reason: string;
+  candidates: PlacementCandidate[];
+}
+
+// Phase 2 Batch 3: Payment Processor Stub, TOTP MFA, Org SSO & PAT Scopes
+export type PATScope =
+  | "*"
+  | "read:all"
+  | "read:projects"
+  | "write:deployments"
+  | "write:databases"
+  | "write:storage"
+  | "write:env"
+  | "admin:billing"
+  | "admin:security";
+
+export interface PaymentCustomer {
+  id: string;
+  org_id: string;
+  provider: string;
+  external_customer_id: string;
+  email: string;
+  default_payment_method: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CheckoutSession {
+  id: string;
+  org_id: string;
+  invoice_id: string;
+  provider: string;
+  external_session_id: string;
+  status: "open" | "completed" | "expired";
+  amount_cents: number;
+  currency: string;
+  checkout_url: string;
+  completed_at?: string;
+  created_at: string;
+}
+
+export interface CheckoutCreateResponse {
+  session: CheckoutSession;
+  customer: PaymentCustomer;
+}
+
+export interface CheckoutCompleteResponse {
+  session: CheckoutSession;
+  invoice: Invoice;
+  signature?: string;
+  stub_mode: boolean;
+}
+
+export interface MFAStatus {
+  enabled: boolean;
+  enrolled: boolean;
+  recovery_codes_remaining: number;
+  enrolled_at?: string;
+  verified_at?: string;
+}
+
+export interface MFAEnrollResponse {
+  secret: string;
+  otpauth_uri: string;
+  recovery_codes: string[];
+  enabled: boolean;
+}
+
+export interface MFAVerifyResponse {
+  enabled: boolean;
+  enrolled: boolean;
+  verified_at?: string;
+  recovery_codes_remaining: number;
+  used_recovery_code?: boolean;
+}
+
+export interface MFARegenerateRecoveryCodesResponse {
+  recovery_codes: string[];
+  recovery_codes_remaining: number;
+}
+
+export interface OrgSSOConfig {
+  configured: boolean;
+  id?: string;
+  org_id: string;
+  provider?: "oidc" | "saml";
+  issuer_url?: string;
+  client_id?: string;
+  client_secret_configured: boolean;
+  sso_domains: string[];
+  enforced: boolean;
+  enabled: boolean;
+  updated_at?: string;
+}
+
+export interface SSOAuthorizeResponse {
+  redirect_url: string;
+  state: string;
+  provider: "oidc" | "saml";
+  org_id: string;
+  issuer_url: string;
+  stub_mode: boolean;
+}
+
+// Phase 2 Batch 4: Durable Observability Logs & Metric Rollups
+export interface ObservabilityMetricRollup {
+  id: string;
+  bucket_start: string;
+  window_minutes: number;
+  total_requests: number;
+  status_2xx: number;
+  status_4xx: number;
+  status_5xx: number;
+  p95_latency_ms: number;
+  jobs_completed: number;
+  jobs_failed: number;
+  jobs_dead_lettered: number;
+  created_at: string;
+}
+
+export interface ObservabilityMetricsHistoryResponse {
+  rollups: ObservabilityMetricRollup[];
+  count: number;
+  backend: string;
+}
+
+export interface ObservabilityMetricsSnapshotResponse {
+  rollup: ObservabilityMetricRollup;
+  backend: string;
+}
+
+export interface ObservabilityLogPruneResponse {
+  deleted_count: number;
+  retention_days: number;
+  cutoff: string;
+}
+
+// Production Batch 2 (v1.0.0): Durable Observability Retention & Pruning Policies
+export interface ObservabilityRetentionPolicy {
+  org_id: string;
+  log_retention_days: number;
+  metric_retention_days: number;
+  auto_prune_enabled: boolean;
+  prune_interval_minutes: number;
+  last_pruned_at?: string | null;
+  updated_at: string;
+}
+
+export interface ObservabilityRetentionPolicyResponse {
+  policy: ObservabilityRetentionPolicy;
+  backend: string;
+}
+
+export interface ObservabilityOrgPruneResponse {
+  org_id: string;
+  pruned_logs: number;
+  pruned_metrics: number;
+  log_retention_days: number;
+  metric_retention_days: number;
+  log_cutoff: string;
+  metric_cutoff: string;
+  pruned_at: string;
+  policy: ObservabilityRetentionPolicy;
+}

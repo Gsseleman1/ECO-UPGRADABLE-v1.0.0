@@ -1,0 +1,365 @@
+package server
+
+import (
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/eco-upgradable/control-plane/internal/audit"
+	"github.com/eco-upgradable/control-plane/internal/billing"
+	"github.com/eco-upgradable/control-plane/internal/bundles"
+	"github.com/eco-upgradable/control-plane/internal/cloudflare"
+	"github.com/eco-upgradable/control-plane/internal/config"
+	"github.com/eco-upgradable/control-plane/internal/databases"
+	"github.com/eco-upgradable/control-plane/internal/deployments"
+	"github.com/eco-upgradable/control-plane/internal/domain"
+	"github.com/eco-upgradable/control-plane/internal/envvars"
+	"github.com/eco-upgradable/control-plane/internal/gitint"
+	"github.com/eco-upgradable/control-plane/internal/httputil"
+	"github.com/eco-upgradable/control-plane/internal/identity"
+	"github.com/eco-upgradable/control-plane/internal/jobs"
+	"github.com/eco-upgradable/control-plane/internal/metering"
+	"github.com/eco-upgradable/control-plane/internal/middleware"
+	"github.com/eco-upgradable/control-plane/internal/observability"
+	"github.com/eco-upgradable/control-plane/internal/orgs"
+	"github.com/eco-upgradable/control-plane/internal/payments"
+	"github.com/eco-upgradable/control-plane/internal/projects"
+	"github.com/eco-upgradable/control-plane/internal/regions"
+	"github.com/eco-upgradable/control-plane/internal/storage"
+	"github.com/eco-upgradable/control-plane/internal/store"
+	"github.com/eco-upgradable/control-plane/internal/upgrades"
+	"github.com/eco-upgradable/control-plane/internal/webhooks"
+)
+
+// NewHandler builds the HTTP handler with default dependencies (stub R2, no job bus).
+func NewHandler(cfg config.Config, st store.Store, logger *slog.Logger) http.Handler {
+	return New(cfg, st, logger, Deps{})
+}
+
+// Deps allows callers (main, integration tests) to inject infrastructure adapters.
+type Deps struct {
+	R2   storage.R2Client
+	Jobs *jobs.Manager
+	// Batch 4 (optional; created if nil)
+	Obs      *observability.Hub
+	Webhooks *webhooks.Dispatcher
+	// Batch 5 (optional; built from cfg.EncryptionKey if nil)
+	Cipher envvars.Cipher
+	// Batch 6 (optional)
+	KeyRing       *envvars.KeyRing
+	DeployAdapter deployments.DeployAdapter
+	// Phase 2 Batch 1 (optional)
+	CloudflareService *cloudflare.Service
+	// Phase 2 Batch 2 (optional)
+	DBProvisioner databases.Provisioner
+}
+
+// New builds the HTTP handler with explicit dependencies.
+func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http.Handler {
+	signer := identity.NewTokenSigner(cfg.JWTSecret, 24*time.Hour)
+	guard := &identity.Guard{Store: st, Signer: signer}
+
+	ring := deps.KeyRing
+	if ring == nil {
+		if kc, ok := deps.Cipher.(*envvars.KeyRing); ok {
+			ring = kc
+		} else if deps.Cipher != nil {
+			ring = envvars.WrapCipher(deps.Cipher)
+		} else {
+			kr, err := envvars.NewKeyRingFromEnv(cfg.EncryptionKeys, cfg.EncryptionKey)
+			if err != nil {
+				panic("envvars key ring: " + err.Error())
+			}
+			ring = kr
+		}
+	}
+	idH := &identity.Handler{Store: st, Signer: signer, Cipher: ring}
+	orgH := &orgs.Handler{Store: st}
+	projH := &projects.Handler{Store: st}
+	obs := deps.Obs
+	if obs == nil {
+		obs = observability.NewHub()
+	}
+	obs.AttachStore(st, 60*time.Second)
+	dispatcher := deps.Webhooks
+	if dispatcher == nil {
+		dispatcher = webhooks.NewDispatcher(st, obs, cfg.WebhookMode, logger)
+	}
+	deployAdapter := deps.DeployAdapter
+	if deployAdapter == nil {
+		deployAdapter = deployments.NewDeployAdapter(cfg.DeployMode, cfg.CFAccountID, cfg.CFAPIToken)
+	}
+	depH := &deployments.Handler{Store: st, Obs: obs, Events: dispatcher, Adapter: deployAdapter}
+	bundleH := &bundles.Handler{Store: st, Obs: obs, Events: dispatcher, Adapter: deployAdapter, BundleDir: cfg.BundleDir}
+	cfSvc := deps.CloudflareService
+	if cfSvc == nil {
+		cfSvc = cloudflare.NewService(cfg)
+	}
+	cfH := &cloudflare.Handler{Service: cfSvc}
+	r2 := deps.R2
+	if r2 == nil {
+		r2 = storage.NewR2Client(cfg.R2Mode, cfg.R2Endpoint, cfg.CFAccountID, cfg.CFAPIToken, cfg.R2AccessKeyID, cfg.R2SecretKey)
+	}
+	storH := &storage.Handler{Store: st, R2: storage.NewStubR2Adapter(cfg.R2Endpoint, cfg.JWTSecret), Client: r2}
+	dbProv := deps.DBProvisioner
+	if dbProv == nil {
+		dbProv = databases.NewProvisioner(cfg.DBProvisionMode, cfg.TenantDatabaseURL, cfg.BackupDir, cfg.DBIsolationMode)
+	}
+	dbH := &databases.Handler{Store: st, Obs: obs, Provisioner: dbProv}
+	delay := time.Duration(cfg.JobStepDelayMs) * time.Millisecond
+	engine := upgrades.NewEngine(st, delay)
+	if deps.Jobs != nil && deps.Jobs.Upgrades != nil {
+		// Share the worker's engine so pause/advance/rollback signals reach the executing worker.
+		engine = deps.Jobs.Upgrades
+	} else if deps.Jobs != nil {
+		deps.Jobs.Upgrades = engine
+	}
+	engine.SetObservers(obs, dispatcher)
+	if deps.Jobs != nil {
+		deps.Jobs.Obs = obs
+		deps.Jobs.Events = dispatcher
+		if deps.Jobs.Deployer == nil {
+			deps.Jobs.Deployer = deployAdapter
+		}
+	}
+	upgH := &upgrades.Handler{Store: st, Engine: engine, Subject: jobs.SubjectUpgrades}
+	if deps.Jobs != nil {
+		upgH.Jobs = deps.Jobs
+	}
+
+	if deps.Jobs != nil {
+		depH.Jobs = deps.Jobs
+		bundleH.Jobs = deps.Jobs
+		dbH.Jobs = deps.Jobs
+	}
+
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "service": "eco-control-plane", "backend": st.BackendName()})
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if err := st.Ping(r.Context()); err != nil {
+			httputil.WriteError(w, r, http.StatusServiceUnavailable, "not_ready", "datastore ping failed", nil)
+			return
+		}
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ready", "backend": st.BackendName()})
+	})
+
+	// Auth & Identity
+	mux.HandleFunc("POST /api/v1/auth/register", idH.Register)
+	mux.HandleFunc("POST /api/v1/auth/login", idH.Login)
+	mux.HandleFunc("GET /api/v1/auth/me", guard.RequireAuth(idH.Me))
+	// Batch 7: Personal Access Tokens
+	mux.HandleFunc("GET /api/v1/auth/tokens", guard.RequireAuth(idH.ListTokens))
+	mux.HandleFunc("POST /api/v1/auth/tokens", guard.RequireAuth(idH.CreateToken))
+	mux.HandleFunc("DELETE /api/v1/auth/tokens/{tokenId}", guard.RequireAuth(idH.RevokeToken))
+	// Phase 2 Batch 3: TOTP MFA & Org SSO
+	mux.HandleFunc("GET /api/v1/auth/mfa/status", guard.RequireAuth(idH.MFAStatus))
+	mux.HandleFunc("POST /api/v1/auth/mfa/enroll", guard.RequireAuth(idH.MFAEnroll))
+	mux.HandleFunc("POST /api/v1/auth/mfa/verify", guard.RequireAuth(idH.MFAVerify))
+	mux.HandleFunc("DELETE /api/v1/auth/mfa", guard.RequireAuth(idH.MFADisable))
+	mux.HandleFunc("POST /api/v1/auth/mfa/recovery-codes/regenerate", guard.RequireAuth(idH.MFARegenerateRecoveryCodes))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/sso", guard.RequireOrgRole(domain.RoleAdmin, idH.GetOrgSSO))
+	mux.HandleFunc("PUT /api/v1/orgs/{orgId}/sso", guard.RequireOrgRole(domain.RoleAdmin, idH.UpsertOrgSSO))
+	mux.HandleFunc("POST /api/v1/auth/sso/authorize", idH.AuthorizeSSO)
+
+	// Organizations
+	mux.HandleFunc("GET /api/v1/orgs", guard.RequireAuth(orgH.List))
+	mux.HandleFunc("POST /api/v1/orgs", guard.RequireAuth(orgH.Create))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}", guard.RequireOrgRole(domain.RoleViewer, orgH.Get))
+	mux.HandleFunc("PATCH /api/v1/orgs/{orgId}", guard.RequireOrgRole(domain.RoleAdmin, orgH.Update))
+	mux.HandleFunc("DELETE /api/v1/orgs/{orgId}", guard.RequireOrgRole(domain.RoleOwner, orgH.Delete))
+
+	// Org Members (RBAC)
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/members", guard.RequireOrgRole(domain.RoleViewer, idH.ListMembers))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/members", guard.RequireOrgRole(domain.RoleAdmin, idH.AddMember))
+	mux.HandleFunc("PATCH /api/v1/orgs/{orgId}/members/{userId}", guard.RequireOrgRole(domain.RoleAdmin, idH.UpdateMemberRole))
+	mux.HandleFunc("DELETE /api/v1/orgs/{orgId}/members/{userId}", guard.RequireOrgRole(domain.RoleAdmin, idH.RemoveMember))
+
+	// Projects
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects", guard.RequireOrgRole(domain.RoleViewer, projH.ListByOrg))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/projects", guard.RequireOrgRole(domain.RoleAdmin, projH.Create))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}", guard.RequireProjectRole(domain.RoleViewer, projH.Get))
+	mux.HandleFunc("PATCH /api/v1/projects/{projectId}", guard.RequireProjectRole(domain.RoleAdmin, projH.Update))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}", guard.RequireProjectRole(domain.RoleAdmin, projH.Delete))
+
+	// Deployments
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/deployments", guard.RequireProjectRole(domain.RoleViewer, depH.List))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/deployments", guard.RequireProjectRole(domain.RoleDeveloper, depH.Create))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/deployments/{deploymentId}/rollback", guard.RequireProjectRole(domain.RoleDeveloper, depH.Rollback))
+	// Phase 2 Batch 1: Bundle upload reading eco.json
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/deployments/bundle", guard.RequireProjectRole(domain.RoleDeveloper, bundleH.UploadAndDeploy))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/deployments/{deploymentId}/bundle", guard.RequireProjectRole(domain.RoleViewer, bundleH.GetBundle))
+
+	// Cloudflare R2 Storage
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/storage/buckets", guard.RequireProjectRole(domain.RoleViewer, storH.ListBuckets))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/storage/buckets", guard.RequireProjectRole(domain.RoleAdmin, storH.CreateBucket))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/storage/buckets/{bucketId}", guard.RequireProjectRole(domain.RoleAdmin, storH.DeleteBucket))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/storage/buckets/{bucketId}/objects", guard.RequireProjectRole(domain.RoleViewer, storH.ListObjects))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/storage/buckets/{bucketId}/objects/presign", guard.RequireProjectRole(domain.RoleDeveloper, storH.PresignObject))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/storage/buckets/{bucketId}/objects/{objectKey...}", guard.RequireProjectRole(domain.RoleDeveloper, storH.DeleteObject))
+
+	// Databases
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/databases", guard.RequireProjectRole(domain.RoleViewer, dbH.List))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/databases", guard.RequireProjectRole(domain.RoleAdmin, dbH.Create))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/databases/{dbId}", guard.RequireProjectRole(domain.RoleViewer, dbH.Get))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/databases/{dbId}/pause", guard.RequireProjectRole(domain.RoleAdmin, dbH.Pause))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/databases/{dbId}/resume", guard.RequireProjectRole(domain.RoleAdmin, dbH.Resume))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/databases/{dbId}/branch", guard.RequireProjectRole(domain.RoleDeveloper, dbH.Branch))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/databases/{dbId}", guard.RequireProjectRole(domain.RoleAdmin, dbH.Delete))
+	// Batch 7: Database backups & restore
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/databases/{dbId}/backups", guard.RequireProjectRole(domain.RoleViewer, dbH.ListBackups))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/databases/{dbId}/backups", guard.RequireProjectRole(domain.RoleAdmin, dbH.CreateBackup))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/databases/{dbId}/backups/{backupId}/restore", guard.RequireProjectRole(domain.RoleAdmin, dbH.RestoreBackup))
+	// Phase 2 Batch 2: WAL backup integrity verification
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/databases/{dbId}/backups/{backupId}/verify", guard.RequireProjectRole(domain.RoleAdmin, dbH.VerifyBackup))
+	// Production Batch 1: Non-destructive backup restore dry-run
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/databases/{dbId}/backups/{backupId}/restore-dry-run", guard.RequireProjectRole(domain.RoleAdmin, dbH.RestoreDryRun))
+
+	// Background jobs
+	if deps.Jobs != nil {
+		jobH := &jobs.HTTPHandler{Manager: deps.Jobs, Store: st}
+		mux.HandleFunc("GET /api/v1/projects/{projectId}/jobs", guard.RequireProjectRole(domain.RoleViewer, jobH.ListByProject))
+		mux.HandleFunc("GET /api/v1/jobs/{jobId}", guard.RequireAuth(jobH.Get))
+	} else {
+		mux.HandleFunc("GET /api/v1/projects/{projectId}/jobs", guard.RequireProjectRole(domain.RoleViewer, func(w http.ResponseWriter, r *http.Request) {
+			project, _ := identity.CurrentProject(r.Context())
+			httputil.WriteJSON(w, http.StatusOK, map[string]any{"project_id": project.ID, "bus": "disabled", "subjects": jobs.Subjects, "jobs": []any{}})
+		}))
+	}
+
+	// R2 bucket configuration
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/storage/buckets/{bucketId}/cors", guard.RequireProjectRole(domain.RoleViewer, storH.GetCORS))
+	mux.HandleFunc("PUT /api/v1/projects/{projectId}/storage/buckets/{bucketId}/cors", guard.RequireProjectRole(domain.RoleAdmin, storH.PutCORS))
+	mux.HandleFunc("PATCH /api/v1/projects/{projectId}/storage/buckets/{bucketId}/public-access", guard.RequireProjectRole(domain.RoleAdmin, storH.PatchPublicAccess))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/storage/buckets/{bucketId}/usage", guard.RequireProjectRole(domain.RoleViewer, storH.GetUsage))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/storage/buckets/{bucketId}/objects/presign-get", guard.RequireProjectRole(domain.RoleViewer, storH.PresignGetObject))
+
+	// Upgrade Engine
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/upgrades/{runId}", guard.RequireProjectRole(domain.RoleViewer, upgH.GetRun))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/upgrades/{runId}/pause", guard.RequireProjectRole(domain.RoleAdmin, upgH.Pause))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/upgrades/{runId}/advance", guard.RequireProjectRole(domain.RoleAdmin, upgH.Advance))
+	mux.HandleFunc("GET /api/v1/upgrades/releases", guard.RequireAuth(upgH.ListReleases))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/upgrades", guard.RequireProjectRole(domain.RoleViewer, upgH.ListProjectUpgrades))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/upgrades/preflight", guard.RequireProjectRole(domain.RoleDeveloper, upgH.Preflight))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/upgrades/apply", guard.RequireProjectRole(domain.RoleAdmin, upgH.Apply))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/upgrades/{runId}/rollback", guard.RequireProjectRole(domain.RoleAdmin, upgH.Rollback))
+
+	// Webhooks & event notifications (Batch 4)
+	whH := &webhooks.Handler{Store: st, Dispatcher: dispatcher, Obs: obs}
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/webhooks", guard.RequireProjectRole(domain.RoleViewer, whH.List))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/webhooks", guard.RequireProjectRole(domain.RoleAdmin, whH.Create))
+	mux.HandleFunc("PATCH /api/v1/projects/{projectId}/webhooks/{webhookId}", guard.RequireProjectRole(domain.RoleAdmin, whH.Update))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/webhooks/{webhookId}", guard.RequireProjectRole(domain.RoleAdmin, whH.Delete))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/webhooks/{webhookId}/deliveries", guard.RequireProjectRole(domain.RoleViewer, whH.Deliveries))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/webhooks/{webhookId}/test", guard.RequireProjectRole(domain.RoleAdmin, whH.Test))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/webhook-deliveries", guard.RequireProjectRole(domain.RoleViewer, whH.ProjectDeliveries))
+
+	// Observability (Batch 4 + Phase 2 Batch 4 + Production Batch 2 retention policies)
+	obsH := &observability.Handler{
+		Hub:   obs,
+		Store: st,
+		RetentionDefaults: &observability.RetentionDefaults{
+			LogRetentionDays:     cfg.LogRetentionDays,
+			MetricRetentionDays:  cfg.MetricRetentionDays,
+			AutoPruneEnabled:     cfg.ObservabilityAutoPrune,
+			PruneIntervalMinutes: 60,
+		},
+	}
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/logs", guard.RequireProjectRole(domain.RoleViewer, obsH.ProjectLogs))
+	mux.HandleFunc("GET /api/v1/observability/logs", guard.RequireAuth(obsH.GlobalLogs))
+	mux.HandleFunc("GET /api/v1/observability/logs/history", guard.RequireAnyOrgRole(domain.RoleViewer, obsH.LogsHistory))
+	mux.HandleFunc("POST /api/v1/observability/logs/prune", guard.RequireAnyOrgRole(domain.RoleAdmin, obsH.PruneLogs))
+	mux.HandleFunc("GET /api/v1/observability/metrics", guard.RequireAuth(obsH.MetricsJSON))
+	mux.HandleFunc("GET /api/v1/observability/metrics/history", guard.RequireAnyOrgRole(domain.RoleViewer, obsH.MetricsHistory))
+	mux.HandleFunc("POST /api/v1/observability/metrics/snapshot", guard.RequireAnyOrgRole(domain.RoleAdmin, obsH.SnapshotMetrics))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/observability/retention", guard.RequireOrgRole(domain.RoleViewer, obsH.GetRetentionPolicy))
+	mux.HandleFunc("PUT /api/v1/orgs/{orgId}/observability/retention", guard.RequireOrgRole(domain.RoleAdmin, obsH.UpdateRetentionPolicy))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/observability/prune", guard.RequireOrgRole(domain.RoleAdmin, obsH.PruneOrgObservability))
+	mux.HandleFunc("GET /metrics", obsH.Prometheus)
+
+	// Usage metering (Batch 3)
+	meterH := &metering.Handler{Store: st}
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/usage", guard.RequireProjectRole(domain.RoleViewer, meterH.ProjectUsage))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/usage/events", guard.RequireProjectRole(domain.RoleDeveloper, meterH.RecordCustom))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/usage", guard.RequireOrgRole(domain.RoleViewer, meterH.OrgUsage))
+
+	// Environment variables (Batch 5, encrypted at rest)
+	envH := &envvars.Handler{Store: st, Cipher: ring, RevealLimiter: envvars.NewRevealLimiter(cfg.RevealRateLimit, cfg.RevealRateWindow)}
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/env-vars", guard.RequireProjectRole(domain.RoleViewer, envH.List))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/env-vars", guard.RequireProjectRole(domain.RoleAdmin, envH.Upsert))
+	mux.HandleFunc("PATCH /api/v1/projects/{projectId}/env-vars/{envVarId}", guard.RequireProjectRole(domain.RoleAdmin, envH.Update))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/env-vars/{envVarId}", guard.RequireProjectRole(domain.RoleAdmin, envH.Delete))
+	// Batch 7: allow viewer+ through guard so non-admin reveal attempts are audited inside Reveal before 403
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/env-vars/{envVarId}/reveal", guard.RequireProjectRole(domain.RoleViewer, envH.Reveal))
+	// Batch 6: key rotation
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/env-vars/rotate", guard.RequireProjectRole(domain.RoleAdmin, envH.Rotate))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/env-vars/key-status", guard.RequireProjectRole(domain.RoleAdmin, envH.KeyStatus))
+
+	// Git integration & preview environments (Batch 7)
+	meterRec := metering.NewRecorder(st, logger)
+	gitH := &gitint.Handler{Store: st, Obs: obs, Webhooks: dispatcher, Metering: meterRec}
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/git", guard.RequireProjectRole(domain.RoleViewer, gitH.Get))
+	mux.HandleFunc("PUT /api/v1/projects/{projectId}/git", guard.RequireProjectRole(domain.RoleAdmin, gitH.Upsert))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/git", guard.RequireProjectRole(domain.RoleAdmin, gitH.Delete))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/previews", guard.RequireProjectRole(domain.RoleViewer, gitH.ListPreviews))
+	mux.HandleFunc("POST /api/v1/webhooks/git/{projectId}", gitH.Webhook)
+
+	// Billing & pricing foundation (Batch 8)
+	billH := &billing.Handler{Store: st}
+	mux.HandleFunc("GET /api/v1/billing/plans", guard.RequireAuth(billH.ListPlans))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/billing/subscription", guard.RequireOrgRole(domain.RoleViewer, billH.GetSubscription))
+	mux.HandleFunc("PUT /api/v1/orgs/{orgId}/billing/subscription", guard.RequireOrgRole(domain.RoleAdmin, billH.UpdateSubscription))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/billing/invoices", guard.RequireOrgRole(domain.RoleViewer, billH.ListInvoices))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/billing/invoices/generate", guard.RequireOrgRole(domain.RoleAdmin, billH.GenerateInvoice))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/billing/invoices/{invoiceId}/mark-paid", guard.RequireOrgRole(domain.RoleAdmin, billH.MarkInvoicePaid))
+
+	// Phase 2 Batch 3: Payment processor integration stub (Stripe-style checkout & HMAC webhook)
+	payH := &payments.Handler{
+		Store:         st,
+		Mode:          cfg.PaymentMode,
+		WebhookSecret: cfg.PaymentWebhookSecret,
+		Events:        dispatcher,
+		Obs:           obs,
+	}
+	if cfg.PaymentWebhookSecret == payments.DefaultWebhookSecretPlaceholder && logger != nil {
+		logger.Warn("using default ECO_PAYMENT_WEBHOOK_SECRET dev placeholder; set ECO_PAYMENT_WEBHOOK_SECRET in production", "payment_mode", cfg.PaymentMode)
+	}
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/billing/checkout", guard.RequireOrgRole(domain.RoleAdmin, payH.CreateCheckout))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/billing/checkout/{sessionId}", guard.RequireOrgRole(domain.RoleViewer, payH.GetCheckout))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/billing/checkout/{sessionId}/complete-stub", guard.RequireOrgRole(domain.RoleAdmin, payH.CompleteStub))
+	mux.HandleFunc("POST /api/v1/webhooks/payments", payH.Webhook)
+
+	// Multi-region & data residency policy (Batch 8)
+	regH := &regions.Handler{Store: st}
+	mux.HandleFunc("GET /api/v1/regions", guard.RequireAuth(regH.ListRegions))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/region-policy", guard.RequireProjectRole(domain.RoleViewer, regH.GetProjectPolicy))
+	mux.HandleFunc("PUT /api/v1/projects/{projectId}/region-policy", guard.RequireProjectRole(domain.RoleAdmin, regH.UpdateProjectPolicy))
+	// Phase 2 Batch 2: Regional workload placement engine
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/placement/recommend", guard.RequireProjectRole(domain.RoleViewer, regH.RecommendPlacement))
+
+	// Cloudflare verification & diagnostics (Phase 2 Batch 1)
+	mux.HandleFunc("GET /api/v1/system/cloudflare/status", guard.RequireAnyOrgRole(domain.RoleViewer, cfH.Status))
+	mux.HandleFunc("POST /api/v1/system/cloudflare/verify", guard.RequireAnyOrgRole(domain.RoleAdmin, cfH.Verify))
+
+	// Audit logs (Batch 5)
+	auditH := &audit.Handler{Store: st}
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/audit-logs", guard.RequireOrgRole(domain.RoleViewer, auditH.OrgLogs))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/audit-logs", guard.RequireProjectRole(domain.RoleViewer, auditH.ProjectLogs))
+
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)
+	})
+
+	var h http.Handler = mux
+	h = meterRec.Middleware(st)(h)
+	h = obs.Middleware(h)
+	h = middleware.NewAPIRateLimiter(cfg.APIRateLimit, cfg.APIRateWindow, cfg.RedisURL).Middleware(h)
+	h = middleware.Logger(logger)(h)
+	h = middleware.Recover(logger)(h)
+	h = middleware.SecurityHeaders(h)
+	h = middleware.CORS(cfg.CORSAllowedOrigins)(h)
+	h = middleware.RequestID(h)
+	return h
+}
