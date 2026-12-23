@@ -23,7 +23,7 @@ type Manifest struct {
 
 var manifestNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
-// DefaultManifest returns the starter manifest used by "eco-cli init".
+// DefaultManifest returns the starter manifest used by "popdeploy init".
 func DefaultManifest(name, target, region string) Manifest {
 	entry := "src/index.ts"
 	if target == "pages" {
@@ -58,7 +58,7 @@ func sanitizeManifestName(s string) string {
 
 // cmdInit handles:
 //
-//	eco-cli init [--name <name>] [--target workers|pages] [--region <region>] [--dir <path>] [--force] [--print] [--json]
+//	popdeploy init [--name <name>] [--target workers|pages] [--region <region>] [--dir <path>] [--force] [--print] [--json]
 //
 // It scaffolds eco.json in the target directory (current directory by default).
 // --print writes the manifest to stdout without touching the filesystem.
@@ -66,7 +66,7 @@ func cmdInit(args []string, env Env) error {
 	fs := newFlagSet("init", env)
 	name := fs.String("name", "", "project name (default: target directory name)")
 	target := fs.String("target", "workers", "workers|pages")
-	region := fs.String("region", "global-edge", "primary region (see: eco-cli regions list)")
+	region := fs.String("region", "global-edge", "primary region (see: popdeploy regions list)")
 	dir := fs.String("dir", ".", "directory to scaffold into")
 	force := fs.Bool("force", false, "overwrite an existing eco.json")
 	printOnly := fs.Bool("print", false, "print the starter eco.json without writing a file")
@@ -131,10 +131,10 @@ func cmdInit(args []string, env Env) error {
 	fmt.Fprintf(env.Stdout, "Created %s\n\n", path)
 	_, _ = env.Stdout.Write(data)
 	fmt.Fprintf(env.Stdout, "\nNext steps:\n")
-	fmt.Fprintf(env.Stdout, "  eco-cli login --email you@example.com\n")
-	fmt.Fprintf(env.Stdout, "  eco-cli env set --project <projectId> --key API_GREETING --value 'Hello from ECO'\n")
-	fmt.Fprintf(env.Stdout, "  eco-cli storage bucket create --project <projectId> --name assets\n")
-	fmt.Fprintf(env.Stdout, "  eco-cli db create --project <projectId> --name primary --wait\n")
-	fmt.Fprintf(env.Stdout, "  eco-cli deploy --project <projectId> --target %s --wait\n", t)
+	fmt.Fprintf(env.Stdout, "  popdeploy login --email you@example.com\n")
+	fmt.Fprintf(env.Stdout, "  popdeploy env set --project <projectId> --key API_GREETING --value 'Hello from PopDeploy'\n")
+	fmt.Fprintf(env.Stdout, "  popdeploy storage bucket create --project <projectId> --name assets\n")
+	fmt.Fprintf(env.Stdout, "  popdeploy db create --project <projectId> --name primary --wait\n")
+	fmt.Fprintf(env.Stdout, "  popdeploy deploy --project <projectId> --target %s --wait\n", t)
 	return nil
 }

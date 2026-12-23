@@ -1,6 +1,6 @@
 # Cloudflare Live Mode & Production Cutover Guide
 
-ECO UPGRADABLE ships **credential-safe by default** (`CLOUDFLARE_R2_MODE=stub`, `CLOUDFLARE_DEPLOY_MODE=stub`), ensuring local development, CI, and developer previews never make accidental external network calls or mutate production Cloudflare accounts.
+PopDeploy ships **credential-safe by default** (`CLOUDFLARE_R2_MODE=stub`, `CLOUDFLARE_DEPLOY_MODE=stub`), ensuring local development, CI, and developer previews never make accidental external network calls or mutate production Cloudflare accounts.
 
 When you are ready to connect a real Cloudflare account in staging or production, follow this guide.
 
@@ -50,14 +50,14 @@ The control plane exposes two read-only diagnostic endpoints (requiring `viewer+
 
 Each probe returns `name`, `status` (`pass | fail | skipped`), `detail`, and `latency_ms`, plus top-level `ready_for_live: true|false`.
 
-### Verify via `eco-cli`
+### Verify via `popdeploy`
 
 ```bash
 # 1. Inspect current adapter configuration (no network calls)
-eco-cli cloudflare status
+popdeploy cloudflare status
 
 # 2. Run read-only live capability probes (admin+ required)
-eco-cli cloudflare verify --json
+popdeploy cloudflare verify --json
 ```
 
 Only proceed with production cutover when `verified: true` and `ready_for_live: true` and all enabled probes report `status: "pass"`.
@@ -67,12 +67,12 @@ Only proceed with production cutover when `verified: true` and `ready_for_live: 
 ## 4. Production Cutover Steps
 
 1. **Provision credentials** in your secret store (Vault, AWS Secrets Manager, Doppler, or Kubernetes SealedSecrets).
-2. **Enable R2 live mode first** (`CLOUDFLARE_R2_MODE=live`, `CLOUDFLARE_DEPLOY_MODE=stub`), restart the control plane, and run `eco-cli cloudflare verify`.
+2. **Enable R2 live mode first** (`CLOUDFLARE_R2_MODE=live`, `CLOUDFLARE_DEPLOY_MODE=stub`), restart the control plane, and run `popdeploy cloudflare verify`.
 3. **Smoke-test R2**: create a test bucket, generate a presigned URL, upload/download an object, and delete the bucket.
-4. **Enable Workers/Pages live deploy** (`CLOUDFLARE_DEPLOY_MODE=live`), restart, and re-run `eco-cli cloudflare verify`.
+4. **Enable Workers/Pages live deploy** (`CLOUDFLARE_DEPLOY_MODE=live`), restart, and re-run `popdeploy cloudflare verify`.
 5. **Deploy the starter bundle**:
    ```bash
-   eco-cli deploy --project <projectId> --bundle ./examples/hello-eco-worker
+   popdeploy deploy --project <projectId> --bundle ./examples/hello-eco-worker
    ```
 6. **Confirm** in the Console (`/settings` → *Cloudflare Adapter Readiness*) that both adapters report `live_ready` and `ready_for_live: true`.
 
@@ -84,4 +84,4 @@ If Cloudflare API credentials expire, hit rate limits, or require immediate isol
 
 1. Set `CLOUDFLARE_R2_MODE=stub` and/or `CLOUDFLARE_DEPLOY_MODE=stub`.
 2. Restart the control-plane process (graceful `SIGTERM` drains in-flight HTTP requests and JetStream workers).
-3. Confirm `GET /api/v1/system/cloudflare/status` returns `"status": "stub_ready"` and `eco-cli cloudflare verify` skips all external probes cleanly.
+3. Confirm `GET /api/v1/system/cloudflare/status` returns `"status": "stub_ready"` and `popdeploy cloudflare verify` skips all external probes cleanly.

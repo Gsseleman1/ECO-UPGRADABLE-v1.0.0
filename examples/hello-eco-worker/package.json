@@ -2,7 +2,7 @@
   "name": "hello-eco-worker",
   "version": "0.9.0",
   "private": true,
-  "description": "Sample Cloudflare Worker for the ECO UPGRADABLE Developer Preview",
+  "description": "Sample Cloudflare Worker for the PopDeploy Developer Preview",
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",

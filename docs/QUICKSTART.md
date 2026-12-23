@@ -1,4 +1,4 @@
-# ECO UPGRADABLE — Quickstart (zero to first deployment)
+# PopDeploy — Quickstart (zero to first deployment)
 
 This guide takes a brand-new engineer from a fresh checkout to a deployed sample Worker, then through logs, usage, billing and an upgrade preflight. Times assume dependencies are already installed (Go 1.22+, Node 20+, pnpm 10+).
 
@@ -48,23 +48,23 @@ curl -s http://localhost:8080/healthz
 
 Open `http://localhost:3000/login` and sign in as the demo owner `gidion@acmecloud.dev` (or click **Continue in Demo Mode**). The **Getting Started** checklist on the Overview page tracks the steps below from live project data.
 
-## 3. Authenticate with eco-cli (≈30 s)
+## 3. Authenticate with popdeploy (≈30 s)
 
 ```bash
 make build-cli
 export PATH="$PWD/services/control-plane/bin:$PATH"
-eco-cli --version                                      # eco-cli 0.9.0
-eco-cli login --email gidion@acmecloud.dev --api http://localhost:8080
-eco-cli whoami
-eco-cli orgs list
-eco-cli projects list --org org_acme_01                # e.g. prj_edge_01
+popdeploy --version                                      # popdeploy 0.9.0
+popdeploy login --email gidion@acmecloud.dev --api http://localhost:8080
+popdeploy whoami
+popdeploy orgs list
+popdeploy projects list --org org_acme_01                # e.g. prj_edge_01
 ```
 
 ## 4. Deploy `examples/hello-eco-worker` (≈1 min)
 
 ```bash
 cd examples/hello-eco-worker
-./deploy.sh --dry-run                                  # prints every eco-cli command
+./deploy.sh --dry-run                                  # prints every popdeploy command
 ECO_API_URL=http://localhost:8080 ECO_PROJECT_ID=prj_edge_01 ./deploy.sh
 ```
 
@@ -73,22 +73,22 @@ The script logs in, sets the encrypted `API_GREETING` env var, creates the `asse
 Prefer doing it by hand, or scaffold your own project:
 
 ```bash
-mkdir my-app && cd my-app && eco-cli init               # writes eco.json
-eco-cli env set --project prj_edge_01 --key API_GREETING --value "Habari!"
-eco-cli storage bucket create --project prj_edge_01 --name assets
-eco-cli db create --project prj_edge_01 --name primary --wait
-eco-cli deploy --project prj_edge_01 --target workers --wait
+mkdir my-app && cd my-app && popdeploy init               # writes eco.json
+popdeploy env set --project prj_edge_01 --key API_GREETING --value "Habari!"
+popdeploy storage bucket create --project prj_edge_01 --name assets
+popdeploy db create --project prj_edge_01 --name primary --wait
+popdeploy deploy --project prj_edge_01 --target workers --wait
 ```
 
 ## 5. Inspect logs, jobs, usage and billing
 
 ```bash
-eco-cli logs --project prj_edge_01 --limit 10
-eco-cli jobs list --project prj_edge_01
-eco-cli db list --project prj_edge_01
-eco-cli billing status --org org_acme_01
-eco-cli billing invoices --org org_acme_01
-eco-cli audit --project prj_edge_01 --limit 10
+popdeploy logs --project prj_edge_01 --limit 10
+popdeploy jobs list --project prj_edge_01
+popdeploy db list --project prj_edge_01
+popdeploy billing status --org org_acme_01
+popdeploy billing invoices --org org_acme_01
+popdeploy audit --project prj_edge_01 --limit 10
 ```
 
 In the console: `/deployments`, `/databases`, `/storage`, `/env`, `/usage` (Usage & Billing) and `/audit`.
@@ -96,8 +96,8 @@ In the console: `/deployments`, `/databases`, `/storage`, `/env`, `/usage` (Usag
 ## 6. Run an upgrade preflight
 
 ```bash
-eco-cli upgrade releases
-eco-cli upgrade preflight --project prj_edge_01 --target 2.5.0
+popdeploy upgrade releases
+popdeploy upgrade preflight --project prj_edge_01 --target 2.5.0
 ```
 
 The preflight runs structured compatibility checks and is recorded in the project audit log as `upgrade.preflight` (exit code `3` means the upgrade is blocked). In the console, open `/upgrades` to run preflight and start a staged canary or blue-green rollout.

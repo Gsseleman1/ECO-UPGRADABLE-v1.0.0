@@ -80,7 +80,7 @@ func TestBatch9InitPrintAndErrors(t *testing.T) {
 		t.Fatalf("init --json failed: code=%d out=%q", code, out)
 	}
 	code, out, _ = runInitTest(t, "--version")
-	if code != 0 || strings.TrimSpace(out) != "eco-cli "+Version {
+	if code != 0 || strings.TrimSpace(out) != "PopDeploy CLI (popdeploy) v"+Version {
 		t.Fatalf("expected version %s, got %q", Version, out)
 	}
 	code, out, _ = runInitTest(t, "--help")

@@ -1,6 +1,6 @@
 # Payment Processor Production Guide
 
-ECO UPGRADABLE ships with a Stripe-compatible Checkout & Webhook settlement layer (`internal/payments`) that runs in safe `PAYMENT_MODE=stub` mode by default and enforces production-grade webhook signature verification, replay protection, and durable idempotency.
+PopDeploy ships with a Stripe-compatible Checkout & Webhook settlement layer (`internal/payments`) that runs in safe `PAYMENT_MODE=stub` mode by default and enforces production-grade webhook signature verification, replay protection, and durable idempotency.
 
 ---
 
@@ -76,7 +76,7 @@ Stripe delivers webhooks with *at-least-once* semantics and may retry events for
 
 1. **List unpaid invoices:**
    ```bash
-   eco-cli billing invoices --org <orgId>
+   popdeploy billing invoices --org <orgId>
    ```
 2. **Inspect Stripe Dashboard** for the matching `cs_live_...` session and confirm whether `checkout.session.completed` was delivered.
 3. **Verify webhook delivery logs** in `observability_logs` (`component=payments`) and `payment_webhook_events` table:

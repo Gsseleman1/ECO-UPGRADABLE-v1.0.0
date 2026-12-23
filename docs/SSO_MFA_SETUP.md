@@ -1,6 +1,6 @@
 # SSO & MFA Production Setup Guide
 
-ECO UPGRADABLE provides organization-level **OIDC / SAML SSO** configuration with optional **domain enforcement**, plus user-level **RFC 6238 TOTP MFA** with AES-256-GCM encrypted secrets and one-time recovery codes.
+PopDeploy provides organization-level **OIDC / SAML SSO** configuration with optional **domain enforcement**, plus user-level **RFC 6238 TOTP MFA** with AES-256-GCM encrypted secrets and one-time recovery codes.
 
 ---
 

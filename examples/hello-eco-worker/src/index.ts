@@ -1,5 +1,5 @@
 /**
- * hello-eco-worker — minimal Cloudflare Worker starter for ECO UPGRADABLE.
+ * hello-eco-worker — minimal Cloudflare Worker starter for PopDeploy.
  *
  * Routes:
  *   GET /          -> greeting JSON (uses the API_GREETING env var)
@@ -11,7 +11,7 @@
  */
 
 export interface Env {
-  /** Greeting text, provisioned with `eco-cli env set --key API_GREETING`. */
+  /** Greeting text, provisioned with `popdeploy env set --key API_GREETING`. */
   API_GREETING?: string;
   /** Optional R2 bucket binding named in eco.json -> storage_buckets. */
   ASSETS?: { list?: () => Promise<unknown> };
@@ -37,7 +37,7 @@ function json(body: unknown, status = 200): Response {
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
-      "x-powered-by": "ECO UPGRADABLE",
+      "x-powered-by": "PopDeploy",
     },
   });
 }
@@ -61,7 +61,7 @@ export default {
     switch (url.pathname) {
       case "/":
         return json({
-          message: env.API_GREETING || "Hello from ECO UPGRADABLE!",
+          message: env.API_GREETING || "Hello from PopDeploy!",
           greeting_source: env.API_GREETING ? "env:API_GREETING" : "default",
           routes: ["/", "/health", "/api/info"],
           ...info,

@@ -1,6 +1,6 @@
-# ECO UPGRADABLE — System Architecture
+# PopDeploy — System Architecture
 
-ECO UPGRADABLE is a Cloudflare-first unified cloud platform engineered as a **modular-monolith Go control plane** paired with a **Next.js App Router developer console**, a **Go CLI (`eco-cli`)**, and a **global edge + regional stateful data plane**.
+PopDeploy is a Cloudflare-first unified cloud platform engineered as a **modular-monolith Go control plane** paired with a **Next.js App Router developer console**, a **Go CLI (`popdeploy`)**, and a **global edge + regional stateful data plane**.
 
 ---
 
@@ -8,7 +8,7 @@ ECO UPGRADABLE is a Cloudflare-first unified cloud platform engineered as a **mo
 
 ```
                           ┌──────────────────────────────────────────┐
-                          │   Clients: Console (Next.js) / eco-cli   │
+                          │   Clients: Console (Next.js) / popdeploy   │
                           │   / Git Webhooks / External APIs         │
                           └────────────────────┬─────────────────────┘
                                                │ HTTPS + JWT / PAT (eco_pat_*)
@@ -34,7 +34,7 @@ ECO UPGRADABLE is a Cloudflare-first unified cloud platform engineered as a **mo
 
 ```mermaid
 flowchart LR
-  UI[Next.js Console / eco-cli] --> API[Go Control Plane API]
+  UI[Next.js Console / popdeploy] --> API[Go Control Plane API]
   Git[GitHub / GitLab / Origin] -->|HMAC-SHA256| API
   API --> PG[(Postgres 17)]
   API --> Redis[(Redis 7)]
@@ -64,7 +64,7 @@ flowchart LR
 
 ### 3.2 Durable Async Jobs (NATS JetStream)
 - Long-running operations (database provisioning, branching, pausing/resuming, staged upgrades, backup creation/restore) enqueue durable jobs onto NATS JetStream (`eco.jobs.>`) with persisted state in the `jobs` table.
-- Supports configurable max attempts, exponential backoff retries, idempotent execution, and dead-letter queue (`dead_letter`) inspection + manual retry from both the Console and `eco-cli`.
+- Supports configurable max attempts, exponential backoff retries, idempotent execution, and dead-letter queue (`dead_letter`) inspection + manual retry from both the Console and `popdeploy`.
 
 ### 3.3 Git Integration & PR Preview Pipeline
 - Projects connect to GitHub, GitLab, or Origin repositories (`PUT /api/v1/projects/{projectId}/git`) with generated HMAC-SHA256 webhook secrets.

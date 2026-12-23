@@ -1,4 +1,4 @@
-// Package cli implements the eco-cli command-line client for the ECO UPGRADABLE control plane.
+// Package cli implements the popdeploy command-line client for the PopDeploy control plane.
 package cli
 
 import (
@@ -113,7 +113,7 @@ func runWithConfig(rest []string, env Env, configPath string, inShell bool) int 
 	var err error
 	switch cmd {
 	case "version", "--version", "-v":
-		fmt.Fprintln(env.Stdout, "eco-cli "+Version)
+		fmt.Fprintln(env.Stdout, "PopDeploy CLI (popdeploy) v"+Version)
 		return 0
 	case "login":
 		err = cmdLogin(rest[1:], env, configPath)
@@ -182,7 +182,7 @@ func runWithConfig(rest []string, env Env, configPath string, inShell bool) int 
 		}
 		return runInteractive(env, configPath)
 	default:
-		fmt.Fprintf(env.Stderr, "error: unknown command %q\n\nRun 'eco-cli --help' for usage.\n", cmd)
+		fmt.Fprintf(env.Stderr, "error: unknown command %q\n\nRun 'popdeploy --help' for usage.\n", cmd)
 		return 2
 	}
 	if err != nil {
@@ -204,7 +204,7 @@ func loadConfig(path string) (Config, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return cfg, errors.New("not logged in; run 'eco-cli login --email <email>' first")
+			return cfg, errors.New("not logged in; run 'popdeploy login --email <email>' first")
 		}
 		return cfg, err
 	}
@@ -212,7 +212,7 @@ func loadConfig(path string) (Config, error) {
 		return cfg, fmt.Errorf("invalid config %s: %w", path, err)
 	}
 	if cfg.Token == "" {
-		return cfg, errors.New("not logged in; run 'eco-cli login --email <email>' first")
+		return cfg, errors.New("not logged in; run 'popdeploy login --email <email>' first")
 	}
 	if cfg.APIURL == "" {
 		cfg.APIURL = DefaultAPI
@@ -376,7 +376,7 @@ func cmdWhoami(args []string, env Env, configPath string) error {
 
 func cmdOrgs(args []string, env Env, configPath string) error {
 	if len(args) == 0 || args[0] != "list" {
-		return errors.New("usage: eco-cli orgs list [--json]")
+		return errors.New("usage: popdeploy orgs list [--json]")
 	}
 	fs := newFlagSet("orgs list", env)
 	asJSON := fs.Bool("json", false, "print JSON")
@@ -412,7 +412,7 @@ func cmdOrgs(args []string, env Env, configPath string) error {
 
 func cmdProjects(args []string, env Env, configPath string) error {
 	if len(args) == 0 || args[0] != "list" {
-		return errors.New("usage: eco-cli projects list --org <orgId> [--json]")
+		return errors.New("usage: popdeploy projects list --org <orgId> [--json]")
 	}
 	fs := newFlagSet("projects list", env)
 	org := fs.String("org", "", "organization ID")

@@ -9,13 +9,13 @@ import (
 )
 
 func init() {
-	commandHelp["placement"] = "eco-cli placement - Regional workload placement advisor\n\nUSAGE\n  eco-cli placement recommend --project <projectId> --workload <postgres|r2|workers> [--region <code>] [--json]\n"
+	commandHelp["placement"] = "popdeploy placement - Regional workload placement advisor\n\nUSAGE\n  popdeploy placement recommend --project <projectId> --workload <postgres|r2|workers> [--region <code>] [--json]\n"
 }
 
-// cmdPlacement handles: eco-cli placement recommend --project <id> --workload <postgres|r2|workers> [--region <code>] [--json]
+// cmdPlacement handles: popdeploy placement recommend --project <id> --workload <postgres|r2|workers> [--region <code>] [--json]
 func cmdPlacement(args []string, env Env, configPath string) error {
 	if len(args) == 0 || args[0] != "recommend" {
-		return errors.New("usage: eco-cli placement recommend --project <projectId> --workload <postgres|r2|workers> [--region <code>] [--json]")
+		return errors.New("usage: popdeploy placement recommend --project <projectId> --workload <postgres|r2|workers> [--region <code>] [--json]")
 	}
 	fs := newFlagSet("placement recommend", env)
 	project := fs.String("project", "", "project ID")
@@ -79,7 +79,7 @@ func cmdPlacement(args []string, env Env, configPath string) error {
 	return nil
 }
 
-// cmdDBBackupVerify handles: eco-cli db backup-verify --project <id> --db <dbId> --backup <backupId> [--json]
+// cmdDBBackupVerify handles: popdeploy db backup-verify --project <id> --db <dbId> --backup <backupId> [--json]
 func cmdDBBackupVerify(args []string, env Env, configPath string) error {
 	fs := newFlagSet("db backup-verify", env)
 	project := fs.String("project", "", "project ID")

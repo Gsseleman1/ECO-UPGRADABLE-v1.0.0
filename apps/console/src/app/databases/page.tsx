@@ -289,7 +289,7 @@ export default function DatabasesPage() {
                       <Database className="h-4 w-4 text-sky-400" />
                       <h2 className="font-mono text-sm font-semibold text-zinc-100">{db.name}</h2>
                       <DbStatusBadge status={db.status} />
-                      <span className={"rounded border px-2 py-0.5 font-mono text-[10px] " + (db.provision_mode === "local_postgres" ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300" : "border-zinc-700 bg-zinc-900 text-zinc-400")}>
+                      <span className={"rounded border px-2 py-0.5 font-mono text-[10px] " + (db.provision_mode === "local_postgres" ? "border-red-500/30 bg-red-500/10 text-red-300" : "border-zinc-700 bg-zinc-900 text-zinc-400")}>
                         {db.provision_mode || "stub"}
                       </span>
                       {db.parent_db_id && <span className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[10px] text-sky-300">branch</span>}
@@ -311,7 +311,7 @@ export default function DatabasesPage() {
                       {db.tenant_schema && (
                         <>
                           <span>·</span>
-                          <span className="text-emerald-300">schema: {db.tenant_schema}</span>
+                          <span className="text-red-300">schema: {db.tenant_schema}</span>
                         </>
                       )}
                       <span>·</span>
@@ -382,7 +382,7 @@ export default function DatabasesPage() {
                           role="radio"
                           aria-checked={mode === m}
                           onClick={() => setModes((p) => ({ ...p, [db.id]: m }))}
-                          className={"rounded px-2 py-0.5 font-mono text-[10px] " + (mode === m ? "bg-emerald-500/15 text-emerald-300" : "text-zinc-400 hover:text-zinc-200")}
+                          className={"rounded px-2 py-0.5 font-mono text-[10px] " + (mode === m ? "bg-red-500/15 text-red-300" : "text-zinc-400 hover:text-zinc-200")}
                         >
                           {m === "pooled" ? "Pooled :6543" : "Direct :5432"}
                         </button>
@@ -436,13 +436,13 @@ export default function DatabasesPage() {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="analytics-primary"
-              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-red-500 focus:outline-none"
             />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="mb-1.5 block font-medium text-zinc-300">Compute Tier</label>
-              <select value={tier} onChange={(e) => setTier(e.target.value as DatabaseTier)} className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-emerald-500 focus:outline-none">
+              <select value={tier} onChange={(e) => setTier(e.target.value as DatabaseTier)} className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-red-500 focus:outline-none">
                 <option value="nano">nano (10 GB)</option>
                 <option value="micro">micro (20 GB)</option>
                 <option value="small">small (50 GB)</option>
@@ -451,7 +451,7 @@ export default function DatabasesPage() {
             </div>
             <div>
               <label className="mb-1.5 block font-medium text-zinc-300">Region</label>
-              <select value={region} onChange={(e) => setRegion(e.target.value)} className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-emerald-500 focus:outline-none">
+              <select value={region} onChange={(e) => setRegion(e.target.value)} className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-red-500 focus:outline-none">
                 <option value="iad-us-east">iad-us-east</option>
                 <option value="fra-eu-central">fra-eu-central</option>
                 <option value="sin-ap-southeast">sin-ap-southeast</option>
@@ -460,7 +460,7 @@ export default function DatabasesPage() {
             </div>
           </div>
           <label className="flex items-center gap-2 text-zinc-300">
-            <input type="checkbox" checked={pooling} onChange={(e) => setPooling(e.target.checked)} className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 accent-emerald-500" />
+            <input type="checkbox" checked={pooling} onChange={(e) => setPooling(e.target.checked)} className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 accent-red-500" />
             Enable PgBouncer transaction pooling (recommended for Cloudflare Workers)
           </label>
           <div className="flex justify-end gap-2 pt-2">
@@ -478,11 +478,11 @@ export default function DatabasesPage() {
         <form onSubmit={handleBranch} className="space-y-4 text-xs">
           <div>
             <label className="mb-1.5 block font-medium text-zinc-300">Branch name</label>
-            <input value={branchName} onChange={(e) => setBranchName(e.target.value)} required className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none" />
+            <input value={branchName} onChange={(e) => setBranchName(e.target.value)} required className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-red-500 focus:outline-none" />
           </div>
           <div>
             <label className="mb-1.5 block font-medium text-zinc-300">Point in time (optional)</label>
-            <input type="datetime-local" value={branchPIT} onChange={(e) => setBranchPIT(e.target.value)} className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none" />
+            <input type="datetime-local" value={branchPIT} onChange={(e) => setBranchPIT(e.target.value)} className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-red-500 focus:outline-none" />
             <p className="mt-1 text-[11px] text-zinc-500">Leave empty to branch from the current WAL position. The branch point LSN is recorded for lineage.</p>
           </div>
           <div className="flex justify-end gap-2 pt-2">

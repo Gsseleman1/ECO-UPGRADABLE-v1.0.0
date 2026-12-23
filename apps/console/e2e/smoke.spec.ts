@@ -5,7 +5,7 @@ const USE_DEMO_MODE = process.env.ECO_E2E_DEMO === "1";
 
 async function signIn(page: import("@playwright/test").Page) {
   await page.goto("/login");
-  await expect(page.getByText(/ECO UPGRADABLE/i).first()).toBeVisible();
+  await expect(page.getByText(/PopDeploy/i).first()).toBeVisible();
 
   if (USE_DEMO_MODE) {
     const demoBtn = page.getByRole("button", { name: /demo mode/i });
@@ -24,7 +24,7 @@ async function signIn(page: import("@playwright/test").Page) {
   }
 }
 
-test.describe("ECO UPGRADABLE Console Smoke Suite", () => {
+test.describe("PopDeploy Console Smoke Suite", () => {
   test("1. Login page renders and signs into the console", async ({ page }) => {
     await signIn(page);
     await expect(page).toHaveURL(/\/$/);

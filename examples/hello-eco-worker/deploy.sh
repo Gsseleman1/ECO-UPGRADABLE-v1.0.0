@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# hello-eco-worker — end-to-end deploy helper for ECO UPGRADABLE.
+# hello-eco-worker — end-to-end deploy helper for PopDeploy.
 #
 # Usage:
 #   ./deploy.sh [--dry-run]
@@ -7,10 +7,10 @@
 # Environment:
 #   ECO_API_URL      Control plane URL          (default: http://localhost:8080)
 #   ECO_PROJECT_ID   Target ECO project ID      (default: prj_edge_01 demo project)
-#   ECO_EMAIL        Login email for eco-cli    (default: gidion@acmecloud.dev demo owner)
-#   ECO_CLI          Path to the eco-cli binary (default: eco-cli on PATH, then the monorepo build)
+#   ECO_EMAIL        Login email for popdeploy   (default: gidion@acmecloud.dev demo owner)
+#   ECO_CLI          Path to the popdeploy (or legacy eco-cli) binary (default: popdeploy/eco-cli on PATH, then the monorepo build)
 #   ECO_CONFIG_PATH  CLI config file            (default: ~/.eco/config.json)
-#   GREETING         Value for API_GREETING     (default: "Hello from ECO UPGRADABLE!")
+#   GREETING         Value for API_GREETING     (default: "Hello from PopDeploy!")
 #
 # --dry-run prints every command without contacting the control plane.
 set -euo pipefail
@@ -30,17 +30,21 @@ done
 ECO_API_URL="${ECO_API_URL:-http://localhost:8080}"
 ECO_PROJECT_ID="${ECO_PROJECT_ID:-prj_edge_01}"
 ECO_EMAIL="${ECO_EMAIL:-gidion@acmecloud.dev}"
-GREETING="${GREETING:-Hello from ECO UPGRADABLE!}"
+GREETING="${GREETING:-Hello from PopDeploy!}"
 export ECO_API_URL
 
-# Locate eco-cli
+# Locate the PopDeploy CLI (popdeploy), falling back to the legacy eco-cli binary
 if [[ -z "${ECO_CLI:-}" ]]; then
-  if command -v eco-cli >/dev/null 2>&1; then
+  if command -v popdeploy >/dev/null 2>&1; then
+    ECO_CLI="$(command -v popdeploy)"
+  elif [[ -x "$HERE/../../services/control-plane/bin/popdeploy" ]]; then
+    ECO_CLI="$HERE/../../services/control-plane/bin/popdeploy"
+  elif command -v eco-cli >/dev/null 2>&1; then
     ECO_CLI="$(command -v eco-cli)"
   elif [[ -x "$HERE/../../services/control-plane/bin/eco-cli" ]]; then
     ECO_CLI="$HERE/../../services/control-plane/bin/eco-cli"
   else
-    ECO_CLI="eco-cli"
+    ECO_CLI="popdeploy"
   fi
 fi
 
@@ -48,7 +52,7 @@ echo "== hello-eco-worker deploy =="
 echo "   manifest:   $HERE/eco.json"
 echo "   api:        $ECO_API_URL"
 echo "   project:    $ECO_PROJECT_ID"
-echo "   eco-cli:    $ECO_CLI"
+echo "   popdeploy:  $ECO_CLI"
 [[ $DRY_RUN -eq 1 ]] && echo "   mode:       DRY RUN (commands are printed, not executed)"
 echo
 
@@ -76,7 +80,7 @@ run() {
 
 if [[ $DRY_RUN -eq 0 ]]; then
   if [[ ! -x "$ECO_CLI" ]] && ! command -v "$ECO_CLI" >/dev/null 2>&1; then
-    echo "eco-cli not found. Build it with: make build-cli" >&2
+    echo "popdeploy not found. Build it with: make build-cli" >&2
     exit 1
   fi
   if ! curl -fsS --max-time 5 "$ECO_API_URL/healthz" >/dev/null 2>&1; then
@@ -111,5 +115,5 @@ echo
 if [[ $DRY_RUN -eq 1 ]]; then
   echo "Dry run complete. Re-run without --dry-run to execute against $ECO_API_URL."
 else
-  echo "Done. Inspect with: eco-cli logs --project $ECO_PROJECT_ID   |   console: http://localhost:3000/deployments"
+  echo "Done. Inspect with: popdeploy logs --project $ECO_PROJECT_ID   |   console: http://localhost:3000/deployments"
 fi

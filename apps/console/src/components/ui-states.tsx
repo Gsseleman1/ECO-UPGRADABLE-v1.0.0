@@ -132,7 +132,7 @@ export function EmptyState({
       {!action && actionLabel && onAction && (
         <button
           onClick={onAction}
-          className="mt-5 inline-flex items-center rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-medium text-zinc-950 transition hover:bg-emerald-400"
+          className="mt-5 inline-flex items-center rounded-lg bg-red-600 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-red-500"
         >
           {actionLabel}
         </button>
@@ -156,7 +156,7 @@ export function PageHeader({
   return (
     <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#18181b] pb-5">
       <div className="min-w-0">
-        {eyebrow && <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-emerald-400">{eyebrow}</p>}
+        {eyebrow && <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-red-400">{eyebrow}</p>}
         <h1 className="mt-1 text-2xl font-semibold tracking-tight text-zinc-50">{title}</h1>
         {description && <p className="mt-1 text-xs text-zinc-400">{description}</p>}
       </div>

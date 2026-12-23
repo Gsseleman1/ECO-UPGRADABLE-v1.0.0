@@ -30,7 +30,7 @@ export function UsageSummaryCard({ projectId, orgId }: { projectId: string; orgI
     <div className="rounded-xl border border-[#27272a] bg-[#111113] p-5">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#27272a] pb-3">
         <div className="flex items-center gap-2">
-          <Gauge className="h-4 w-4 text-emerald-400" />
+          <Gauge className="h-4 w-4 text-red-400" />
           <h2 className="text-sm font-semibold text-zinc-100">Usage &amp; Metering</h2>
           <span className="rounded border border-[#27272a] bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">billing stub</span>
         </div>
@@ -47,7 +47,7 @@ export function UsageSummaryCard({ projectId, orgId }: { projectId: string; orgI
           </div>
           <div className="rounded-lg border border-[#27272a] bg-zinc-950/70 p-3">
             <p className="text-[11px] text-zinc-500">Estimated stub spend (project)</p>
-            <p className="mt-1 font-mono text-xl font-semibold text-emerald-300">{summary ? usd(summary.estimated_total_usd_cents) : "—"}</p>
+            <p className="mt-1 font-mono text-xl font-semibold text-red-300">{summary ? usd(summary.estimated_total_usd_cents) : "—"}</p>
             {org && <p className="mt-0.5 font-mono text-[10px] text-zinc-500">org total: {usd(org.summary.estimated_total_usd_cents)} · {org.summary.total_events} events</p>}
           </div>
         </div>
@@ -76,7 +76,7 @@ export function UsageSummaryCard({ projectId, orgId }: { projectId: string; orgI
                         {m.quantity} {m.unit}
                       </td>
                       <td className="px-3 py-1.5 text-right font-mono text-zinc-500">{m.unit_price_usd_cents}¢</td>
-                      <td className="px-3 py-1.5 text-right font-mono text-emerald-300">{usd(m.estimated_usd_cents)}</td>
+                      <td className="px-3 py-1.5 text-right font-mono text-red-300">{usd(m.estimated_usd_cents)}</td>
                     </tr>
                   ))}
                 </tbody>

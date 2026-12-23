@@ -124,7 +124,7 @@ export function RegionPolicyCard({ projectId, canAdmin }: { projectId: string; c
                 value={residency}
                 onChange={(e) => setResidency(e.target.value as DataResidency)}
                 disabled={!canAdmin}
-                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none disabled:opacity-60"
+                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-xs text-zinc-100 focus:border-red-500 focus:outline-none disabled:opacity-60"
               >
                 {RESIDENCY_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -139,7 +139,7 @@ export function RegionPolicyCard({ projectId, canAdmin }: { projectId: string; c
                 value={primaryRegion}
                 onChange={(e) => setPrimaryRegion(e.target.value)}
                 disabled={!canAdmin}
-                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none disabled:opacity-60"
+                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-red-500 focus:outline-none disabled:opacity-60"
               >
                 {regions.map((r) => (
                   <option key={r.code} value={r.code}>
@@ -157,7 +157,7 @@ export function RegionPolicyCard({ projectId, canAdmin }: { projectId: string; c
               <span className="font-mono text-zinc-400">Jurisdiction:</span>
               <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-sky-300">{selectedRegionObj.jurisdiction}</span>
               <span className="font-mono text-zinc-400">Latency:</span>
-              <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-emerald-300">{selectedRegionObj.latency_tier}</span>
+              <span className="rounded border border-red-500/30 bg-red-500/10 px-1.5 py-0.5 font-mono text-red-300">{selectedRegionObj.latency_tier}</span>
               <span className="font-mono text-zinc-400">Capabilities:</span>
               {selectedRegionObj.capabilities.map((cap) => (
                 <span key={cap} className="rounded border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 font-mono text-violet-300">
@@ -226,7 +226,7 @@ export function RegionPolicyCard({ projectId, canAdmin }: { projectId: string; c
             <select
               value={advisorWorkload}
               onChange={(e) => setAdvisorWorkload(e.target.value as PlacementWorkloadType)}
-              className="rounded-lg border border-[#27272a] bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none"
+              className="rounded-lg border border-[#27272a] bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-red-500 focus:outline-none"
             >
               <option value="postgres">postgres</option>
               <option value="r2">r2</option>
@@ -242,7 +242,7 @@ export function RegionPolicyCard({ projectId, canAdmin }: { projectId: string; c
           <div className="mt-4 space-y-3 rounded-lg border border-[#27272a] bg-zinc-950/70 p-3.5 text-xs">
             <div className="flex flex-wrap items-center gap-3">
               <span className="font-mono text-zinc-400">Selected:</span>
-              <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-emerald-300">
+              <span className="rounded border border-red-500/30 bg-red-500/10 px-2 py-0.5 font-mono text-red-300">
                 {decision.selected_region}
               </span>
               <span className="font-mono text-zinc-400">Failover:</span>

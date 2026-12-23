@@ -15,13 +15,13 @@ import (
 	"time"
 )
 
-// Version is the eco-cli version string.
+// Version is the popdeploy version string.
 const Version = "1.0.0"
 
-const rootHelp = "eco-cli " + Version + ` - ECO UPGRADABLE command-line client
+const rootHelp = "PopDeploy CLI (popdeploy) v" + Version + ` - PopDeploy command-line client
 
 USAGE
-  eco-cli [global flags] <command> [subcommand] [flags]
+  popdeploy [global flags] <command> [subcommand] [flags]
 
 AUTHENTICATION
   login --email <email> [--name <name>] [--api <url>]   Log in and save credentials (0600 config file)
@@ -100,17 +100,17 @@ ENVIRONMENT VARIABLES
   NO_COLOR          Disable ANSI colors when set
 
 EXAMPLES
-  eco-cli login --email gideon@acmecloud.dev
-  eco-cli orgs list
-  eco-cli deploy --project prj_edge_01 --wait
-  eco-cli env set --project prj_edge_01 --key DATABASE_URL --value postgres://... --secret
-  eco-cli upgrade preflight --project prj_edge_01 --target 2.5.0
-  eco-cli interactive
+  popdeploy login --email gideon@acmecloud.dev
+  popdeploy orgs list
+  popdeploy deploy --project prj_edge_01 --wait
+  popdeploy env set --project prj_edge_01 --key DATABASE_URL --value postgres://... --secret
+  popdeploy upgrade preflight --project prj_edge_01 --target 2.5.0
+  popdeploy interactive
 `
 
 var commandHelp = map[string]string{
 	"login": `USAGE
-  eco-cli login --email <email> [--name <name>] [--api <url>]
+  popdeploy login --email <email> [--name <name>] [--api <url>]
 
 Logs in (find-or-create user) and stores the JWT in the config file.
 
@@ -120,78 +120,78 @@ FLAGS
   --api <url>       Control plane URL (default $ECO_API_URL or http://localhost:8080)
 
 EXAMPLE
-  eco-cli login --email gideon@acmecloud.dev --api http://localhost:8080
+  popdeploy login --email gideon@acmecloud.dev --api http://localhost:8080
 `,
-	"whoami":   "USAGE\n  eco-cli whoami [--json]\n\nShows the signed-in user and organization roles.\n",
-	"orgs":     "USAGE\n  eco-cli orgs list [--json]\n\nLists organizations you belong to.\n",
-	"projects": "USAGE\n  eco-cli projects list --org <orgId> [--json]\n\nLists projects in an organization.\n\nEXAMPLE\n  eco-cli projects list --org org_acme_01\n",
+	"whoami":   "USAGE\n  popdeploy whoami [--json]\n\nShows the signed-in user and organization roles.\n",
+	"orgs":     "USAGE\n  popdeploy orgs list [--json]\n\nLists organizations you belong to.\n",
+	"projects": "USAGE\n  popdeploy projects list --org <orgId> [--json]\n\nLists projects in an organization.\n\nEXAMPLE\n  popdeploy projects list --org org_acme_01\n",
 	"deploy": `USAGE
-  eco-cli deploy --project <projectId> [--branch main] [--commit <sha>] [--env production|preview]
+  popdeploy deploy --project <projectId> [--branch main] [--commit <sha>] [--env production|preview]
                  [--target workers|pages] [--wait] [--timeout 2m] [--json]
 
 Triggers a Cloudflare Workers/Pages deployment (async job; --wait polls until done).
 
 EXAMPLE
-  eco-cli deploy --project prj_edge_01 --branch main --target workers --wait
+  popdeploy deploy --project prj_edge_01 --branch main --target workers --wait
 `,
 	"db": `USAGE
-  eco-cli db list --project <projectId> [--json]
-  eco-cli db create --project <projectId> --name <name> [--region <region>] [--tier nano|micro|small|medium]
+  popdeploy db list --project <projectId> [--json]
+  popdeploy db create --project <projectId> --name <name> [--region <region>] [--tier nano|micro|small|medium]
                     [--pooling=true] [--wait] [--json]
 
 EXAMPLES
-  eco-cli db list --project prj_edge_01
-  eco-cli db create --project prj_edge_01 --name analytics --tier small --wait
+  popdeploy db list --project prj_edge_01
+  popdeploy db create --project prj_edge_01 --name analytics --tier small --wait
 `,
-	"storage": "USAGE\n  eco-cli storage bucket create --project <projectId> --name <name> [--jurisdiction auto|eu|fedramp] [--public=false] [--json]\n\nEXAMPLE\n  eco-cli storage bucket create --project prj_edge_01 --name assets-prod\n",
+	"storage": "USAGE\n  popdeploy storage bucket create --project <projectId> --name <name> [--jurisdiction auto|eu|fedramp] [--public=false] [--json]\n\nEXAMPLE\n  popdeploy storage bucket create --project prj_edge_01 --name assets-prod\n",
 	"upgrade": `USAGE
-  eco-cli upgrade preflight --project <projectId> --target <version> [--json]
-  eco-cli upgrade releases [--json]
+  popdeploy upgrade preflight --project <projectId> --target <version> [--json]
+  popdeploy upgrade releases [--json]
 
 'preflight' exits with code 3 when the upgrade is blocked.
 
 EXAMPLE
-  eco-cli upgrade preflight --project prj_edge_01 --target 2.5.0
+  popdeploy upgrade preflight --project prj_edge_01 --target 2.5.0
 `,
 	"env": `USAGE
-  eco-cli env list --project <projectId> [--env production|preview|development|all] [--json]
-  eco-cli env set --project <projectId> --key <KEY> --value <VALUE> [--env production] [--secret[=false]] [--description <text>] [--json]
-  eco-cli env delete --project <projectId> --id <envVarId>
+  popdeploy env list --project <projectId> [--env production|preview|development|all] [--json]
+  popdeploy env set --project <projectId> --key <KEY> --value <VALUE> [--env production] [--secret[=false]] [--description <text>] [--json]
+  popdeploy env delete --project <projectId> --id <envVarId>
 
 Values are encrypted at rest (AES-256-GCM). Secrets are masked on list.
 
 EXAMPLES
-  eco-cli env list --project prj_edge_01 --env production
-  eco-cli env set --project prj_edge_01 --key API_TOKEN --value s3cr3t --secret
-  eco-cli env set --project prj_edge_01 --key LOG_LEVEL --value debug --secret=false --env preview
+  popdeploy env list --project prj_edge_01 --env production
+  popdeploy env set --project prj_edge_01 --key API_TOKEN --value s3cr3t --secret
+  popdeploy env set --project prj_edge_01 --key LOG_LEVEL --value debug --secret=false --env preview
 `,
 	"logs": `USAGE
-  eco-cli logs --project <projectId> [--level info|warn|error] [--component <name>] [--q <search>] [--limit 50] [--json]
+  popdeploy logs --project <projectId> [--level info|warn|error] [--component <name>] [--q <search>] [--limit 50] [--json]
 
 EXAMPLE
-  eco-cli logs --project prj_edge_01 --level error --limit 20
+  popdeploy logs --project prj_edge_01 --level error --limit 20
 `,
 	"webhooks": `USAGE
-  eco-cli webhooks list --project <projectId> [--json]
+  popdeploy webhooks list --project <projectId> [--json]
 
 EXAMPLE
-  eco-cli webhooks list --project prj_edge_01
+  popdeploy webhooks list --project prj_edge_01
 `,
 	"jobs": `USAGE
-  eco-cli jobs list --project <projectId> [--status queued|running|completed|failed|dead_letter] [--json]
+  popdeploy jobs list --project <projectId> [--status queued|running|completed|failed|dead_letter] [--json]
 
 EXAMPLE
-  eco-cli jobs list --project prj_edge_01 --status dead_letter
+  popdeploy jobs list --project prj_edge_01 --status dead_letter
 `,
 	"audit": `USAGE
-  eco-cli audit --org <orgId> [--action <action|prefix*>] [--resource-type <type>] [--actor <email|id>] [--limit <n>] [--json]
-  eco-cli audit --project <projectId> [same filters]
+  popdeploy audit --org <orgId> [--action <action|prefix*>] [--resource-type <type>] [--actor <email|id>] [--limit <n>] [--json]
+  popdeploy audit --project <projectId> [same filters]
 
 EXAMPLE
-  eco-cli audit --project prj_edge_01 --action 'env_var.*' --limit 20
+  popdeploy audit --project prj_edge_01 --action 'env_var.*' --limit 20
 `,
 	"interactive": `USAGE
-  eco-cli interactive        (alias: eco-cli shell)
+  popdeploy interactive        (alias: popdeploy shell)
 
 Starts a REPL. Commands:
   help                                   Show shell commands
@@ -213,7 +213,7 @@ Starts a REPL. Commands:
   jobs list <projectId> [status]         List background jobs
   exit | quit                            Leave the shell
 `,
-	"logout": "USAGE\n  eco-cli logout\n\nRemoves saved credentials.\n",
+	"logout": "USAGE\n  popdeploy logout\n\nRemoves saved credentials.\n",
 }
 
 // ---------- color & tables ----------
@@ -296,7 +296,7 @@ type envVarView struct {
 
 func cmdEnv(args []string, env Env, configPath string) error {
 	if len(args) == 0 {
-		return errors.New("usage: eco-cli env list|set|delete ... (see 'eco-cli env --help')")
+		return errors.New("usage: popdeploy env list|set|delete ... (see 'popdeploy env --help')")
 	}
 	switch args[0] {
 	case "list", "ls":
@@ -691,7 +691,7 @@ func translateShell(toks []string) ([]string, error) {
 }
 
 func runInteractive(env Env, configPath string) int {
-	fmt.Fprintln(env.Stdout, bold("ECO UPGRADABLE interactive shell")+" (eco-cli "+Version+"). Type 'help' for commands, 'exit' to quit.")
+	fmt.Fprintln(env.Stdout, bold("PopDeploy interactive shell")+" (popdeploy "+Version+"). Type 'help' for commands, 'exit' to quit.")
 	if _, err := loadConfig(configPath); err != nil {
 		fmt.Fprintln(env.Stdout, dim("Not logged in. Use: login --email <email>"))
 	}

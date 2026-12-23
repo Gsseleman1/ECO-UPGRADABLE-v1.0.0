@@ -9,7 +9,7 @@ import (
 
 // cmdObservabilityRetention handles:
 //
-//	eco-cli observability retention --org <orgId> [--set] [--log-days 30] [--metric-days 90] [--auto-prune=true] [--interval 60] [--json]
+//	popdeploy observability retention --org <orgId> [--set] [--log-days 30] [--metric-days 90] [--auto-prune=true] [--interval 60] [--json]
 func cmdObservabilityRetention(args []string, env Env, configPath string) error {
 	fs := newFlagSet("observability retention", env)
 	orgID := fs.String("org", "org_acme_01", "organization ID")
@@ -89,7 +89,7 @@ func cmdObservabilityRetention(args []string, env Env, configPath string) error 
 
 // cmdObservabilityPrune handles:
 //
-//	eco-cli observability prune --org <orgId> [--log-days N] [--metric-days N] [--json]
+//	popdeploy observability prune --org <orgId> [--log-days N] [--metric-days N] [--json]
 func cmdObservabilityPrune(args []string, env Env, configPath string) error {
 	fs := newFlagSet("observability prune", env)
 	orgID := fs.String("org", "org_acme_01", "organization ID")
@@ -133,7 +133,7 @@ func cmdObservabilityPrune(args []string, env Env, configPath string) error {
 
 // cmdDBRestoreDryRun handles:
 //
-//	eco-cli db restore-dry-run --project <projectId> --db <dbId> --backup <backupId> [--json]
+//	popdeploy db restore-dry-run --project <projectId> --db <dbId> --backup <backupId> [--json]
 func cmdDBRestoreDryRun(args []string, env Env, configPath string) error {
 	fs := newFlagSet("db restore-dry-run", env)
 	projectID := fs.String("project", "", "project ID")
@@ -144,7 +144,7 @@ func cmdDBRestoreDryRun(args []string, env Env, configPath string) error {
 		return err
 	}
 	if *projectID == "" || *dbID == "" || *backupID == "" {
-		return errors.New("usage: eco-cli db restore-dry-run --project <projectId> --db <dbId> --backup <backupId>")
+		return errors.New("usage: popdeploy db restore-dry-run --project <projectId> --db <dbId> --backup <backupId>")
 	}
 	cfg, err := loadConfig(configPath)
 	if err != nil {

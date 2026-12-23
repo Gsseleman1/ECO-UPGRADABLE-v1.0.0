@@ -17,10 +17,10 @@ type exitError struct {
 
 func (e *exitError) Error() string { return e.msg }
 
-// cmdDB handles: eco-cli db create ...
+// cmdDB handles: popdeploy db create ...
 func cmdDB(args []string, env Env, configPath string) error {
 	if len(args) == 0 || args[0] != "create" {
-		return errors.New("usage: eco-cli db create --project <projectId> --name <name> [--region <region>] [--tier nano|micro|small|medium] [--pooling=true] [--wait] [--json]")
+		return errors.New("usage: popdeploy db create --project <projectId> --name <name> [--region <region>] [--tier nano|micro|small|medium] [--pooling=true] [--wait] [--json]")
 	}
 	fs := newFlagSet("db create", env)
 	project := fs.String("project", "", "project ID")
@@ -119,10 +119,10 @@ func waitForJob(cfg Config, jobID string, timeout time.Duration, env Env, quiet 
 	}
 }
 
-// cmdStorage handles: eco-cli storage bucket create ...
+// cmdStorage handles: popdeploy storage bucket create ...
 func cmdStorage(args []string, env Env, configPath string) error {
 	if len(args) < 2 || args[0] != "bucket" || args[1] != "create" {
-		return errors.New("usage: eco-cli storage bucket create --project <projectId> --name <name> [--jurisdiction auto|eu|fedramp] [--public=false] [--json]")
+		return errors.New("usage: popdeploy storage bucket create --project <projectId> --name <name> [--jurisdiction auto|eu|fedramp] [--public=false] [--json]")
 	}
 	fs := newFlagSet("storage bucket create", env)
 	project := fs.String("project", "", "project ID")
@@ -176,10 +176,10 @@ type preflightCheck struct {
 	Remediation string `json:"remediation"`
 }
 
-// cmdUpgrade handles: eco-cli upgrade preflight ...
+// cmdUpgrade handles: popdeploy upgrade preflight ...
 func cmdUpgrade(args []string, env Env, configPath string) error {
 	if len(args) == 0 || args[0] != "preflight" {
-		return errors.New("usage: eco-cli upgrade preflight --project <projectId> --target <version> [--json]")
+		return errors.New("usage: popdeploy upgrade preflight --project <projectId> --target <version> [--json]")
 	}
 	fs := newFlagSet("upgrade preflight", env)
 	project := fs.String("project", "", "project ID")

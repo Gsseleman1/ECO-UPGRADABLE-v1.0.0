@@ -11,7 +11,7 @@ import (
 
 // cmdTokensCreate handles:
 //
-//	eco-cli tokens create --name <name> [--scopes read:projects,write:deployments] [--expires-days 90] [--json]
+//	popdeploy tokens create --name <name> [--scopes read:projects,write:deployments] [--expires-days 90] [--json]
 func cmdTokensCreate(args []string, env Env, configPath string) error {
 	fs := newFlagSet("tokens create", env)
 	name := fs.String("name", "", "token display name")
@@ -71,7 +71,7 @@ func cmdTokensCreate(args []string, env Env, configPath string) error {
 
 // cmdBillingCheckout handles:
 //
-//	eco-cli billing checkout --org <orgId> --invoice <invoiceId> [--complete-stub] [--json]
+//	popdeploy billing checkout --org <orgId> --invoice <invoiceId> [--complete-stub] [--json]
 func cmdBillingCheckout(args []string, env Env, configPath string) error {
 	fs := newFlagSet("billing checkout", env)
 	orgID := fs.String("org", "", "organization ID")
@@ -137,10 +137,10 @@ func cmdBillingCheckout(args []string, env Env, configPath string) error {
 
 // cmdMFA handles:
 //
-//	eco-cli mfa status [--json]
+//	popdeploy mfa status [--json]
 func cmdMFA(args []string, env Env, configPath string) error {
 	if len(args) == 0 || args[0] != "status" {
-		return errors.New("usage: eco-cli mfa status [--json]")
+		return errors.New("usage: popdeploy mfa status [--json]")
 	}
 	fs := newFlagSet("mfa status", env)
 	asJSON := fs.Bool("json", false, "print JSON")

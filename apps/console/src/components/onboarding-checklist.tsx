@@ -139,7 +139,7 @@ export function OnboardingChecklist() {
         href: "/login",
         hrefLabel: "Sign in",
         icon: UserCheck,
-        command: "eco-cli login --email you@example.com && eco-cli whoami",
+        command: "popdeploy login --email you@example.com && popdeploy whoami",
       },
       {
         id: "db",
@@ -150,7 +150,7 @@ export function OnboardingChecklist() {
         href: "/databases",
         hrefLabel: "Open Databases",
         icon: Database,
-        command: "eco-cli db create --project " + pid + " --name primary --wait",
+        command: "popdeploy db create --project " + pid + " --name primary --wait",
       },
       {
         id: "storage",
@@ -161,7 +161,7 @@ export function OnboardingChecklist() {
         href: "/storage",
         hrefLabel: "Open Storage",
         icon: HardDrive,
-        command: "eco-cli storage bucket create --project " + pid + " --name assets",
+        command: "popdeploy storage bucket create --project " + pid + " --name assets",
       },
       {
         id: "env",
@@ -172,7 +172,7 @@ export function OnboardingChecklist() {
         href: "/env",
         hrefLabel: "Open Env Vars",
         icon: KeyRound,
-        command: 'eco-cli env set --project ' + pid + ' --key API_GREETING --value "Hello from ECO"',
+        command: 'popdeploy env set --project ' + pid + ' --key API_GREETING --value "Hello from PopDeploy"',
       },
       {
         id: "deploy",
@@ -183,7 +183,7 @@ export function OnboardingChecklist() {
         href: gitConnected ? "/deployments" : "/settings",
         hrefLabel: gitConnected ? "Open Deployments" : "Git & Deploy",
         icon: Rocket,
-        command: "eco-cli deploy --project " + pid + " --target workers --wait",
+        command: "popdeploy deploy --project " + pid + " --target workers --wait",
       },
       {
         id: "preflight",
@@ -194,7 +194,7 @@ export function OnboardingChecklist() {
         href: "/upgrades",
         hrefLabel: "Open Upgrades",
         icon: ArrowUpCircle,
-        command: "eco-cli upgrade preflight --project " + pid + " --target 2.5.0",
+        command: "popdeploy upgrade preflight --project " + pid + " --target 2.5.0",
       },
     ];
   }, [signedIn, demoMode, activeProject, activeOrg, counts, gitConnected, pid]);
@@ -202,12 +202,12 @@ export function OnboardingChecklist() {
   const complete = steps.filter((s) => s.done).length;
   const pct = Math.round((complete / steps.length) * 100);
   const quickstart = [
-    "eco-cli login --email you@example.com --api http://localhost:8080",
-    "eco-cli db create --project " + pid + " --name primary --wait",
-    "eco-cli storage bucket create --project " + pid + " --name assets",
-    'eco-cli env set --project ' + pid + ' --key API_GREETING --value "Hello from ECO"',
-    "eco-cli deploy --project " + pid + " --target workers --wait",
-    "eco-cli upgrade preflight --project " + pid + " --target 2.5.0",
+    "popdeploy login --email you@example.com --api http://localhost:8080",
+    "popdeploy db create --project " + pid + " --name primary --wait",
+    "popdeploy storage bucket create --project " + pid + " --name assets",
+    'popdeploy env set --project ' + pid + ' --key API_GREETING --value "Hello from PopDeploy"',
+    "popdeploy deploy --project " + pid + " --target workers --wait",
+    "popdeploy upgrade preflight --project " + pid + " --target 2.5.0",
   ].join("\n");
 
   const hide = () => {
@@ -225,7 +225,7 @@ export function OnboardingChecklist() {
     return (
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#27272a] bg-[#111113] px-4 py-3">
         <div className="flex items-center gap-2 text-xs text-zinc-400">
-          <Sparkles className="h-4 w-4 text-emerald-400" />
+          <Sparkles className="h-4 w-4 text-red-400" />
           <span>
             Getting Started checklist hidden
             {activeProject && !loading ? " · " + complete + " of " + steps.length + " steps complete" : ""}
@@ -235,7 +235,7 @@ export function OnboardingChecklist() {
           type="button"
           onClick={show}
           data-testid="onboarding-show"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300 transition hover:bg-red-500/20"
         >
           <Sparkles className="h-3.5 w-3.5" />
           Quickstart · Show onboarding
@@ -248,12 +248,12 @@ export function OnboardingChecklist() {
     <section
       aria-label="Getting Started checklist"
       data-testid="onboarding-checklist"
-      className="overflow-hidden rounded-xl border border-emerald-500/25 bg-gradient-to-b from-emerald-500/[0.06] to-[#111113]"
+      className="overflow-hidden rounded-xl border border-red-500/25 bg-gradient-to-b from-red-500/[0.06] to-[#111113]"
     >
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#27272a] px-5 py-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-emerald-400" />
+            <Sparkles className="h-4 w-4 text-red-400" />
             <h2 className="text-sm font-semibold text-zinc-100">Getting Started</h2>
             <span className="rounded border border-[#27272a] bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
               {demoMode ? "Demo Mode" : "Live"}
@@ -303,14 +303,14 @@ export function OnboardingChecklist() {
         </div>
         <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-zinc-800" role="progressbar" aria-valuenow={complete} aria-valuemin={0} aria-valuemax={steps.length}>
           <div
-            className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-sky-400 transition-all duration-500"
+            className="h-full rounded-full bg-gradient-to-r from-red-500 to-sky-400 transition-all duration-500"
             style={{ width: pct + "%" }}
           />
         </div>
         {loadError && <p className="mt-2 text-xs text-amber-400">{loadError}</p>}
         {complete === steps.length && !loading && (
-          <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-emerald-400">
-            <Check className="h-3.5 w-3.5" /> All onboarding steps complete — you are ready to build on ECO UPGRADABLE.
+          <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-red-400">
+            <Check className="h-3.5 w-3.5" /> All onboarding steps complete — you are ready to build on PopDeploy.
           </p>
         )}
       </div>
@@ -327,13 +327,13 @@ export function OnboardingChecklist() {
                   data-done={s.done ? "true" : "false"}
                   className={
                     "flex items-start gap-3 rounded-lg border px-3 py-2.5 " +
-                    (s.done ? "border-emerald-500/25 bg-emerald-500/[0.05]" : "border-[#27272a] bg-zinc-950/50")
+                    (s.done ? "border-red-500/25 bg-red-500/[0.05]" : "border-[#27272a] bg-zinc-950/50")
                   }
                 >
                   <span
                     className={
                       "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border " +
-                      (s.done ? "border-emerald-500 bg-emerald-500 text-zinc-950" : "border-zinc-700 text-zinc-600")
+                      (s.done ? "border-red-600 bg-red-600 text-white" : "border-zinc-700 text-zinc-600")
                     }
                     aria-label={s.done ? "complete" : "incomplete"}
                   >
@@ -360,7 +360,7 @@ export function OnboardingChecklist() {
                   {!(s.id === "signin" && s.done) && (
                     <Link
                       href={s.href}
-                      className="mt-0.5 inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-emerald-400 hover:underline"
+                      className="mt-0.5 inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-red-400 hover:underline"
                     >
                       {s.hrefLabel}
                       <ArrowRight className="h-3 w-3" />
@@ -374,13 +374,13 @@ export function OnboardingChecklist() {
           <div className="lg:col-span-2">
             <div className="rounded-lg border border-[#27272a] bg-zinc-950/70">
               <div className="flex items-center justify-between border-b border-[#27272a] px-3 py-2">
-                <span className="text-xs font-medium text-zinc-200">eco-cli quickstart</span>
+                <span className="text-xs font-medium text-zinc-200">popdeploy quickstart</span>
                 <CopyButton text={quickstart} label="Copy all" />
               </div>
               <pre className="overflow-x-auto whitespace-pre px-3 py-2.5 font-mono text-[10.5px] leading-5 text-zinc-300">{quickstart}</pre>
             </div>
             <p className="mt-2 text-[11px] leading-4 text-zinc-500">
-              New here? Scaffold a starter with <code className="font-mono text-zinc-300">eco-cli init</code> and deploy{" "}
+              New here? Scaffold a starter with <code className="font-mono text-zinc-300">popdeploy init</code> and deploy{" "}
               <code className="font-mono text-zinc-300">examples/hello-eco-worker</code>. See <code className="font-mono text-zinc-300">docs/QUICKSTART.md</code>.
             </p>
             <button

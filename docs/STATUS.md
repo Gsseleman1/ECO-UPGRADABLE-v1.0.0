@@ -1,18 +1,18 @@
-# ECO UPGRADABLE — Platform Status
+# PopDeploy — Platform Status
 
 **Current Release:** `v1.0.0` — **Production-Ready Foundation Complete**
 **Last Updated:** December 19, 2026
-**Architecture:** Go Modular Monolith Control Plane + Cloudflare-First Data Plane + Next.js 15 Console + `eco-cli v1.0.0`
+**Architecture:** Go Modular Monolith Control Plane + Cloudflare-First Data Plane + Next.js 15 Console + `popdeploy v1.0.0`
 
 ---
 
 ## Executive Summary
 
-**ECO UPGRADABLE `v1.0.0` — Production-Ready Foundation Complete.** All planned Phase 1 (Batches 1–9), Phase 2 (Batches 1–4), and Final Production Cutover Foundation (Batches 1–2) milestones are implemented, verified end-to-end, and packaged.
+**PopDeploy `v1.0.0` — Production-Ready Foundation Complete.** All planned Phase 1 (Batches 1–9), Phase 2 (Batches 1–4), and Final Production Cutover Foundation (Batches 1–2) milestones are implemented, verified end-to-end, and packaged.
 
 - **Control Plane (`services/control-plane`):** **119 HTTP routes** (100% documented 1:1 in `docs/API.md`) across **18 idempotent Postgres 17 migrations (`001`–`018`)** with dual `PostgresStore` + pre-seeded `MemoryStore`.
 - **Console (`apps/console`):** **14 Next.js 15 App Router routes** with JWT auth + MFA + Demo Mode, live polling, full production UI cards, and a **verified runnable Playwright Chromium E2E smoke suite (7/7 specs passing)**.
-- **CLI (`eco-cli v1.0.0`):** Complete command-line client with TTY tables, `--json` output, interactive REPL, bundle deploys, Cloudflare multi-probe verify, backup verify & restore dry-run, placement advisor, scoped PATs, MFA, checkout stubs, and durable observability retention & pruning.
+- **CLI (`popdeploy v1.0.0`):** Complete command-line client with TTY tables, `--json` output, interactive REPL, bundle deploys, Cloudflare multi-probe verify, backup verify & restore dry-run, placement advisor, scoped PATs, MFA, checkout stubs, and durable observability retention & pruning.
 - **Production Operations Docs:** `docs/PRODUCTION.md`, `docs/CLOUDFLARE_LIVE.md`, `docs/PAYMENTS_PRODUCTION.md`, `docs/SSO_MFA_SETUP.md`, `docs/API.md`, `docs/CLI.md`, and `apps/console/e2e/README.md`.
 
 ---
@@ -21,12 +21,12 @@
 
 - **Migration `018_observability_retention.sql`:** Added `observability_retention_policies` (`org_id`, `log_retention_days`, `metric_retention_days`, `auto_prune_enabled`, `prune_interval_minutes`, `last_pruned_at`, `updated_at`), supporting indexes on `observability_logs` and `observability_metric_rollups`, and default seed for `org_acme_01`.
 - **Durable Observability Retention & Auto-Pruning:** Added `GET/PUT /api/v1/orgs/{orgId}/observability/retention` (viewer+ / admin+ with 1..3650d and 5..1440m bounds validation + `observability.retention_updated` audit log), `POST /api/v1/orgs/{orgId}/observability/prune` (prunes both expired org logs and expired metric rollups, updates `last_pruned_at`, records `observability.pruned`), background `Hub.StartRetentionPruner` goroutine wired in `cmd/server/main.go` with graceful shutdown, and `ECO_LOG_RETENTION_DAYS` / `ECO_METRIC_RETENTION_DAYS` / `ECO_OBSERVABILITY_AUTO_PRUNE` config flags.
-- **Console & CLI (`v1.0.0`):** Added **Observability Retention Policy** card (`ObservabilityRetentionCard`) with **Run Prune Now** on Console `/settings`, bumped `eco-cli` to `v1.0.0`, and added `eco-cli observability retention`, `eco-cli observability prune`, and `eco-cli db restore-dry-run`.
+- **Console & CLI (`v1.0.0`):** Added **Observability Retention Policy** card (`ObservabilityRetentionCard`) with **Run Prune Now** on Console `/settings`, bumped `popdeploy` to `v1.0.0`, and added `popdeploy observability retention`, `popdeploy observability prune`, and `popdeploy db restore-dry-run`.
 - **Runnable Browser E2E Tests:** Installed `@playwright/test` in `@eco/console`, updated `playwright.config.ts` to auto-detect system Chrome/Chromium (or `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`) and honor `ECO_E2E_BASE_URL`, verified all **7/7 Playwright E2E specs passing** against the built Next.js 15 console, and updated `apps/console/e2e/README.md`.
 - **Final Production Checklist & 1:1 Docs Audit:** Authored `docs/PRODUCTION.md`, audited all **119/119** routes 1:1 against `docs/API.md` (0 missing), and updated `docs/CLI.md` and `README.md` to `v1.0.0`.
 
 ### Final Production Batch 2 Verification (`v1.0.0`)
-- `gofmt -l .`: **0 unformatted files**; `go build ./...`, `go vet ./...`, `make build-cli` (`eco-cli 1.0.0`): **clean**.
+- `gofmt -l .`: **0 unformatted files**; `go build ./...`, `go vet ./...`, `make build-cli` (`popdeploy 1.0.0`): **clean**.
 - `go test -count=1 ./...`: **81/81 unit tests passed**; `go test -race -count=1 ./...`: **passed (0 races)**.
 - `ECO_INTEGRATION=1 ./scripts/test-integration.sh`: **16/16 passed** against live Postgres 17.12, Redis 8, and NATS 2.10.24 JetStream across all 18 migrations (including `TestObservabilityRetentionPolicyAndPrunePersistsAcrossRestart`).
 - `pnpm --filter @eco/shared-types typecheck`, `pnpm --filter @eco/console typecheck`, `pnpm --filter @eco/console build`: **clean (14/14 routes)**.
@@ -54,16 +54,16 @@
 ## Phase 2 Delivery Summary (Batches 1–4)
 
 ### Phase 2 Batch 1 — Live Cloudflare Verification & `eco.json` Bundle Uploads
-- **Live Cloudflare verification path:** Credential-safe `GET /api/v1/system/cloudflare/status` and `POST /api/v1/system/cloudflare/verify` (masked account ID, zero network calls in default `stub` mode, read-only token verify in `live` mode), startup diagnostics, `docs/CLOUDFLARE_LIVE.md`, Console Cloudflare Adapter Readiness card, and `eco-cli cloudflare status|verify`.
-- **`eco.json` bundle upload deploys (`migration 013`):** `deployment_bundles` table, `POST /api/v1/projects/{projectId}/deployments/bundle` (parses/validates `eco.json` from `.tar.gz`/`.zip`/JSON, checks `env_required` warnings, stores SHA-256 artifacts, enqueues async deploys), `GET .../bundle`, `eco-cli deploy --bundle`, `examples/hello-eco-worker/deploy.sh --bundle`, and Console manifest previews.
+- **Live Cloudflare verification path:** Credential-safe `GET /api/v1/system/cloudflare/status` and `POST /api/v1/system/cloudflare/verify` (masked account ID, zero network calls in default `stub` mode, read-only token verify in `live` mode), startup diagnostics, `docs/CLOUDFLARE_LIVE.md`, Console Cloudflare Adapter Readiness card, and `popdeploy cloudflare status|verify`.
+- **`eco.json` bundle upload deploys (`migration 013`):** `deployment_bundles` table, `POST /api/v1/projects/{projectId}/deployments/bundle` (parses/validates `eco.json` from `.tar.gz`/`.zip`/JSON, checks `env_required` warnings, stores SHA-256 artifacts, enqueues async deploys), `GET .../bundle`, `popdeploy deploy --bundle`, `examples/hello-eco-worker/deploy.sh --bundle`, and Console manifest previews.
 
 ### Phase 2 Batch 2 — Tenant Postgres Provisioning, WAL Backups & Regional Placement
-- **Tenant Postgres & WAL-style backups (`migration 014`):** Dual `Provisioner` (`stub` default + `local_postgres` mode creating isolated `eco_tenant_<id>` schemas), real `pg_current_wal_lsn()` `.tar.gz` archives with SHA-256 manifests, and `POST .../backups/{backupId}/verify` + `eco-cli db backup-verify`.
-- **Regional workload placement:** `internal/regions/placement.go` (`POST .../placement/recommend`) scoring regions by data residency, capability (`postgres`/`r2`/`workers`), primary-region affinity, latency tier, and health, returning primary + failover regions and wired into DB, R2, and deployment provisioning + Console Placement Advisor + `eco-cli placement recommend`.
+- **Tenant Postgres & WAL-style backups (`migration 014`):** Dual `Provisioner` (`stub` default + `local_postgres` mode creating isolated `eco_tenant_<id>` schemas), real `pg_current_wal_lsn()` `.tar.gz` archives with SHA-256 manifests, and `POST .../backups/{backupId}/verify` + `popdeploy db backup-verify`.
+- **Regional workload placement:** `internal/regions/placement.go` (`POST .../placement/recommend`) scoring regions by data residency, capability (`postgres`/`r2`/`workers`), primary-region affinity, latency tier, and health, returning primary + failover regions and wired into DB, R2, and deployment provisioning + Console Placement Advisor + `popdeploy placement recommend`.
 
 ### Phase 2 Batch 3 — Payment Processor Stub & SSO/MFA + PAT Scopes
-- **Stripe-style payments (`migration 015`):** `payment_customers` and `payment_checkout_sessions` tables, `POST/GET .../billing/checkout`, `POST .../complete-stub`, and HMAC-SHA256 verified `POST /api/v1/webhooks/payments` settling invoices idempotently + Console checkout controls + `eco-cli billing checkout`.
-- **SSO/MFA + PAT scopes (`migration 015`):** AES-256-GCM encrypted TOTP MFA (`GET/POST/DELETE /api/v1/auth/mfa/*`) with 8 SHA-256 recovery codes, per-org OIDC/SAML SSO config (`GET/PUT /api/v1/orgs/{orgId}/sso`, `POST /api/v1/auth/sso/authorize`), and enforced PAT scopes (`read:all`, `read:projects`, `write:deployments`, `write:databases`, `write:storage`, `write:env`, `admin:billing`, `admin:security`, `*`) + Console Security card + `eco-cli mfa` & `eco-cli tokens create --scopes`.
+- **Stripe-style payments (`migration 015`):** `payment_customers` and `payment_checkout_sessions` tables, `POST/GET .../billing/checkout`, `POST .../complete-stub`, and HMAC-SHA256 verified `POST /api/v1/webhooks/payments` settling invoices idempotently + Console checkout controls + `popdeploy billing checkout`.
+- **SSO/MFA + PAT scopes (`migration 015`):** AES-256-GCM encrypted TOTP MFA (`GET/POST/DELETE /api/v1/auth/mfa/*`) with 8 SHA-256 recovery codes, per-org OIDC/SAML SSO config (`GET/PUT /api/v1/orgs/{orgId}/sso`, `POST /api/v1/auth/sso/authorize`), and enforced PAT scopes (`read:all`, `read:projects`, `write:deployments`, `write:databases`, `write:storage`, `write:env`, `admin:billing`, `admin:security`, `*`) + Console Security card + `popdeploy mfa` & `popdeploy tokens create --scopes`.
 
 ### Phase 2 Batch 4 — Durable Observability & Browser E2E Scaffolding (v0.10.0)
 - **Durable observability (`migration 016`):**
@@ -71,7 +71,7 @@
   - Extended `internal/observability.Hub` with bounded non-blocking async log persistence, deterministic `Flush(ctx)`, periodic & on-demand `FlushMetricsRollup(ctx)`, and graceful `Close(ctx)` on `SIGTERM`.
   - Added 4 endpoints: `GET /api/v1/observability/logs/history`, `GET /api/v1/observability/metrics/history`, `POST /api/v1/observability/metrics/snapshot`, and `POST /api/v1/observability/logs/prune`.
   - Upgraded Console `/settings` Observability card with **Live Ring / Durable History** toggle, **Snapshot Metrics** button, and **Durable Metrics Rollups** hourly table.
-  - Bumped `eco-cli` to **v0.10.0** with `eco-cli logs --project <id> --history` and `eco-cli observability metrics [--history] | snapshot`.
+  - Bumped `popdeploy` to **v0.10.0** with `popdeploy logs --project <id> --history` and `popdeploy observability metrics [--history] | snapshot`.
 - **Browser E2E test scaffolding (`apps/console/e2e/`):**
   - Added `apps/console/playwright.config.ts`, `apps/console/e2e/smoke.spec.ts` (7 specs covering `/login`, `/`, `/deployments`, `/databases`, `/usage`, `/upgrades`, `/settings`), `apps/console/e2e/README.md`, and `test:e2e` / `test:e2e:list` scripts in `apps/console/package.json`.
 
@@ -85,7 +85,7 @@
 | **HTTP API** | **115 routes** documented 1:1 in `docs/API.md` |
 | **Control Plane** | Modular monolith in `services/control-plane/internal/`: `audit`, `billing`, `bundles`, `cli`, `cloudflare`, `config`, `databases`, `deployments`, `domain`, `envvars`, `gitint`, `httputil`, `identity`, `jobs`, `metering`, `middleware`, `observability`, `orgs`, `payments`, `projects`, `regions`, `server`, `storage`, `store`, `upgrades`, `webhooks` |
 | **Console UI** | 14 Next.js 15 static/App Router pages (`/`, `/login`, `/deployments`, `/databases`, `/storage`, `/upgrades`, `/env`, `/usage`, `/audit`, `/identity`, `/settings`, etc.) + Playwright E2E suite |
-| **CLI** | `eco-cli v0.10.0` — `init`, `login`, `whoami`, `logout`, `orgs`, `projects`, `deploy` (incl. `--bundle`), `db` (incl. `backups`, `backup-verify`), `storage`, `env`, `upgrade`, `git`, `tokens` (incl. `--scopes`), `mfa`, `billing` (incl. `checkout`), `regions`, `placement`, `cloudflare`, `logs` (incl. `--history`), `observability`, `webhooks`, `jobs`, `audit`, `interactive` |
+| **CLI** | `popdeploy v0.10.0` — `init`, `login`, `whoami`, `logout`, `orgs`, `projects`, `deploy` (incl. `--bundle`), `db` (incl. `backups`, `backup-verify`), `storage`, `env`, `upgrade`, `git`, `tokens` (incl. `--scopes`), `mfa`, `billing` (incl. `checkout`), `regions`, `placement`, `cloudflare`, `logs` (incl. `--history`), `observability`, `webhooks`, `jobs`, `audit`, `interactive` |
 | **Examples & Docs** | `examples/hello-eco-worker/`, `README.md`, `docs/QUICKSTART.md`, `docs/API.md`, `docs/CLI.md`, `docs/ARCHITECTURE.md`, `docs/CLOUDFLARE_LIVE.md`, ADRs `0001`–`0004` |
 
 ---
@@ -98,9 +98,9 @@
 | `go build ./...` & `go vet ./...` | Clean (0 warnings/errors) |
 | `go test -count=1 ./...` | **72/72 unit tests passed** |
 | `go test -race -count=1 ./...` | **Passed (0 data races)** |
-| `make build-cli` | `eco-cli 0.10.0` built cleanly |
+| `make build-cli` | `popdeploy 0.10.0` built cleanly |
 | `ECO_INTEGRATION=1 ./scripts/test-integration.sh` | **14/14 passed** against live Postgres 17.12, Redis 8, NATS 2.10.24 JetStream across all 16 migrations (including `TestPhase2Batch4DurableObservabilityPersistsAcrossRestart`) |
-| Live smoke test | Verified `POST /api/v1/observability/metrics/snapshot`, `eco-cli logs --project prj_edge_01 --history`, `eco-cli observability metrics --history`, and clean `SIGTERM` exit 0 |
+| Live smoke test | Verified `POST /api/v1/observability/metrics/snapshot`, `popdeploy logs --project prj_edge_01 --history`, `popdeploy observability metrics --history`, and clean `SIGTERM` exit 0 |
 | `pnpm --filter @eco/shared-types typecheck` | **0 errors** |
 | `pnpm --filter @eco/console typecheck` | **0 errors** |
 | `pnpm --filter @eco/console build` | **0 errors** (14 static pages generated) |

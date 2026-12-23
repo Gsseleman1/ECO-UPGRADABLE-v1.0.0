@@ -62,14 +62,14 @@ function TrafficBar({ percent, strategy }: { percent: number; strategy: string }
     <div>
       <div className="flex items-center justify-between text-[11px] text-zinc-400">
         <span>Traffic on new version</span>
-        <span className="font-mono text-emerald-300">{percent}%</span>
+        <span className="font-mono text-red-300">{percent}%</span>
       </div>
       <div className="relative mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-zinc-800">
-        <div className="h-full rounded-full bg-gradient-to-r from-sky-500 to-emerald-400 transition-all duration-500" style={{ width: percent + "%" }} />
+        <div className="h-full rounded-full bg-gradient-to-r from-sky-500 to-red-400 transition-all duration-500" style={{ width: percent + "%" }} />
       </div>
       <div className="relative mt-1 h-4 font-mono text-[10px] text-zinc-500">
         {marks.map((m) => (
-          <span key={m} className={"absolute -translate-x-1/2 " + (percent >= m ? "text-emerald-300" : "")} style={{ left: Math.max(2, Math.min(98, m)) + "%" }}>
+          <span key={m} className={"absolute -translate-x-1/2 " + (percent >= m ? "text-red-300" : "")} style={{ left: Math.max(2, Math.min(98, m)) + "%" }}>
             {m}%
           </span>
         ))}
@@ -135,7 +135,7 @@ function EvidenceDrawer({ evidence }: { evidence: Record<string, unknown> }) {
 function channelBadge(channel: string): string {
   if (channel === "lts") return "border-violet-500/30 bg-violet-500/10 text-violet-300";
   if (channel === "candidate" || channel === "canary") return "border-amber-500/30 bg-amber-500/10 text-amber-300";
-  return "border-emerald-500/30 bg-emerald-500/10 text-emerald-300";
+  return "border-red-500/30 bg-red-500/10 text-red-300";
 }
 
 function fmtDate(iso?: string): string {
@@ -181,7 +181,7 @@ function ReleaseCatalog({
                   type="button"
                   disabled={busy}
                   onClick={() => onPreflight(rel.version)}
-                  className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+                  className="rounded-md border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-[11px] font-medium text-red-300 hover:bg-red-500/20 disabled:opacity-50"
                 >
                   Run Preflight for v{rel.version}
                 </button>
@@ -373,9 +373,9 @@ export default function UpgradesPage() {
         actions={<>
         <div className="flex flex-col items-end gap-2">
           <div className="flex items-center gap-2 rounded-lg border border-[#27272a] bg-[#111113] px-3.5 py-2">
-            <Sparkles className="h-4 w-4 text-emerald-400" />
+            <Sparkles className="h-4 w-4 text-red-400" />
             <span className="text-xs text-zinc-400">Active Runtime:</span>
-            <span className="whitespace-nowrap font-mono text-sm font-semibold text-emerald-400">v{currentVersion || "—"}</span>
+            <span className="whitespace-nowrap font-mono text-sm font-semibold text-red-400">v{currentVersion || "—"}</span>
           </div>
           <PollingControls polling={polling} intervalLabel={hasActiveRun ? "live 2.5s" : "idle 15s"} />
           </div>
@@ -390,7 +390,7 @@ export default function UpgradesPage() {
             key={t}
             type="button"
             onClick={() => setView(t)}
-            className={"rounded-md px-3 py-1.5 text-xs font-medium " + (view === t ? "bg-zinc-800 text-emerald-300" : "text-zinc-400 hover:text-zinc-100")}
+            className={"rounded-md px-3 py-1.5 text-xs font-medium " + (view === t ? "bg-zinc-800 text-red-300" : "text-zinc-400 hover:text-zinc-100")}
           >
             {t === "rollouts" ? "Rollouts & Preflight" : "Release Catalog"}
           </button>
@@ -433,7 +433,7 @@ export default function UpgradesPage() {
                 }}
                 className={
                   "rounded-xl border p-5 text-left transition " +
-                  (isSelected ? "border-emerald-500/50 bg-[#111113] ring-1 ring-emerald-500/20" : "border-[#27272a] bg-[#111113] hover:border-zinc-600")
+                  (isSelected ? "border-red-500/50 bg-[#111113] ring-1 ring-red-500/20" : "border-[#27272a] bg-[#111113] hover:border-zinc-600")
                 }
               >
                 <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
@@ -457,7 +457,7 @@ export default function UpgradesPage() {
                 <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">{rel.release_notes}</p>
                 <div className="mt-4 flex items-center justify-between border-t border-[#27272a] pt-3">
                   <span className="font-mono text-[10px] text-zinc-500">min: v{rel.min_compatible_version}</span>
-                  {isCurrent ? <span className="font-mono text-[11px] text-emerald-400">Installed</span> : isSelected ? <span className="font-mono text-[11px] text-emerald-300">Selected</span> : null}
+                  {isCurrent ? <span className="font-mono text-[11px] text-red-400">Installed</span> : isSelected ? <span className="font-mono text-[11px] text-red-300">Selected</span> : null}
                 </div>
               </button>
             );
@@ -491,14 +491,14 @@ export default function UpgradesPage() {
                   role="radio"
                   aria-checked={strategy === s}
                   onClick={() => setStrategy(s)}
-                  className={"rounded-md px-2.5 py-1 font-mono text-xs " + (strategy === s ? "bg-emerald-500/15 text-emerald-300" : "text-zinc-400 hover:text-zinc-200")}
+                  className={"rounded-md px-2.5 py-1 font-mono text-xs " + (strategy === s ? "bg-red-500/15 text-red-300" : "text-zinc-400 hover:text-zinc-200")}
                 >
                   {s}
                 </button>
               ))}
             </div>
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#27272a] bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-300">
-              <input type="checkbox" checked={autoAdvance} onChange={(e) => setAutoAdvance(e.target.checked)} className="accent-emerald-500" />
+              <input type="checkbox" checked={autoAdvance} onChange={(e) => setAutoAdvance(e.target.checked)} className="accent-red-500" />
               Auto-advance stages
             </label>
             <ActionButton variant="secondary" loading={runningPreflight} disabled={!selectedVersion} onClick={() => handlePreflight(selectedVersion)}>
@@ -671,7 +671,7 @@ export default function UpgradesPage() {
                     </div>
                     <div>
                       <p className="text-zinc-500">status</p>
-                      <p className={activeRun.health.healthy ? "text-emerald-300" : "text-rose-300"}>{activeRun.health.healthy ? "healthy" : "degraded"}</p>
+                      <p className={activeRun.health.healthy ? "text-red-300" : "text-rose-300"}>{activeRun.health.healthy ? "healthy" : "degraded"}</p>
                     </div>
                   </div>
                 ) : (

@@ -7,10 +7,10 @@ import (
 	"net/http"
 )
 
-// cmdGit handles: eco-cli git status --project <projectId> [--json]
+// cmdGit handles: popdeploy git status --project <projectId> [--json]
 func cmdGit(args []string, env Env, configPath string) error {
 	if len(args) == 0 || args[0] != "status" {
-		return errors.New("usage: eco-cli git status --project <projectId> [--json]")
+		return errors.New("usage: popdeploy git status --project <projectId> [--json]")
 	}
 	fs := newFlagSet("git status", env)
 	project := fs.String("project", "", "project ID")
@@ -61,7 +61,7 @@ func cmdGit(args []string, env Env, configPath string) error {
 	return nil
 }
 
-// cmdDBBackups handles: eco-cli db backups --project <projectId> --db <dbId> [--json]
+// cmdDBBackups handles: popdeploy db backups --project <projectId> --db <dbId> [--json]
 func cmdDBBackups(args []string, env Env, configPath string) error {
 	fs := newFlagSet("db backups", env)
 	project := fs.String("project", "", "project ID")
@@ -127,10 +127,10 @@ func cmdDBBackups(args []string, env Env, configPath string) error {
 	return nil
 }
 
-// cmdTokens handles: eco-cli tokens list [--json]
+// cmdTokens handles: popdeploy tokens list [--json]
 func cmdTokens(args []string, env Env, configPath string) error {
 	if len(args) == 0 {
-		return errors.New("usage: eco-cli tokens <list|create> [--json]")
+		return errors.New("usage: popdeploy tokens <list|create> [--json]")
 	}
 	switch args[0] {
 	case "list":

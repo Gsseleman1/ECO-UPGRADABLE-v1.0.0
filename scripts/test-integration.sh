@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run ECO UPGRADABLE integration tests against the local Docker Compose stack
+# Run PopDeploy integration tests against the local Docker Compose stack
 # (Postgres 17, Redis 7, NATS 2 JetStream). Usage:
 #   ./scripts/test-integration.sh            # uses an already running stack
 #   ./scripts/test-integration.sh --up        # docker compose up -d first, leaves it running

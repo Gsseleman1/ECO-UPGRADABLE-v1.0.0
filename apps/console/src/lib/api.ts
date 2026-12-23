@@ -943,7 +943,7 @@ class EcoApiClient {
     }
     throw lastErr instanceof ApiClientError
       ? lastErr
-      : new ApiClientError(0, "network_error", "Could not reach ECO Control Plane API. Retry or use Demo Mode.");
+      : new ApiClientError(0, "network_error", "Could not reach PopDeploy Control Plane API. Retry or use Demo Mode.");
   }
 
   async login(
@@ -1009,7 +1009,7 @@ class EcoApiClient {
         environment: input.environment,
         branch: input.branch || "main",
         commit_sha: sha,
-        commit_message: input.commit_message || "Manual deployment from ECO Console",
+        commit_message: input.commit_message || "Manual deployment from PopDeploy Console",
         preview_url:
           input.target === "cloudflare-pages"
             ? "https://" + safeBranch + "." + (proj?.slug || "app") + ".pages.dev"
@@ -2003,7 +2003,7 @@ class EcoApiClient {
       assertDemoRole(this.activeRole, "admin");
       const wh = demoWebhooks.find((w) => w.id === webhookId && w.project_id === projectId);
       if (!wh) throw new ApiClientError(404, "webhook_not_found", "Webhook not found");
-      return demoDeliver(wh, "webhook.test", { message: "ECO UPGRADABLE test delivery", webhook_id: wh.id });
+      return demoDeliver(wh, "webhook.test", { message: "PopDeploy test delivery", webhook_id: wh.id });
     }
     return this.request<WebhookDelivery>("/api/v1/projects/" + projectId + "/webhooks/" + webhookId + "/test", { method: "POST" }, 0);
   }
@@ -2905,7 +2905,7 @@ class EcoApiClient {
       this.demoMfa = { enabled: false, enrolled: true, recovery_codes_remaining: 8, enrolled_at: new Date().toISOString() };
       return {
         secret,
-        otpauth_uri: "otpauth://totp/ECO%20UPGRADABLE:gidion%40acmecloud.dev?secret=" + secret + "&issuer=ECO%20UPGRADABLE&algorithm=SHA1&digits=6&period=30",
+        otpauth_uri: "otpauth://totp/PopDeploy:gidion%40acmecloud.dev?secret=" + secret + "&issuer=PopDeploy&algorithm=SHA1&digits=6&period=30",
         recovery_codes: ["A1B2-C3D4", "E5F6-7890", "11AA-22BB", "33CC-44DD", "55EE-66FF", "77AA-88BB", "99CC-00DD", "ABCD-EF12"],
         enabled: false,
       };

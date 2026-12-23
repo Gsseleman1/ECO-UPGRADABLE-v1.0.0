@@ -3,7 +3,7 @@ main = "src/index.ts"
 compatibility_date = "2026-12-01"
 
 [vars]
-API_GREETING = "Hello from ECO UPGRADABLE!"
+API_GREETING = "Hello from PopDeploy!"
 ECO_REGION = "global-edge"
 
 # Bind the R2 bucket provisioned by deploy.sh (bucket name "assets").

@@ -9,11 +9,11 @@ import (
 
 // cmdObservability handles:
 //
-//	eco-cli observability metrics [--history] [--limit 24] [--json]
-//	eco-cli observability snapshot [--json]
+//	popdeploy observability metrics [--history] [--limit 24] [--json]
+//	popdeploy observability snapshot [--json]
 func cmdObservability(args []string, env Env, configPath string) error {
 	if len(args) == 0 {
-		return errors.New("usage: eco-cli observability <metrics|snapshot|retention|prune> [flags]")
+		return errors.New("usage: popdeploy observability <metrics|snapshot|retention|prune> [flags]")
 	}
 	switch args[0] {
 	case "metrics":

@@ -141,7 +141,7 @@ export function BucketInsights({ projectId, bucket, objects }: { projectId: stri
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-semibold text-zinc-200">CORS policy</h3>
           {isAdmin && !editing && (
-            <button type="button" onClick={() => setEditing(true)} className="text-[11px] text-emerald-300 hover:underline">
+            <button type="button" onClick={() => setEditing(true)} className="text-[11px] text-red-300 hover:underline">
               Edit
             </button>
           )}
@@ -203,9 +203,9 @@ export function BucketInsights({ projectId, bucket, objects }: { projectId: stri
           </ActionButton>
         </div>
         {presigned && (
-          <div className="mt-3 space-y-1.5 rounded-md border border-emerald-500/30 bg-emerald-950/20 p-2">
+          <div className="mt-3 space-y-1.5 rounded-md border border-red-500/30 bg-red-950/20 p-2">
             <div className="flex items-center justify-between">
-              <span className="font-mono text-[10px] text-emerald-300">expires {new Date(presigned.expires_at).toLocaleTimeString()}</span>
+              <span className="font-mono text-[10px] text-red-300">expires {new Date(presigned.expires_at).toLocaleTimeString()}</span>
               <CopyButton text={presigned.download_url} label="Copy URL" />
             </div>
             <p className="break-all font-mono text-[10px] text-zinc-300">{presigned.download_url}</p>

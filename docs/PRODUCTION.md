@@ -1,12 +1,12 @@
-# ECO UPGRADABLE — Production Cutover & Operations Checklist (`v1.0.0`)
+# PopDeploy — Production Cutover & Operations Checklist (`v1.0.0`)
 
-This guide is the operator-ready checklist for deploying **ECO UPGRADABLE** to production. It covers architecture, secrets, TLS/ingress, Postgres 17 HA & tenant isolation, Redis/NATS clustering, Cloudflare live cutover, payment webhooks, SSO/MFA, durable observability retention, zero-downtime upgrades, and a final Go/No-Go sign-off table.
+This guide is the operator-ready checklist for deploying **PopDeploy** to production. It covers architecture, secrets, TLS/ingress, Postgres 17 HA & tenant isolation, Redis/NATS clustering, Cloudflare live cutover, payment webhooks, SSO/MFA, durable observability retention, zero-downtime upgrades, and a final Go/No-Go sign-off table.
 
 ---
 
 ## 1. Architecture Summary
 
-ECO UPGRADABLE is a **modular-monolith control plane** paired with a **Cloudflare-first data plane**:
+PopDeploy is a **modular-monolith control plane** paired with a **Cloudflare-first data plane**:
 
 - **Control Plane (`services/control-plane`):** Single Go binary (`cmd/server`) exposing **119 HTTP routes** across identity/RBAC/MFA/SSO, projects, deployments/bundles, R2 storage, managed Postgres & backups, background jobs, upgrade engine, webhooks, durable observability, usage metering, encrypted env vars, Git previews, billing/payments, regions/placement, and audit logs.
 - **Primary Database:** PostgreSQL 17 (`migrations/001_*.sql` through `018_observability_retention.sql`, all idempotent).
@@ -51,7 +51,7 @@ Never run production with default placeholder secrets. Store all secrets in a se
 2. Prepend it as the new primary version while retaining old keys for decryption:
    `ECO_ENCRYPTION_KEYS="v2:<new-64-hex>,v1:<old-64-hex>"`.
 3. Rolling-restart the control plane; verify `env_var_encryption_configured` logs `primary_key_version=v2`.
-4. Rotate project secrets via `POST /api/v1/projects/{projectId}/env-vars/rotate` (or `eco-cli env rotate`).
+4. Rotate project secrets via `POST /api/v1/projects/{projectId}/env-vars/rotate` (or `popdeploy env rotate`).
 5. Confirm via `GET /api/v1/projects/{projectId}/env-vars/key-status` that zero rows remain on `v1`, then remove `v1` from `ECO_ENCRYPTION_KEYS`.
 
 ---
@@ -82,7 +82,7 @@ Never run production with default placeholder secrets. Store all secrets in a se
 2. Schedule periodic backups via `POST /api/v1/projects/{projectId}/databases/{dbId}/backups` (supports `logical_sql` and `pg_basebackup_stub` formats plus per-backup `retention_days`).
 3. Verify backup integrity regularly:
    - `POST .../backups/{backupId}/verify` (SHA-256 checksum & artifact validation)
-   - `POST .../backups/{backupId}/restore-dry-run` (or `eco-cli db restore-dry-run`) — non-destructive dry-run validation of backup restorability without mutating production data.
+   - `POST .../backups/{backupId}/restore-dry-run` (or `popdeploy db restore-dry-run`) — non-destructive dry-run validation of backup restorability without mutating production data.
 4. Pair logical/per-tenant backups with cluster-level WAL archiving (e.g. `pgBackRest` or managed PITR) for sub-minute RPO across the control-plane database.
 
 ---
@@ -97,7 +97,7 @@ Never run production with default placeholder secrets. Store all secrets in a se
 
 ## 6. Live Integrations Cutover
 
-- **Cloudflare Live Cutover (R2 & Workers):** Follow [`docs/CLOUDFLARE_LIVE.md`](./CLOUDFLARE_LIVE.md) — set least-privilege API token scopes, run `POST /api/v1/system/cloudflare/verify` (or `eco-cli cloudflare verify`) to confirm all 3 read-only probes (`token_verify`, `r2_buckets_probe`, `workers_scripts_probe`) pass with `ready_for_live: true`, and keep the stub rollback command handy.
+- **Cloudflare Live Cutover (R2 & Workers):** Follow [`docs/CLOUDFLARE_LIVE.md`](./CLOUDFLARE_LIVE.md) — set least-privilege API token scopes, run `POST /api/v1/system/cloudflare/verify` (or `popdeploy cloudflare verify`) to confirm all 3 read-only probes (`token_verify`, `r2_buckets_probe`, `workers_scripts_probe`) pass with `ready_for_live: true`, and keep the stub rollback command handy.
 - **Payment Processor & Stripe Webhooks:** Follow [`docs/PAYMENTS_PRODUCTION.md`](./PAYMENTS_PRODUCTION.md) — configure `ECO_PAYMENT_WEBHOOK_SECRET`, verify HMAC-SHA256 + 300s timestamp replay protection (`401 webhook_timestamp_expired`), and confirm durable `payment_webhook_events` idempotency (`200 already_processed`).
 - **SSO & MFA Hardening:** Follow [`docs/SSO_MFA_SETUP.md`](./SSO_MFA_SETUP.md) — enroll admin TOTP MFA, test login-time `401 mfa_required` and recovery code regeneration (`POST /api/v1/auth/mfa/recovery-codes/regenerate`), configure Okta/Entra/Google Workspace OIDC/SAML, and test `sso_enforced` (`403`) before rolling out org-wide.
 
@@ -105,8 +105,8 @@ Never run production with default placeholder secrets. Store all secrets in a se
 
 ## 7. Durable Observability Retention, Metrics & Alerting
 
-- **Per-Org Retention Policies:** Configure via Console `/settings` (**Observability Retention Policy**), `PUT /api/v1/orgs/{orgId}/observability/retention`, or `eco-cli observability retention --org <orgId> --set --log-days 30 --metric-days 90 --auto-prune true`.
-- **Background Auto-Pruner:** Enabled by default (`ECO_OBSERVABILITY_AUTO_PRUNE=true`). Periodically prunes expired `observability_logs` and `observability_metric_rollups` for every org with `auto_prune_enabled=true` and updates `last_pruned_at`. Manual pruning is always available via `POST /api/v1/orgs/{orgId}/observability/prune` or `eco-cli observability prune`.
+- **Per-Org Retention Policies:** Configure via Console `/settings` (**Observability Retention Policy**), `PUT /api/v1/orgs/{orgId}/observability/retention`, or `popdeploy observability retention --org <orgId> --set --log-days 30 --metric-days 90 --auto-prune true`.
+- **Background Auto-Pruner:** Enabled by default (`ECO_OBSERVABILITY_AUTO_PRUNE=true`). Periodically prunes expired `observability_logs` and `observability_metric_rollups` for every org with `auto_prune_enabled=true` and updates `last_pruned_at`. Manual pruning is always available via `POST /api/v1/orgs/{orgId}/observability/prune` or `popdeploy observability prune`.
 - **Prometheus Scraping:** Scrape `GET /metrics` on a 15–30s interval from an internal Prometheus/VictoriaMetrics instance.
 - **Recommended Alerting Thresholds:**
   - HTTP 5xx rate `> 1%` over 5 minutes
@@ -120,7 +120,7 @@ Never run production with default placeholder secrets. Store all secrets in a se
 
 ## 8. Zero-Downtime Deployment & Upgrade Checklist
 
-1. **Preflight:** Run `POST /api/v1/projects/{projectId}/upgrades/preflight` (or `eco-cli upgrade preflight`) and verify zero blocking checks.
+1. **Preflight:** Run `POST /api/v1/projects/{projectId}/upgrades/preflight` (or `popdeploy upgrade preflight`) and verify zero blocking checks.
 2. **Database Migrations:** Apply any new idempotent `migrations/*.sql` files *before* rolling new control-plane instances (expand-and-contract pattern).
 3. **Canary Rollout:** Roll out 1 control-plane replica first; verify `/healthz`, `/readyz`, error rates, and p95 latency for 10–15 minutes.
 4. **Full Rollout & Graceful Shutdown:** Control plane handles `SIGINT`/`SIGTERM` gracefully — drains in-flight HTTP requests, stops job workers & retention pruner, and flushes pending durable observability logs & metric rollups before exiting.

@@ -57,7 +57,7 @@ export function PreviewEnvironmentsPanel({ projectId }: { projectId: string }) {
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-3 text-xs text-zinc-400">
-        <span>Active previews: <strong className="text-emerald-400">{counts.active}</strong></span>
+        <span>Active previews: <strong className="text-red-400">{counts.active}</strong></span>
         <span>·</span>
         <span>Archived: <strong className="text-zinc-300">{counts.archived}</strong></span>
       </div>
@@ -71,7 +71,7 @@ export function PreviewEnvironmentsPanel({ projectId }: { projectId: string }) {
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-xs font-medium text-emerald-300">
+                  <span className="inline-flex items-center gap-1 rounded-md border border-red-500/30 bg-red-500/10 px-2 py-0.5 font-mono text-xs font-medium text-red-300">
                     <GitPullRequest className="h-3 w-3" />
                     PR #{p.pr_number ?? "—"}
                   </span>
@@ -92,7 +92,7 @@ export function PreviewEnvironmentsPanel({ projectId }: { projectId: string }) {
                   href={p.preview_url}
                   target="_blank"
                   rel="noreferrer"
-                  className={"inline-flex items-center gap-1.5 font-mono text-[11px] " + (isArchived ? "text-zinc-500 line-through" : "text-emerald-400 hover:underline")}
+                  className={"inline-flex items-center gap-1.5 font-mono text-[11px] " + (isArchived ? "text-zinc-500 line-through" : "text-red-400 hover:underline")}
                 >
                   {p.preview_url}
                   <ExternalLink className="h-3 w-3" />

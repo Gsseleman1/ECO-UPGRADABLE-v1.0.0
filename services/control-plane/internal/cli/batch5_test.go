@@ -24,7 +24,7 @@ func runIn(t *testing.T, cfgPath, stdin string, args ...string) (int, string, st
 func TestBatch5HelpAndVersion(t *testing.T) {
 	cfg := filepath.Join(t.TempDir(), "config.json")
 	code, out, _ := runIn(t, cfg, "", "--version")
-	if code != 0 || strings.TrimSpace(out) != "eco-cli "+cli.Version {
+	if code != 0 || strings.TrimSpace(out) != "PopDeploy CLI (popdeploy) v"+cli.Version {
 		t.Fatalf("--version: code=%d out=%q", code, out)
 	}
 	code, out, _ = runIn(t, cfg, "", "--help")
@@ -34,7 +34,7 @@ func TestBatch5HelpAndVersion(t *testing.T) {
 		}
 	}
 	code, out, _ = runIn(t, cfg, "", "env", "--help")
-	if code != 0 || !strings.Contains(out, "eco-cli env set") {
+	if code != 0 || !strings.Contains(out, "popdeploy env set") {
 		t.Fatalf("env --help: %s", out)
 	}
 	code, out, _ = runIn(t, cfg, "", "help", "interactive")

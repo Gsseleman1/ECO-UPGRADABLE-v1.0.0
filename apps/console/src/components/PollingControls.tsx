@@ -10,7 +10,7 @@ export function PollingControls({ polling, intervalLabel }: { polling: PollingSt
       <span className="inline-flex items-center gap-1.5 font-mono">
         <span
           className={
-            "h-1.5 w-1.5 rounded-full " + (polling.isPolling ? "animate-pulse bg-emerald-400" : "bg-amber-400")
+            "h-1.5 w-1.5 rounded-full " + (polling.isPolling ? "animate-pulse bg-red-400" : "bg-amber-400")
           }
         />
         {formatLastUpdated(polling.secondsAgo)}

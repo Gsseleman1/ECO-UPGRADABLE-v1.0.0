@@ -9,7 +9,7 @@
 
 ## 1. Context & Problem Statement
 
-ECO UPGRADABLE starts with a Cloudflare-first global edge data plane (Workers, Pages, R2) paired with a modular-monolith Go control plane backed by Postgres 17, Redis 7, and NATS 2 JetStream. As workloads expand across jurisdictions (US, EU, Africa, APAC) and enterprise customers adopt hybrid or self-hosted footprints, two forces emerge:
+PopDeploy starts with a Cloudflare-first global edge data plane (Workers, Pages, R2) paired with a modular-monolith Go control plane backed by Postgres 17, Redis 7, and NATS 2 JetStream. As workloads expand across jurisdictions (US, EU, Africa, APAC) and enterprise customers adopt hybrid or self-hosted footprints, two forces emerge:
 
 1. **Data Residency & Sovereignty:** Regulated workloads (fintech ledgers in EU or East/Southern Africa, healthcare, public sector) require strict guarantees that stateful data (Postgres instances, WAL backups, R2 buckets) never leave an approved jurisdiction (`eu`, `us`, `af`, `apac`).
 2. **Latency & Blast-Radius Isolation:** While Cloudflare's global edge executes stateless compute within milliseconds of end users, stateful Postgres primaries and control-plane upgrade orchestrations must be placed close to regional traffic and isolated against single-region outages.

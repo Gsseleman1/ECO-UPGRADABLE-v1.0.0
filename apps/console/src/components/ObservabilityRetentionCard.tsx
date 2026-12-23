@@ -9,7 +9,7 @@ import { ActionButton, ErrorBanner } from "@/components/ui";
 
 const card = "rounded-xl border border-[#27272a] bg-[#111113] p-5";
 const input =
-  "w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60";
+  "w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-xs text-zinc-100 focus:border-red-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60";
 const label = "mb-1.5 block text-xs font-medium text-zinc-300";
 
 export function ObservabilityRetentionCard() {
@@ -92,7 +92,7 @@ export function ObservabilityRetentionCard() {
     <section className={card}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Clock className="h-4 w-4 text-emerald-400" />
+          <Clock className="h-4 w-4 text-red-400" />
           <div>
             <h2 className="text-sm font-semibold text-zinc-100">Observability Retention Policy</h2>
             <p className="text-[11px] text-zinc-500">
@@ -165,7 +165,7 @@ export function ObservabilityRetentionCard() {
                 checked={autoPrune}
                 disabled={!canAdmin}
                 onChange={(e) => setAutoPrune(e.target.checked)}
-                className="h-3.5 w-3.5 accent-emerald-500"
+                className="h-3.5 w-3.5 accent-red-500"
               />
               Enable automatic background pruning
             </label>

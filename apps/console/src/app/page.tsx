@@ -10,6 +10,7 @@ import {
   HardDrive,
   Rocket,
   ShieldCheck,
+  Plus,
 } from "lucide-react";
 import type { DatabaseInstance, Deployment, R2Bucket } from "@eco/shared-types";
 import { apiClient } from "@/lib/api";
@@ -61,11 +62,19 @@ export default function OverviewPage() {
         title={activeProject?.name || "Select a Project"}
         actions={<>
         {activeProject && (
+          <Link
+            href="/deployments"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3.5 py-2 text-xs font-medium text-white shadow-[0_0_20px_rgba(220,38,38,0.25)] transition hover:bg-red-500"
+          >
+            <Plus className="h-3.5 w-3.5" /> Trigger Deployment
+          </Link>
+        )}
+        {activeProject && (
           <div className="flex items-center gap-2 font-mono text-xs text-zinc-400">
-            <span className="rounded-md border border-[#27272a] bg-[#111113] px-2.5 py-1">
+            <span className="rounded-md border border-white/10 bg-[#0d0d10] px-2.5 py-1">
               id: {activeProject.id}
             </span>
-            <span className="rounded-md border border-[#27272a] bg-[#111113] px-2.5 py-1">
+            <span className="rounded-md border border-white/10 bg-[#0d0d10] px-2.5 py-1">
               region: {activeProject.region}
             </span>
           </div>
@@ -90,12 +99,12 @@ export default function OverviewPage() {
           </>
         ) : (
           <>
-            <div className="rounded-xl border border-[#27272a] bg-[#111113] p-5">
+            <div className="rounded-xl border border-white/10 bg-[#0d0d10] p-5">
               <div className="flex items-center justify-between text-xs text-zinc-400">
                 <span>Active Deployments</span>
-                <Rocket className="h-4 w-4 text-emerald-400" />
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-red-600 text-white"><Rocket className="h-4 w-4" /></span>
               </div>
-              <p className="mt-3 font-mono text-2xl font-semibold text-zinc-100">
+              <p className="mt-3 font-mono text-2xl font-bold text-white">
                 {deployments.filter((d) => d.status === "ready").length}
               </p>
               <p className="mt-1 text-xs text-zinc-500">
@@ -103,23 +112,23 @@ export default function OverviewPage() {
               </p>
             </div>
 
-            <div className="rounded-xl border border-[#27272a] bg-[#111113] p-5">
+            <div className="rounded-xl border border-white/10 bg-[#0d0d10] p-5">
               <div className="flex items-center justify-between text-xs text-zinc-400">
-                <span>Provisioned DBs</span>
-                <Database className="h-4 w-4 text-sky-400" />
+                <span>Postgres 17 Databases</span>
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-red-600 text-white"><Database className="h-4 w-4" /></span>
               </div>
-              <p className="mt-3 font-mono text-2xl font-semibold text-zinc-100">
+              <p className="mt-3 font-mono text-2xl font-bold text-white">
                 {runningDbs} / {databases.length}
               </p>
               <p className="mt-1 text-xs text-zinc-500">Postgres 17.2 with pooling</p>
             </div>
 
-            <div className="rounded-xl border border-[#27272a] bg-[#111113] p-5">
+            <div className="rounded-xl border border-white/10 bg-[#0d0d10] p-5">
               <div className="flex items-center justify-between text-xs text-zinc-400">
                 <span>R2 Storage Used</span>
-                <HardDrive className="h-4 w-4 text-emerald-400" />
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-red-600 text-white"><HardDrive className="h-4 w-4" /></span>
               </div>
-              <p className="mt-3 font-mono text-2xl font-semibold text-zinc-100">
+              <p className="mt-3 font-mono text-2xl font-bold text-white">
                 {formatBytes(totalR2Bytes)}
               </p>
               <p className="mt-1 text-xs text-zinc-500">
@@ -127,15 +136,15 @@ export default function OverviewPage() {
               </p>
             </div>
 
-            <div className="rounded-xl border border-[#27272a] bg-[#111113] p-5">
+            <div className="rounded-xl border border-white/10 bg-[#0d0d10] p-5">
               <div className="flex items-center justify-between text-xs text-zinc-400">
                 <span>Platform Version</span>
-                <ArrowUpCircle className="h-4 w-4 text-sky-400" />
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-red-600 text-white"><ArrowUpCircle className="h-4 w-4" /></span>
               </div>
-              <p className="mt-3 font-mono text-2xl font-semibold text-zinc-100">
+              <p className="mt-3 font-mono text-2xl font-bold text-white">
                 v{activeProject?.platform_version || "2.4.0"}
               </p>
-              <p className="mt-1 text-xs text-emerald-400">Upgrade 2.5.0 available</p>
+              <p className="mt-1 text-xs text-red-400">Upgrade 2.5.0 available</p>
             </div>
           </>
         )}
@@ -154,9 +163,9 @@ export default function OverviewPage() {
             <Link
               key={q.href}
               href={q.href}
-              className="group rounded-xl border border-[#27272a] bg-[#111113] p-4 transition hover:border-emerald-500/40 hover:bg-zinc-900/70"
+              className="group rounded-xl border border-white/10 bg-[#0d0d10] p-4 transition hover:border-red-500/50 hover:bg-zinc-900/70"
             >
-              <Icon className="h-4 w-4 text-zinc-400 transition group-hover:text-emerald-400" />
+              <Icon className="h-4 w-4 text-zinc-400 transition group-hover:text-red-500" />
               <p className="mt-2.5 text-sm font-medium text-zinc-100">{q.title}</p>
               <p className="mt-0.5 text-xs text-zinc-500">{q.desc}</p>
             </Link>
@@ -170,10 +179,10 @@ export default function OverviewPage() {
           {loading ? (
             <SkeletonTable rows={3} />
           ) : (
-            <div className="overflow-hidden rounded-xl border border-[#27272a] bg-[#111113]">
+            <div className="overflow-hidden rounded-xl border border-white/10 bg-[#0d0d10]">
               <div className="flex items-center justify-between border-b border-[#27272a] px-5 py-3.5">
                 <h2 className="text-sm font-semibold text-zinc-100">Recent Deployments</h2>
-                <Link href="/deployments" className="text-xs text-emerald-400 hover:underline">
+                <Link href="/deployments" className="text-xs font-medium text-red-500 hover:text-red-400 hover:underline">
                   View all
                 </Link>
               </div>
@@ -210,7 +219,7 @@ export default function OverviewPage() {
                       title="No deployments yet"
                       description="Trigger a deployment to ship this project to Cloudflare Workers or Pages."
                       action={
-                        <Link href="/deployments" className="inline-flex items-center rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-medium text-zinc-950 hover:bg-emerald-400">
+                        <Link href="/deployments" className="inline-flex items-center rounded-lg bg-red-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-red-500">
                           Go to Deployments
                         </Link>
                       }
@@ -222,10 +231,10 @@ export default function OverviewPage() {
           )}
         </div>
 
-        <div className="rounded-xl border border-[#27272a] bg-[#111113] p-5">
+        <div className="rounded-xl border border-white/10 bg-[#0d0d10] p-5">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-zinc-100">System Health</h2>
-            <ShieldCheck className="h-4 w-4 text-emerald-400" />
+            <ShieldCheck className="h-4 w-4 text-red-400" />
           </div>
           <div className="mt-4 space-y-3 text-xs">
             {[

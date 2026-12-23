@@ -126,7 +126,7 @@ export function GitIntegrationCard({ projectId, canAdmin }: { projectId: string;
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-            <GitBranch className="h-4 w-4 text-emerald-400" />
+            <GitBranch className="h-4 w-4 text-red-400" />
             Git Integration &amp; PR Previews
           </h2>
           <p className="mt-0.5 text-xs text-zinc-400">
@@ -173,7 +173,7 @@ export function GitIntegrationCard({ projectId, canAdmin }: { projectId: string;
                 value={provider}
                 disabled={!canAdmin}
                 onChange={(e) => setProvider(e.target.value as GitProvider)}
-                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-red-500 focus:outline-none"
               >
                 <option value="github">GitHub</option>
                 <option value="gitlab">GitLab</option>
@@ -187,7 +187,7 @@ export function GitIntegrationCard({ projectId, canAdmin }: { projectId: string;
                 disabled={!canAdmin}
                 onChange={(e) => setOwner(e.target.value)}
                 required
-                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-red-500 focus:outline-none"
               />
             </div>
             <div>
@@ -197,7 +197,7 @@ export function GitIntegrationCard({ projectId, canAdmin }: { projectId: string;
                 disabled={!canAdmin}
                 onChange={(e) => setRepo(e.target.value)}
                 required
-                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-red-500 focus:outline-none"
               />
             </div>
             <div>
@@ -207,17 +207,17 @@ export function GitIntegrationCard({ projectId, canAdmin }: { projectId: string;
                 disabled={!canAdmin}
                 onChange={(e) => setBranch(e.target.value)}
                 required
-                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-red-500 focus:outline-none"
               />
             </div>
             <div className="sm:col-span-4 flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex flex-wrap items-center gap-4 text-zinc-300">
                 <label className="flex items-center gap-2">
-                  <input type="checkbox" disabled={!canAdmin} checked={autoDeploy} onChange={(e) => setAutoDeploy(e.target.checked)} className="h-3.5 w-3.5 accent-emerald-500" />
+                  <input type="checkbox" disabled={!canAdmin} checked={autoDeploy} onChange={(e) => setAutoDeploy(e.target.checked)} className="h-3.5 w-3.5 accent-red-500" />
                   Auto-deploy pushes to default branch
                 </label>
                 <label className="flex items-center gap-2">
-                  <input type="checkbox" disabled={!canAdmin} checked={prPreviews} onChange={(e) => setPrPreviews(e.target.checked)} className="h-3.5 w-3.5 accent-emerald-500" />
+                  <input type="checkbox" disabled={!canAdmin} checked={prPreviews} onChange={(e) => setPrPreviews(e.target.checked)} className="h-3.5 w-3.5 accent-red-500" />
                   Create PR preview environments
                 </label>
                 {data?.connection?.last_sync_at && (

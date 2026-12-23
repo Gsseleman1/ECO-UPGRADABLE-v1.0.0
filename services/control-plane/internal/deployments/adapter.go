@@ -231,7 +231,7 @@ func (a *LiveCloudflareDeployAdapter) BuildDeployRequest(ctx context.Context, re
 	part, _ := mw.CreatePart(map[string][]string{"Content-Disposition": {`form-data; name="metadata"`}, "Content-Type": {"application/json"}})
 	_, _ = part.Write(metadata)
 	mod, _ := mw.CreatePart(map[string][]string{"Content-Disposition": {`form-data; name="index.js"; filename="index.js"`}, "Content-Type": {"application/javascript+module"}})
-	_, _ = mod.Write([]byte("export default { async fetch() { return new Response('ECO UPGRADABLE placeholder bundle'); } };\n"))
+	_, _ = mod.Write([]byte("export default { async fetch() { return new Response('PopDeploy placeholder bundle'); } };\n"))
 	_ = mw.Close()
 	hr, err := http.NewRequestWithContext(ctx, http.MethodPut, a.accountPath()+"/workers/scripts/"+url.PathEscape(name), &buf)
 	if err != nil {

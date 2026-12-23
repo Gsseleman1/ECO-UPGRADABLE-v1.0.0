@@ -1,6 +1,6 @@
 # hello-eco-worker
 
-A minimal, dependency-free Cloudflare Worker starter for **ECO UPGRADABLE** (Developer Preview v0.9.0).
+A minimal, dependency-free Cloudflare Worker starter for **PopDeploy** (Developer Preview v0.9.0).
 Deploy it to a local ECO control plane in **under 2 minutes**.
 
 ## What's inside
@@ -10,7 +10,7 @@ Deploy it to a local ECO control plane in **under 2 minutes**.
 | `eco.json` | Declarative project manifest (`target: workers`, `region: global-edge`, required env `API_GREETING`, bucket `assets`, database `primary`) |
 | `src/index.ts` | Worker handler with `/`, `/health`, `/api/info` JSON routes |
 | `wrangler.toml` | Optional local `wrangler dev` configuration |
-| `deploy.sh` | End-to-end `eco-cli` helper (`login`, `env set`, `storage bucket create`, `db create`, `deploy --wait`) with `--dry-run` |
+| `deploy.sh` | End-to-end `popdeploy` helper (`login`, `env set`, `storage bucket create`, `db create`, `deploy --wait`) with `--dry-run` |
 | `package.json`, `tsconfig.json` | Standalone package (not part of the root pnpm workspace, so it never affects the monorepo build) |
 
 ## Deploy in under 2 minutes
@@ -33,16 +33,16 @@ sets `API_GREETING`, provisions the `assets` R2 bucket and the `primary` Postgre
 (both steps are skipped cleanly if they already exist), triggers a Workers deployment and waits for the job,
 then prints the latest project logs.
 
-## Step by step with eco-cli
+## Step by step with popdeploy
 
 ```bash
 export PATH="$PWD/services/control-plane/bin:$PATH"   # from the repo root
-eco-cli login --email gidion@acmecloud.dev --api http://localhost:8080
-eco-cli env set --project prj_edge_01 --key API_GREETING --value "Habari from Dar es Salaam"
-eco-cli storage bucket create --project prj_edge_01 --name assets
-eco-cli db create --project prj_edge_01 --name primary --wait
-eco-cli deploy --project prj_edge_01 --target workers --wait
-eco-cli logs --project prj_edge_01 --limit 10
+popdeploy login --email gidion@acmecloud.dev --api http://localhost:8080
+popdeploy env set --project prj_edge_01 --key API_GREETING --value "Habari from Dar es Salaam"
+popdeploy storage bucket create --project prj_edge_01 --name assets
+popdeploy db create --project prj_edge_01 --name primary --wait
+popdeploy deploy --project prj_edge_01 --target workers --wait
+popdeploy logs --project prj_edge_01 --limit 10
 ```
 
 Or track the same steps visually with the **Getting Started** checklist on the console Overview page (`http://localhost:3000`).

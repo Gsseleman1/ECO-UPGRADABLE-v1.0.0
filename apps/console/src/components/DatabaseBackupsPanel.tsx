@@ -112,7 +112,7 @@ export function DatabaseBackupsPanel({
           className="inline-flex items-center gap-1.5 font-medium text-zinc-200 hover:text-white"
         >
           {open ? <ChevronDown className="h-3.5 w-3.5 text-zinc-400" /> : <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />}
-          <Archive className="h-3.5 w-3.5 text-emerald-400" />
+          <Archive className="h-3.5 w-3.5 text-red-400" />
           Backups &amp; Point-in-Time Restore
           <span className="ml-1 font-normal text-zinc-500">
             ({lastBackupAt ? "last backup " + formatRelativeTime(lastBackupAt) : "no backups yet"})

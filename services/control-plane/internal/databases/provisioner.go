@@ -433,7 +433,7 @@ func (p *LocalPostgresProvisioner) dumpSchemaSQL(ctx context.Context, pool *pgxp
 	}
 
 	var buf bytes.Buffer
-	fmt.Fprintf(&buf, "-- ECO UPGRADABLE logical schema snapshot (%s)\n", schema)
+	fmt.Fprintf(&buf, "-- PopDeploy logical schema snapshot (%s)\n", schema)
 	fmt.Fprintf(&buf, "CREATE SCHEMA IF NOT EXISTS %s;\n", schema)
 	fmt.Fprintf(&buf, "CREATE TABLE IF NOT EXISTS %s._eco_tenant_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());\n", schema)
 	if validSchemaIdentRe.MatchString(schema) {
@@ -464,7 +464,7 @@ func (p *LocalPostgresProvisioner) dumpDatabaseSQL(ctx context.Context, tenantDB
 			}
 		}
 	}
-	return []byte(fmt.Sprintf("-- ECO UPGRADABLE dedicated database snapshot (%s)\n", tenantDB)), "database_sql_fallback"
+	return []byte(fmt.Sprintf("-- PopDeploy dedicated database snapshot (%s)\n", tenantDB)), "database_sql_fallback"
 }
 
 func (p *LocalPostgresProvisioner) CreateBackup(ctx context.Context, db domain.DatabaseInstance, backupID, label string, opts ...BackupOptions) (BackupArtifact, error) {

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Cloud, FlaskConical, KeyRound, Loader2, ShieldCheck } from "lucide-react";
+import { ArrowRight, Zap, FlaskConical, KeyRound, Loader2, ShieldCheck } from "lucide-react";
 import type { OrgRole } from "@eco/shared-types";
 import { useConsole } from "@/components/ConsoleProvider";
 import { DEMO_USERS } from "@/lib/demo-data";
@@ -93,11 +93,11 @@ export default function LoginPage() {
   return (
     <div className="mx-auto flex min-h-[70vh] w-full max-w-md flex-col justify-center">
       <div className="mb-6 flex items-center gap-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 ring-1 ring-emerald-500/40">
-          <Cloud className="h-5 w-5 text-emerald-400" />
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-600 shadow-[0_0_22px_rgba(239,68,68,0.35)]">
+          <Zap className="h-5 w-5 fill-white text-white" />
         </div>
         <div>
-          <h1 className="text-lg font-semibold tracking-tight text-zinc-100">Sign in to ECO UPGRADABLE</h1>
+          <h1 className="text-lg font-bold tracking-tight text-white">Sign in to PopDeploy</h1>
           <p className="text-xs text-zinc-500">Cloudflare-first unified cloud console</p>
         </div>
       </div>
@@ -130,7 +130,7 @@ export default function LoginPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@acmecloud.dev"
-              className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 font-mono text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 font-mono text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-red-500 focus:outline-none"
             />
           </label>
           <label className="block">
@@ -142,12 +142,12 @@ export default function LoginPage() {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Your name"
-              className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-red-500 focus:outline-none"
             />
           </label>
           {mfaRequired && (
-            <label className="block rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3">
-              <span className="mb-1 block text-xs font-medium text-emerald-300">
+            <label className="block rounded-lg border border-red-500/30 bg-red-500/5 p-3">
+              <span className="mb-1 block text-xs font-medium text-red-300">
                 Two-Factor Authentication Code (TOTP or recovery code)
               </span>
               <input
@@ -156,7 +156,7 @@ export default function LoginPage() {
                 value={mfaCode}
                 onChange={(e) => setMfaCode(e.target.value)}
                 placeholder="123456 or XXXX-XXXX"
-                className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 font-mono text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 font-mono text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-red-500 focus:outline-none"
               />
             </label>
           )}
@@ -164,7 +164,7 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={busy !== null}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 px-3 py-2 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-red-500 disabled:opacity-60"
           >
             {busy === "form" ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
             Sign in
@@ -184,10 +184,10 @@ export default function LoginPage() {
               type="button"
               disabled={busy !== null}
               onClick={() => persona(p.role)}
-              className="rounded-lg border border-[#27272a] bg-zinc-950/60 px-3 py-2 text-left transition hover:border-emerald-500/40 disabled:opacity-60"
+              className="rounded-lg border border-[#27272a] bg-zinc-950/60 px-3 py-2 text-left transition hover:border-red-500/40 disabled:opacity-60"
             >
               <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-100">
-                {busy === p.role ? <Loader2 className="h-3 w-3 animate-spin" /> : <ShieldCheck className="h-3 w-3 text-emerald-400" />}
+                {busy === p.role ? <Loader2 className="h-3 w-3 animate-spin" /> : <ShieldCheck className="h-3 w-3 text-red-400" />}
                 {p.label}
               </span>
               <span className="block truncate font-mono text-[10px] text-zinc-500">{DEMO_USERS[p.role].email}</span>

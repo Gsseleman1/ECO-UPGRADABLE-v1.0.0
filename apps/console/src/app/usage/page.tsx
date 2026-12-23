@@ -11,14 +11,14 @@ import { BillingPanel } from "@/components/BillingPanel";
 import { EmptyState, ErrorBanner, PageHeader, SkeletonCards, SkeletonTable } from "@/components/ui";
 
 const inputCls =
-  "rounded-lg border border-[#27272a] bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-zinc-100 focus:border-emerald-500 focus:outline-none";
+  "rounded-lg border border-[#27272a] bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-zinc-100 focus:border-red-500 focus:outline-none";
 
 function usd(cents: number): string {
   return "$" + (cents / 100).toFixed(4);
 }
 
 function meterTone(meter: string): string {
-  if (meter.startsWith("deployment.")) return "border-emerald-500/30 bg-emerald-500/10 text-emerald-300";
+  if (meter.startsWith("deployment.")) return "border-red-500/30 bg-red-500/10 text-red-300";
   if (meter.startsWith("r2.")) return "border-sky-500/30 bg-sky-500/10 text-sky-300";
   if (meter.startsWith("db.")) return "border-violet-500/30 bg-violet-500/10 text-violet-300";
   if (meter.startsWith("upgrade.")) return "border-amber-500/30 bg-amber-500/10 text-amber-300";
@@ -100,7 +100,7 @@ export default function UsagePage() {
                   key={s}
                   type="button"
                   onClick={() => setScope(s)}
-                  className={"rounded-md px-3 py-1 text-xs font-medium " + (scope === s ? "bg-zinc-800 text-emerald-300" : "text-zinc-400 hover:text-zinc-100")}
+                  className={"rounded-md px-3 py-1 text-xs font-medium " + (scope === s ? "bg-zinc-800 text-red-300" : "text-zinc-400 hover:text-zinc-100")}
                 >
                   {s === "project" ? "Project" : "Organization"}
                 </button>
@@ -133,7 +133,7 @@ export default function UsagePage() {
               <div key={k.label} className="rounded-xl border border-[#27272a] bg-[#111113] p-5">
                 <div className="flex items-center justify-between text-xs text-zinc-400">
                   <span>{k.label}</span>
-                  <Icon className="h-4 w-4 text-emerald-400" />
+                  <Icon className="h-4 w-4 text-red-400" />
                 </div>
                 {k.label === "Scope" ? (
                   <p className="mt-3 break-words font-mono text-lg font-semibold leading-snug tracking-tight text-zinc-50" title={k.value}>
@@ -189,7 +189,7 @@ export default function UsagePage() {
                     </td>
                     <td className="px-3 py-2.5">
                       <div className="h-1.5 w-40 max-w-full overflow-hidden rounded-full bg-zinc-800">
-                        <div className="h-full rounded-full bg-emerald-500/80" style={{ width: Math.max(2, (m.estimated_usd_cents / maxQty) * 100) + "%" }} />
+                        <div className="h-full rounded-full bg-red-500/80" style={{ width: Math.max(2, (m.estimated_usd_cents / maxQty) * 100) + "%" }} />
                       </div>
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono text-zinc-300">{m.events}</td>
@@ -197,7 +197,7 @@ export default function UsagePage() {
                       {m.quantity} {m.unit}
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono text-zinc-500">{m.unit_price_usd_cents}¢</td>
-                    <td className="px-5 py-2.5 text-right font-mono text-emerald-300">{usd(m.estimated_usd_cents)}</td>
+                    <td className="px-5 py-2.5 text-right font-mono text-red-300">{usd(m.estimated_usd_cents)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -266,7 +266,7 @@ export default function UsagePage() {
                     <td className="px-3 py-2.5 text-right font-mono text-zinc-300">
                       {e.quantity} {e.unit}
                     </td>
-                    <td className="px-3 py-2.5 text-right font-mono text-emerald-300">{usd((prices[e.meter] || 0) * e.quantity)}</td>
+                    <td className="px-3 py-2.5 text-right font-mono text-red-300">{usd((prices[e.meter] || 0) * e.quantity)}</td>
                     <td className="max-w-md truncate px-5 py-2.5 font-mono text-[11px] text-zinc-500" title={JSON.stringify(e.metadata || {})}>
                       {metaPreview(e.metadata)}
                     </td>

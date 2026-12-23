@@ -123,11 +123,11 @@ export function PersonalTokensCard() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-            <KeyRound className="h-4 w-4 text-emerald-400" />
+            <KeyRound className="h-4 w-4 text-red-400" />
             Personal Access Tokens
           </h2>
           <p className="mt-0.5 text-xs text-zinc-400">
-            Use scoped <code className="font-mono text-zinc-300">eco_pat_…</code> tokens for CI/CD and <code className="font-mono text-zinc-300">eco-cli</code>. Stored as SHA-256 hashes and shown once.
+            Use scoped <code className="font-mono text-zinc-300">eco_pat_…</code> tokens for CI/CD and <code className="font-mono text-zinc-300">popdeploy</code>. Stored as SHA-256 hashes and shown once.
           </p>
         </div>
       </div>
@@ -135,13 +135,13 @@ export function PersonalTokensCard() {
       {error && <ErrorBanner message={error} onRetry={load} />}
 
       {revealed && (
-        <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3.5 text-xs space-y-2">
-          <div className="flex items-center gap-2 font-medium text-emerald-300">
+        <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3.5 text-xs space-y-2">
+          <div className="flex items-center gap-2 font-medium text-red-300">
             <ShieldAlert className="h-4 w-4 shrink-0" />
             Copy your new token for &ldquo;{revealed.name}&rdquo; now — it will never be shown again.
           </div>
           <div className="flex items-center gap-2">
-            <code className="flex-1 overflow-x-auto rounded bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-emerald-200 border border-emerald-500/20">
+            <code className="flex-1 overflow-x-auto rounded bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-red-200 border border-red-500/20">
               {revealed.plaintext}
             </code>
             <ActionButton variant="secondary" onClick={copyPlaintext}>
@@ -164,7 +164,7 @@ export function PersonalTokensCard() {
               onChange={(e) => setName(e.target.value)}
               required
               placeholder="github-actions-prod"
-              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-red-500 focus:outline-none"
             />
           </div>
           <div className="w-36">
@@ -172,7 +172,7 @@ export function PersonalTokensCard() {
             <select
               value={expiresDays}
               onChange={(e) => setExpiresDays(e.target.value)}
-              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-red-500 focus:outline-none"
             >
               <option value="30">30 days</option>
               <option value="90">90 days</option>
@@ -196,7 +196,7 @@ export function PersonalTokensCard() {
                   className={
                     "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors " +
                     (checked
-                      ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200"
+                      ? "border-red-500/50 bg-red-500/15 text-red-200"
                       : "border-[#27272a] bg-zinc-950 text-zinc-400 hover:border-zinc-600")
                   }
                 >
@@ -204,7 +204,7 @@ export function PersonalTokensCard() {
                     type="checkbox"
                     checked={checked}
                     onChange={() => toggleScope(opt.value)}
-                    className="h-3 w-3 accent-emerald-500"
+                    className="h-3 w-3 accent-red-500"
                   />
                   {opt.label}
                 </label>

@@ -1,4 +1,4 @@
-# ECO UPGRADABLE Console — Playwright E2E Smoke Suite
+# PopDeploy Console — Playwright E2E Smoke Suite
 
 This directory holds the Playwright browser E2E smoke suite covering the 7 primary console views:
 

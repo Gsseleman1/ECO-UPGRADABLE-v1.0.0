@@ -8,12 +8,12 @@ import { useConsole } from "@/components/ConsoleProvider";
 import { EmptyState, ErrorBanner, SkeletonTable } from "@/components/ui";
 
 const inputCls =
-  "rounded-lg border border-[#27272a] bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-zinc-100 focus:border-emerald-500 focus:outline-none";
+  "rounded-lg border border-[#27272a] bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-zinc-100 focus:border-red-500 focus:outline-none";
 
 function actionTone(action: string): string {
   if (action.includes("deleted") || action.includes("removed") || action.includes("rolled_back")) return "border-rose-500/30 bg-rose-500/10 text-rose-300";
   if (action.includes("revealed") || action.includes("pause")) return "border-amber-500/30 bg-amber-500/10 text-amber-300";
-  if (action.includes("created") || action.includes("added") || action.includes("provisioned")) return "border-emerald-500/30 bg-emerald-500/10 text-emerald-300";
+  if (action.includes("created") || action.includes("added") || action.includes("provisioned")) return "border-red-500/30 bg-red-500/10 text-red-300";
   return "border-sky-500/30 bg-sky-500/10 text-sky-300";
 }
 
@@ -62,7 +62,7 @@ export default function AuditLogPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight text-zinc-100">
-            <ScrollText className="h-5 w-5 text-emerald-400" /> Audit Log
+            <ScrollText className="h-5 w-5 text-red-400" /> Audit Log
           </h1>
           <p className="mt-1 text-xs text-zinc-400">
             Who did what: sensitive changes to organizations, members, storage, databases, environment variables, webhooks and upgrades. Readable by every member (viewer+).
@@ -84,7 +84,7 @@ export default function AuditLogPage() {
               key={s}
               type="button"
               onClick={() => setScope(s)}
-              className={"rounded-md px-2.5 py-1 text-[11px] " + (scope === s ? "bg-zinc-800 text-emerald-300" : "text-zinc-400")}
+              className={"rounded-md px-2.5 py-1 text-[11px] " + (scope === s ? "bg-zinc-800 text-red-300" : "text-zinc-400")}
             >
               {s === "project" ? "Project: " + (activeProject?.name || "—") : "Organization: " + (activeOrg?.name || "—")}
             </button>

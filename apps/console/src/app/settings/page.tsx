@@ -29,7 +29,7 @@ import { ObservabilityRetentionCard } from "@/components/ObservabilityRetentionC
 import { ActionButton, EmptyState, ErrorBanner, Modal, PageHeader, SkeletonCard } from "@/components/ui";
 
 const card = "rounded-xl border border-[#27272a] bg-[#111113] p-5";
-const input = "w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60";
+const input = "w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-xs text-zinc-100 focus:border-red-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60";
 const label = "mb-1.5 block text-xs font-medium text-zinc-300";
 
 function CopyId({ value, onCopied }: { value: string; onCopied: () => void }) {
@@ -361,7 +361,7 @@ export default function SettingsPage() {
         {/* Organization settings */}
         <form onSubmit={saveOrg} className={card}>
           <div className="mb-4 flex items-center gap-2">
-            <Building2 className="h-4 w-4 text-emerald-400" />
+            <Building2 className="h-4 w-4 text-red-400" />
             <h2 className="text-sm font-semibold text-zinc-100">Organization Settings</h2>
             {activeOrg && <span className="ml-auto rounded border border-[#27272a] px-2 py-0.5 font-mono text-[10px] text-zinc-400">plan: {activeOrg.plan}</span>}
           </div>
@@ -394,7 +394,7 @@ export default function SettingsPage() {
           <div className="mb-4 flex items-center gap-2">
             <FolderCog className="h-4 w-4 text-sky-400" />
             <h2 className="text-sm font-semibold text-zinc-100">Project Settings</h2>
-            <span className="ml-auto rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">platform v{projVersion || "—"}</span>
+            <span className="ml-auto rounded border border-red-500/30 bg-red-500/10 px-2 py-0.5 font-mono text-[10px] text-red-300">platform v{projVersion || "—"}</span>
           </div>
           {!activeProject ? (
             <p className="text-xs text-zinc-500">Select a project to edit its settings.</p>
@@ -556,7 +556,7 @@ export default function SettingsPage() {
       {/* Observability */}
       <section className={card}>
         <div className="mb-4 flex flex-wrap items-center gap-2">
-          <Activity className="h-4 w-4 text-emerald-400" />
+          <Activity className="h-4 w-4 text-red-400" />
           <h2 className="text-sm font-semibold text-zinc-100">Observability</h2>
           <span className="rounded border border-[#27272a] px-2 py-0.5 font-mono text-[10px] text-zinc-400">structured logs · durable rollups</span>
           <div className="ml-auto flex items-center gap-2">
@@ -593,14 +593,14 @@ export default function SettingsPage() {
                   <button
                     type="button"
                     onClick={() => setLogSource("live")}
-                    className={`rounded px-2 py-0.5 font-medium transition ${logSource === "live" ? "bg-emerald-500/20 text-emerald-300" : "text-zinc-400 hover:text-zinc-200"}`}
+                    className={`rounded px-2 py-0.5 font-medium transition ${logSource === "live" ? "bg-red-500/20 text-red-300" : "text-zinc-400 hover:text-zinc-200"}`}
                   >
                     Live Ring
                   </button>
                   <button
                     type="button"
                     onClick={() => setLogSource("durable")}
-                    className={`rounded px-2 py-0.5 font-medium transition ${logSource === "durable" ? "bg-emerald-500/20 text-emerald-300" : "text-zinc-400 hover:text-zinc-200"}`}
+                    className={`rounded px-2 py-0.5 font-medium transition ${logSource === "durable" ? "bg-red-500/20 text-red-300" : "text-zinc-400 hover:text-zinc-200"}`}
                   >
                     Durable History
                   </button>
@@ -741,7 +741,7 @@ export default function SettingsPage() {
                 <label key={ev} className="flex items-center gap-2 font-mono text-[11px] text-zinc-300">
                   <input
                     type="checkbox"
-                    className="h-3.5 w-3.5 accent-emerald-500"
+                    className="h-3.5 w-3.5 accent-red-500"
                     checked={whEvents.includes(ev)}
                     onChange={(e) => setWhEvents((prev) => (e.target.checked ? [...prev, ev] : prev.filter((x) => x !== ev)))}
                   />

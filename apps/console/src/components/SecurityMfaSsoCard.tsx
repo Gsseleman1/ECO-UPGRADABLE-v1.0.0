@@ -182,7 +182,7 @@ export function SecurityMfaSsoCard({ orgId }: { orgId: string }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-            <ShieldCheck className="h-4 w-4 text-emerald-400" />
+            <ShieldCheck className="h-4 w-4 text-red-400" />
             Security: TOTP MFA &amp; Org SSO
           </h2>
           <p className="mt-0.5 text-xs text-zinc-400">
@@ -197,7 +197,7 @@ export function SecurityMfaSsoCard({ orgId }: { orgId: string }) {
       <div className="rounded-lg border border-[#27272a] bg-zinc-950/60 p-4 space-y-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Lock className="h-4 w-4 text-emerald-400" />
+            <Lock className="h-4 w-4 text-red-400" />
             <span className="font-semibold text-zinc-100">TOTP Multi-Factor Authentication</span>
             <StatusPill status={mfa?.enabled ? "active" : mfa?.enrolled ? "pending" : "paused"} />
           </div>
@@ -220,15 +220,15 @@ export function SecurityMfaSsoCard({ orgId }: { orgId: string }) {
         )}
 
         {enrollData && (
-          <div className="space-y-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3.5">
+          <div className="space-y-3 rounded-lg border border-red-500/30 bg-red-500/5 p-3.5">
             <div className="space-y-1">
-              <div className="text-[11px] font-medium text-emerald-300">Base32 Secret</div>
-              <code className="block rounded bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-emerald-200 border border-emerald-500/20">
+              <div className="text-[11px] font-medium text-red-300">Base32 Secret</div>
+              <code className="block rounded bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-red-200 border border-red-500/20">
                 {enrollData.secret}
               </code>
             </div>
             <div className="space-y-1">
-              <div className="text-[11px] font-medium text-emerald-300">otpauth:// URI</div>
+              <div className="text-[11px] font-medium text-red-300">otpauth:// URI</div>
               <div className="flex items-center gap-2">
                 <code className="flex-1 overflow-x-auto rounded bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-zinc-300 border border-[#27272a]">
                   {enrollData.otpauth_uri}
@@ -257,7 +257,7 @@ export function SecurityMfaSsoCard({ orgId }: { orgId: string }) {
                   onChange={(e) => setVerifyCode(e.target.value)}
                   placeholder="123456"
                   required
-                  className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-1.5 font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                  className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-1.5 font-mono text-zinc-100 focus:border-red-500 focus:outline-none"
                 />
               </div>
               <ActionButton type="submit" loading={mfaBusy}>
@@ -277,7 +277,7 @@ export function SecurityMfaSsoCard({ orgId }: { orgId: string }) {
                   onChange={(e) => setRegenCode(e.target.value)}
                   placeholder="123456"
                   required
-                  className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-1.5 font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                  className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-1.5 font-mono text-zinc-100 focus:border-red-500 focus:outline-none"
                 />
               </div>
               <ActionButton type="submit" variant="secondary" loading={mfaBusy}>
@@ -323,12 +323,12 @@ export function SecurityMfaSsoCard({ orgId }: { orgId: string }) {
       <form onSubmit={handleSaveSso} className="rounded-lg border border-[#27272a] bg-zinc-950/60 p-4 space-y-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Globe className="h-4 w-4 text-emerald-400" />
+            <Globe className="h-4 w-4 text-red-400" />
             <span className="font-semibold text-zinc-100">Organization SSO (OIDC / SAML)</span>
             <StatusPill status={sso?.enabled ? "active" : "paused"} />
           </div>
           {sso?.client_secret_configured && (
-            <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+            <span className="rounded border border-red-500/30 bg-red-500/10 px-2 py-0.5 font-mono text-[10px] text-red-300">
               client_secret encrypted
             </span>
           )}
@@ -340,7 +340,7 @@ export function SecurityMfaSsoCard({ orgId }: { orgId: string }) {
             <select
               value={provider}
               onChange={(e) => setProvider(e.target.value as "oidc" | "saml")}
-              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-red-500 focus:outline-none"
             >
               <option value="oidc">OIDC (Okta / Entra ID / Auth0 / Google)</option>
               <option value="saml">SAML 2.0</option>
@@ -353,7 +353,7 @@ export function SecurityMfaSsoCard({ orgId }: { orgId: string }) {
               onChange={(e) => setIssuerUrl(e.target.value)}
               required
               placeholder="https://idp.acmecloud.dev"
-              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-red-500 focus:outline-none"
             />
           </div>
           <div>
@@ -363,7 +363,7 @@ export function SecurityMfaSsoCard({ orgId }: { orgId: string }) {
               onChange={(e) => setClientId(e.target.value)}
               required
               placeholder="eco-cloud-oidc"
-              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-red-500 focus:outline-none"
             />
           </div>
           <div>
@@ -375,7 +375,7 @@ export function SecurityMfaSsoCard({ orgId }: { orgId: string }) {
               value={clientSecret}
               onChange={(e) => setClientSecret(e.target.value)}
               placeholder="••••••••••••"
-              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-red-500 focus:outline-none"
             />
           </div>
           <div className="sm:col-span-2">
@@ -384,7 +384,7 @@ export function SecurityMfaSsoCard({ orgId }: { orgId: string }) {
               value={domainsText}
               onChange={(e) => setDomainsText(e.target.value)}
               placeholder="acmecloud.dev, acme.co.tz"
-              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-red-500 focus:outline-none"
             />
           </div>
         </div>
@@ -396,7 +396,7 @@ export function SecurityMfaSsoCard({ orgId }: { orgId: string }) {
                 type="checkbox"
                 checked={enabled}
                 onChange={(e) => setEnabled(e.target.checked)}
-                className="h-3.5 w-3.5 accent-emerald-500"
+                className="h-3.5 w-3.5 accent-red-500"
               />
               Enable SSO
             </label>
@@ -405,7 +405,7 @@ export function SecurityMfaSsoCard({ orgId }: { orgId: string }) {
                 type="checkbox"
                 checked={enforced}
                 onChange={(e) => setEnforced(e.target.checked)}
-                className="h-3.5 w-3.5 accent-emerald-500"
+                className="h-3.5 w-3.5 accent-red-500"
               />
               Enforce SSO for domain users
             </label>
@@ -423,7 +423,7 @@ export function SecurityMfaSsoCard({ orgId }: { orgId: string }) {
         </div>
 
         {authPreview && (
-          <div className="rounded border border-emerald-500/30 bg-emerald-500/10 p-2.5 font-mono text-[11px] text-emerald-200 space-y-1">
+          <div className="rounded border border-red-500/30 bg-red-500/10 p-2.5 font-mono text-[11px] text-red-200 space-y-1">
             <div>Provider: {authPreview.provider.toUpperCase()} · State: {authPreview.state}</div>
             <div className="truncate">Redirect: {authPreview.redirect_url}</div>
           </div>

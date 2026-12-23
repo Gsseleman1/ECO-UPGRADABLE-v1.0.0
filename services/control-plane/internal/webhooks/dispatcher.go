@@ -154,7 +154,7 @@ func (d *Dispatcher) Emit(projectID, eventType string, data map[string]any) {
 // SendTest delivers a webhook.test ping synchronously and returns the delivery record.
 func (d *Dispatcher) SendTest(ctx context.Context, wh domain.Webhook) (domain.WebhookDelivery, error) {
 	return d.deliver(ctx, wh, EventWebhookTest, map[string]any{
-		"message":    "ECO UPGRADABLE test delivery",
+		"message":    "PopDeploy test delivery",
 		"webhook_id": wh.ID,
 	})
 }

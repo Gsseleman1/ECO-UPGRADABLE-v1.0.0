@@ -146,14 +146,14 @@ export function BillingPanel({ orgId, canAdmin }: { orgId: string; canAdmin: boo
       <section className="rounded-xl border border-[#27272a] bg-[#111113] p-5">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#18181b] pb-4">
           <div className="flex items-start gap-3">
-            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2 text-emerald-300">
+            <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-2 text-red-300">
               <CreditCard className="h-4 w-4" />
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-zinc-100">Current Plan &amp; Quota Utilization</h2>
                 {sub && (
-                  <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[11px] font-medium text-emerald-300">
+                  <span className="rounded-full border border-red-500/30 bg-red-500/10 px-2.5 py-0.5 font-mono text-[11px] font-medium text-red-300">
                     {sub.plan.name} · {formatMoney(sub.plan.monthly_base_cents)}/mo
                   </span>
                 )}
@@ -164,7 +164,7 @@ export function BillingPanel({ orgId, canAdmin }: { orgId: string; canAdmin: boo
                   <>
                     {" "}
                     · Est. overage <span className="font-mono text-zinc-200">{formatMoney(sub.estimated_overage_cents)}</span> · Est. period total{" "}
-                    <span className="font-mono text-emerald-300">{formatMoney(sub.estimated_total_cents)}</span>
+                    <span className="font-mono text-red-300">{formatMoney(sub.estimated_total_cents)}</span>
                   </>
                 )}
               </p>
@@ -178,7 +178,7 @@ export function BillingPanel({ orgId, canAdmin }: { orgId: string; canAdmin: boo
               onChange={(e) => setBillingEmail(e.target.value)}
               placeholder="billing@company.com"
               disabled={!canAdmin}
-              className="rounded-lg border border-[#27272a] bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-zinc-200 focus:border-emerald-500 focus:outline-none disabled:opacity-60"
+              className="rounded-lg border border-[#27272a] bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-zinc-200 focus:border-red-500 focus:outline-none disabled:opacity-60"
             />
             {plans.map((p) => {
               const isCurrent = sub?.plan.id === p.id;
@@ -217,13 +217,13 @@ export function BillingPanel({ orgId, canAdmin }: { orgId: string; canAdmin: boo
                 ? "bg-rose-500"
                 : q.status === "warning"
                 ? "bg-amber-400"
-                : "bg-emerald-500";
+                : "bg-red-500";
             const badgeCls =
               q.status === "exceeded"
                 ? "text-rose-300"
                 : q.status === "warning"
                 ? "text-amber-300"
-                : "text-emerald-300";
+                : "text-red-300";
             return (
               <div key={q.meter} className="rounded-lg border border-[#27272a] bg-zinc-950/70 p-3">
                 <div className="flex items-center justify-between gap-2">
@@ -271,11 +271,11 @@ export function BillingPanel({ orgId, canAdmin }: { orgId: string; canAdmin: boo
         </div>
 
         {activeCheckout && (
-          <div className="mb-4 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-4 text-xs space-y-2.5">
+          <div className="mb-4 rounded-lg border border-red-500/40 bg-red-500/10 p-4 text-xs space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <CreditCard className="h-4 w-4 text-emerald-400" />
-                <span className="font-semibold text-emerald-200">
+                <CreditCard className="h-4 w-4 text-red-400" />
+                <span className="font-semibold text-red-200">
                   Stripe-Stub Checkout for {activeCheckout.invoiceNumber}
                 </span>
                 <StatusPill status={activeCheckout.session.status === "completed" ? "ready" : "pending"} />
@@ -299,7 +299,7 @@ export function BillingPanel({ orgId, canAdmin }: { orgId: string; canAdmin: boo
               </div>
               <div className="sm:col-span-2 truncate">
                 <span className="text-zinc-500">Checkout URL: </span>
-                <span className="text-emerald-300">{activeCheckout.session.checkout_url}</span>
+                <span className="text-red-300">{activeCheckout.session.checkout_url}</span>
               </div>
             </div>
             {activeCheckout.session.status === "open" ? (
@@ -313,7 +313,7 @@ export function BillingPanel({ orgId, canAdmin }: { orgId: string; canAdmin: boo
                 </span>
               </div>
             ) : (
-              <p className="text-[11px] text-emerald-300">
+              <p className="text-[11px] text-red-300">
                 Checkout settled — invoice marked <code className="font-mono">paid</code>.
               </p>
             )}
@@ -366,7 +366,7 @@ export function BillingPanel({ orgId, canAdmin }: { orgId: string; canAdmin: boo
                         </td>
                         <td className="px-3 py-2.5 text-right font-mono text-zinc-300">{formatMoney(inv.subtotal_cents)}</td>
                         <td className="px-3 py-2.5 text-right font-mono text-amber-300">{formatMoney(inv.overage_cents)}</td>
-                        <td className="px-3 py-2.5 text-right font-mono font-medium text-emerald-300">{formatMoney(inv.total_cents)}</td>
+                        <td className="px-3 py-2.5 text-right font-mono font-medium text-red-300">{formatMoney(inv.total_cents)}</td>
                         <td className="px-5 py-2.5 text-right">
                           {inv.status === "issued" || inv.status === "draft" ? (
                             <div className="flex items-center justify-end gap-1.5">

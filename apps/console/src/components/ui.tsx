@@ -41,7 +41,7 @@ export function StatusPill({ status }: { status: string }) {
 
 export function RoleBadge({ role }: { role: OrgRole }) {
   const styles: Record<OrgRole, string> = {
-    owner: "border-emerald-500/30 bg-emerald-500/15 text-emerald-300",
+    owner: "border-red-500/30 bg-red-500/15 text-red-300",
     admin: "border-sky-500/30 bg-sky-500/15 text-sky-300",
     developer: "border-violet-500/30 bg-violet-500/15 text-violet-300",
     viewer: "border-zinc-700 bg-zinc-800/80 text-zinc-300",
@@ -76,7 +76,7 @@ export function ActionButton({
     "inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition focus:outline-none disabled:cursor-not-allowed disabled:opacity-50";
   const sz = size === "sm" ? "px-2.5 py-1.5 text-xs" : "px-3.5 py-2 text-xs";
   const variants = {
-    primary: "bg-emerald-500 text-zinc-950 hover:bg-emerald-400",
+    primary: "bg-red-600 text-white hover:bg-red-500",
     secondary: "border border-[#27272a] bg-zinc-900 text-zinc-100 hover:border-zinc-600 hover:bg-zinc-800",
     danger: "border border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20",
     ghost: "text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100",

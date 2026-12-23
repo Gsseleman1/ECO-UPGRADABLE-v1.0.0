@@ -29,7 +29,7 @@ type SecretCipher interface {
 const (
 	totpPeriodSeconds = 30
 	totpDigits        = 6
-	totpIssuer        = "ECO UPGRADABLE"
+	totpIssuer        = "PopDeploy"
 	recoveryCodeCount = 8
 )
 

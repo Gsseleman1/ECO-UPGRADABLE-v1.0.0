@@ -39,10 +39,10 @@ test-integration:
 	./scripts/test-integration.sh
 
 build-cli:
-	cd services/control-plane && mkdir -p bin && go build -o bin/eco-cli ./cmd/eco-cli
+	cd services/control-plane && mkdir -p bin && go build -o bin/popdeploy ./cmd/eco-cli && cp bin/popdeploy bin/eco-cli
 
 build:
-	cd services/control-plane && go build ./... && go test -c -o /dev/null ./internal/integration/... && mkdir -p bin && go build -o bin/eco-cli ./cmd/eco-cli
+	cd services/control-plane && go build ./... && go test -c -o /dev/null ./internal/integration/... && mkdir -p bin && go build -o bin/popdeploy ./cmd/eco-cli && cp bin/popdeploy bin/eco-cli
 	pnpm --filter @eco/shared-types typecheck
 	pnpm --filter @eco/console build
 

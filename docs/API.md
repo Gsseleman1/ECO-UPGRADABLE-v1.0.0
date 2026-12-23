@@ -1,4 +1,4 @@
-# ECO UPGRADABLE — Control Plane API Reference
+# PopDeploy — Control Plane API Reference
 
 **Version:** Developer Preview v0.10.0
 **Base URL (local):** `http://localhost:8080`
@@ -150,7 +150,7 @@ Every route below was checked against the route registrations in
 | GET | `/api/v1/observability/logs` | authenticated | Control-plane-wide logs |
 | GET | `/api/v1/observability/metrics` | authenticated | Metrics as JSON |
 | GET | `/api/v1/projects/{projectId}/jobs` | viewer | Project background jobs (incl. retries / `dead_letter`) |
-| GET | `/api/v1/jobs/{jobId}` | authenticated | Get a job (used by `--wait` in eco-cli) |
+| GET | `/api/v1/jobs/{jobId}` | authenticated | Get a job (used by `--wait` in popdeploy) |
 
 ## Usage & Billing
 

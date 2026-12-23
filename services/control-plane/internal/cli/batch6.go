@@ -71,7 +71,7 @@ func truncate(s string, n int) string {
 	return s
 }
 
-// cmdLogs: eco-cli logs --project <projectId> [--history] [--level] [--component] [--q] [--limit] [--json]
+// cmdLogs: popdeploy logs --project <projectId> [--history] [--level] [--component] [--q] [--limit] [--json]
 func cmdLogs(args []string, env Env, configPath string) error {
 	fs := newFlagSet("logs", env)
 	project := fs.String("project", "", "project ID")
@@ -141,10 +141,10 @@ type webhookView struct {
 	CreatedAt   string   `json:"created_at"`
 }
 
-// cmdWebhooks: eco-cli webhooks list --project <projectId> [--json]
+// cmdWebhooks: popdeploy webhooks list --project <projectId> [--json]
 func cmdWebhooks(args []string, env Env, configPath string) error {
 	if len(args) == 0 || (args[0] != "list" && args[0] != "ls") {
-		return errors.New("usage: eco-cli webhooks list --project <projectId> [--json]")
+		return errors.New("usage: popdeploy webhooks list --project <projectId> [--json]")
 	}
 	fs := newFlagSet("webhooks list", env)
 	project := fs.String("project", "", "project ID")
@@ -198,7 +198,7 @@ type jobView struct {
 	CreatedAt      string  `json:"created_at"`
 }
 
-// cmdJobs: eco-cli jobs list --project <projectId> [--status <status>] [--json]
+// cmdJobs: popdeploy jobs list --project <projectId> [--status <status>] [--json]
 func cmdJobs(args []string, env Env, configPath string) error {
 	if len(args) > 0 && args[0] != "list" && args[0] != "ls" {
 		return fmt.Errorf("unknown jobs subcommand %q (use list)", args[0])

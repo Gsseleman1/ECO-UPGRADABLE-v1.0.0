@@ -39,7 +39,7 @@ func TestProdBatch2CLIObservabilityRetentionAndPrune(t *testing.T) {
 	}
 
 	// Version must be 1.0.0
-	if code, out, _ := run("version"); code != 0 || strings.TrimSpace(out) != "eco-cli 1.0.0" {
+	if code, out, _ := run("version"); code != 0 || strings.TrimSpace(out) != "PopDeploy CLI (popdeploy) v1.0.0" {
 		t.Fatalf("expected eco-cli 1.0.0, got code=%d out=%q", code, out)
 	}
 

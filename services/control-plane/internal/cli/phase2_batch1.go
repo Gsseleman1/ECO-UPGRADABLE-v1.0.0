@@ -19,7 +19,7 @@ import (
 )
 
 func init() {
-	commandHelp["cloudflare"] = "eco-cli cloudflare - Inspect and verify Cloudflare adapter readiness\n\nUSAGE\n  eco-cli cloudflare status [--json]   Show credential-safe R2 & Workers/Pages adapter status\n  eco-cli cloudflare verify [--json]   Run safe adapter & token verification (admin+)\n"
+	commandHelp["cloudflare"] = "popdeploy cloudflare - Inspect and verify Cloudflare adapter readiness\n\nUSAGE\n  popdeploy cloudflare status [--json]   Show credential-safe R2 & Workers/Pages adapter status\n  popdeploy cloudflare verify [--json]   Run safe adapter & token verification (admin+)\n"
 }
 
 func packDirectoryToTarGz(dir string) ([]byte, string, error) {

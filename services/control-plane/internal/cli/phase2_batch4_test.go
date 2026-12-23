@@ -32,7 +32,7 @@ func TestPhase2Batch4CLIDurableObservability(t *testing.T) {
 		return code, out.String(), errBuf.String()
 	}
 
-	if code, out, _ := run("version"); code != 0 || strings.TrimSpace(out) != "eco-cli "+cli.Version {
+	if code, out, _ := run("version"); code != 0 || strings.TrimSpace(out) != "PopDeploy CLI (popdeploy) v"+cli.Version {
 		t.Fatalf("expected eco-cli 0.10.0, got code=%d out=%q", code, out)
 	}
 

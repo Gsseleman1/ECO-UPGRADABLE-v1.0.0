@@ -62,7 +62,7 @@ export default function DeploymentsPage() {
         target,
         environment,
         branch: branch.trim() || "main",
-        commit_message: commitMessage.trim() || "Deploy from ECO Console",
+        commit_message: commitMessage.trim() || "Deploy from PopDeploy Console",
       });
       setDeployments((prev) => [created, ...prev]);
       setModalOpen(false);
@@ -131,7 +131,7 @@ export default function DeploymentsPage() {
 
       <div className="flex items-center gap-2 border-b border-[#27272a] pb-2 text-xs">
         <button type="button" onClick={() => setTab("deployments")} className={"rounded-lg px-3 py-1.5 font-medium transition-colors " + (tab === "deployments" ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:text-zinc-200")}>All Deployments</button>
-        <button type="button" onClick={() => setTab("previews")} className={"rounded-lg px-3 py-1.5 font-medium transition-colors " + (tab === "previews" ? "bg-zinc-800 text-emerald-300" : "text-zinc-400 hover:text-zinc-200")}>Preview Environments</button>
+        <button type="button" onClick={() => setTab("previews")} className={"rounded-lg px-3 py-1.5 font-medium transition-colors " + (tab === "previews" ? "bg-zinc-800 text-red-300" : "text-zinc-400 hover:text-zinc-200")}>Preview Environments</button>
       </div>
 
       {tab === "previews" && activeProject ? (
@@ -181,7 +181,7 @@ export default function DeploymentsPage() {
                         <button
                           type="button"
                           onClick={() => toggleBundlePreview(dep)}
-                          className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300 hover:bg-emerald-500/20"
+                          className="inline-flex items-center gap-1 rounded border border-red-500/30 bg-red-500/10 px-1.5 py-0.5 font-mono text-[10px] text-red-300 hover:bg-red-500/20"
                         >
                           <Package className="h-3 w-3" />
                           eco.json
@@ -247,7 +247,7 @@ export default function DeploymentsPage() {
                             Warnings: {bundleCache[dep.id].warnings!.join("; ")}
                           </div>
                         )}
-                        <pre className="overflow-x-auto rounded-lg border border-[#27272a] bg-[#0a0a0c] p-3 font-mono text-[11px] text-emerald-300">
+                        <pre className="overflow-x-auto rounded-lg border border-[#27272a] bg-[#0a0a0c] p-3 font-mono text-[11px] text-red-300">
                           {JSON.stringify(bundleCache[dep.id]?.manifest_json || dep.manifest_json || {}, null, 2)}
                         </pre>
                       </div>
@@ -277,7 +277,7 @@ export default function DeploymentsPage() {
               <select
                 value={target}
                 onChange={(e) => setTarget(e.target.value as "cloudflare-workers" | "cloudflare-pages")}
-                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-red-500 focus:outline-none"
               >
                 <option value="cloudflare-workers">cloudflare-workers</option>
                 <option value="cloudflare-pages">cloudflare-pages</option>
@@ -288,7 +288,7 @@ export default function DeploymentsPage() {
               <select
                 value={environment}
                 onChange={(e) => setEnvironment(e.target.value as "production" | "preview")}
-                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-red-500 focus:outline-none"
               >
                 <option value="production">production</option>
                 <option value="preview">preview</option>
@@ -303,7 +303,7 @@ export default function DeploymentsPage() {
               value={branch}
               onChange={(e) => setBranch(e.target.value)}
               placeholder="main"
-              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-red-500 focus:outline-none"
             />
           </div>
           <div>
@@ -313,7 +313,7 @@ export default function DeploymentsPage() {
               value={commitMessage}
               onChange={(e) => setCommitMessage(e.target.value)}
               placeholder="feat(edge): optimize cache headers"
-              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-red-500 focus:outline-none"
             />
           </div>
           <div className="flex justify-end gap-2 pt-2">

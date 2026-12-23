@@ -2,11 +2,13 @@
 @tailwind components;
 @tailwind utilities;
 
+::selection { background: rgba(239, 68, 68, 0.45); color: #ffffff; }
+
 @layer base {
   html,
   body {
     background-color: #09090b;
-    color: #f4f4f5;
+    color: #ffffff;
     -webkit-font-smoothing: antialiased;
   }
 }

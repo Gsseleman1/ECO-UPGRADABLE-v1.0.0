@@ -1,4 +1,6 @@
-# ECO UPGRADABLE
+# PopDeploy
+
+> **Rebrand note:** The platform formerly known as **ECO UPGRADABLE** is now **PopDeploy**. Internal identifiers are intentionally unchanged for backward compatibility: environment variables (`ECO_*`), the `eco_pat_` token prefix, `X-Eco-*` webhook headers, API routes, database tables/migrations, Go module and pnpm package names, and the legacy `eco-cli` binary (still built by `make build-cli` alongside `popdeploy`, with identical commands and flags).
 
 > **Status: Phase 2 Complete — Developer Preview (v0.10.0)** — Phase 1 (Batches 1–9) and Phase 2 (Batches 1–4) are complete and verified. APIs and CLI are usable end to end against a local control plane; several data-plane integrations run in safe **stub** mode by default (see [Preview boundaries](#developer-preview-boundaries)). Not yet intended for production workloads.
 
@@ -6,11 +8,11 @@ Cloudflare-first unified cloud platform combining a Supabase-style data & identi
 
 ## Architecture
 
-ECO UPGRADABLE is a **modular-monolith** control plane paired with a **Cloudflare-first** data plane:
+PopDeploy is a **modular-monolith** control plane paired with a **Cloudflare-first** data plane:
 
 ```
             ┌──────────────────────┐        ┌──────────────────────────┐
- Developers │  apps/console        │        │  eco-cli (v0.10.0)        │
+ Developers │  apps/console        │        │  popdeploy (v0.10.0)        │
  ──────────►│  Next.js App Router  │        │  + examples/             │
             └──────────┬───────────┘        └────────────┬─────────────┘
                        │  REST /api/v1 (JWT or PAT)      │
@@ -44,7 +46,7 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | Databases | Postgres 17 provisioning, pause/resume, branching, deletion | 1–4 |
 | Upgrade Engine | Preflight checks, canary & blue-green staged rollouts, pause/advance/rollback, release catalog | 1–2, 5 |
 | Jobs | Persisted jobs, retries, dead-letter queue | 2, 3, 6 |
-| eco-cli | Login, deploy, db, storage, env, upgrade, logs, webhooks, jobs, audit, interactive shell | 3–9 |
+| popdeploy | Login, deploy, db, storage, env, upgrade, logs, webhooks, jobs, audit, interactive shell | 3–9 |
 | Observability | Structured logs, metrics JSON, Prometheus `/metrics` | 4 |
 | Webhooks | Outbound signed event notifications, deliveries, test sends | 4 |
 | Console auth | Sign-in page, session persistence, demo personas | 5 |
@@ -57,7 +59,7 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | Git & PR previews | Repo connections, HMAC-verified Git webhooks, push auto-deploy, PR preview environments | 7 |
 | Billing | Plans, subscriptions, quota utilization, itemized invoices, mark paid | 8 |
 | Multi-region | Region catalog, project region policy, data residency enforcement, ADR 0004 | 8 |
-| Developer experience | Getting Started checklist, `examples/hello-eco-worker`, `eco-cli init`, docs suite | 9 |
+| Developer experience | Getting Started checklist, `examples/hello-eco-worker`, `popdeploy init`, docs suite | 9 |
 
 ## 5-minute local quickstart
 
@@ -68,7 +70,7 @@ make build-cli
 pnpm --filter @eco/console dev &                              # :3000
 
 export PATH="$PWD/services/control-plane/bin:$PATH"
-eco-cli login --email gidion@acmecloud.dev --api http://localhost:8080
+popdeploy login --email gidion@acmecloud.dev --api http://localhost:8080
 cd examples/hello-eco-worker && ./deploy.sh --dry-run && ./deploy.sh
 ```
 
@@ -88,19 +90,19 @@ make migrate && make seed
 
 `make dev` starts infrastructure, the control plane and the console together (requires Docker).
 
-## eco-cli highlights (v0.10.0)
+## popdeploy highlights (v0.10.0)
 
 ```bash
-eco-cli login --email gidion@acmecloud.dev
-eco-cli init                                   # scaffold eco.json (new in 0.10.0)
-eco-cli deploy --project prj_edge_01 --wait
-eco-cli db create --project prj_edge_01 --name primary --wait
-eco-cli storage bucket create --project prj_edge_01 --name assets
-eco-cli env set --project prj_edge_01 --key API_GREETING --value "Hello"
-eco-cli upgrade preflight --project prj_edge_01 --target 2.5.0
-eco-cli billing status --org org_acme_01
-eco-cli regions list --jurisdiction EU
-eco-cli interactive
+popdeploy login --email gidion@acmecloud.dev
+popdeploy init                                   # scaffold eco.json (new in 0.10.0)
+popdeploy deploy --project prj_edge_01 --wait
+popdeploy db create --project prj_edge_01 --name primary --wait
+popdeploy storage bucket create --project prj_edge_01 --name assets
+popdeploy env set --project prj_edge_01 --key API_GREETING --value "Hello"
+popdeploy upgrade preflight --project prj_edge_01 --target 2.5.0
+popdeploy billing status --org org_acme_01
+popdeploy regions list --jurisdiction EU
+popdeploy interactive
 ```
 
 All commands: [docs/CLI.md](docs/CLI.md).
@@ -111,7 +113,7 @@ All commands: [docs/CLI.md](docs/CLI.md).
 |---|---|
 | [docs/QUICKSTART.md](docs/QUICKSTART.md) | Zero to first deployment |
 | [docs/API.md](docs/API.md) | Control plane REST API reference (all routes) |
-| [docs/CLI.md](docs/CLI.md) | eco-cli v0.10.0 command reference |
+| [docs/CLI.md](docs/CLI.md) | popdeploy v0.10.0 command reference |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture, multi-region & hybrid topology |
 | [docs/STATUS.md](docs/STATUS.md) | Batch-by-batch status, verification matrix, Phase 2 checklist |
 | [examples/hello-eco-worker](examples/hello-eco-worker/README.md) | Sample Worker & deploy script |
@@ -144,7 +146,7 @@ See [`.env.example`](.env.example). Key variables:
 - [`docs/SSO_MFA_SETUP.md`](./docs/SSO_MFA_SETUP.md) — TOTP MFA enrollment, recovery code regeneration, and OIDC/SAML IdP setup
 - [`apps/console/e2e/README.md`](./apps/console/e2e/README.md) — Runnable Playwright browser E2E smoke suite
 - [`docs/API.md`](./docs/API.md) — Complete 119-route HTTP API reference
-- [`docs/CLI.md`](./docs/CLI.md) — `eco-cli v1.0.0` command reference
+- [`docs/CLI.md`](./docs/CLI.md) — `popdeploy v1.0.0` command reference
 - [`docs/STATUS.md`](./docs/STATUS.md) — Platform status & verification history
 
 ## Verification
@@ -168,7 +170,7 @@ make infra-up / infra-down   # docker compose up/down
 make migrate / seed          # apply migrations/*.sql (001–018) / demo seed
 make dev                     # infra + control plane (:8080) + console (:3000)
 make dev-api / dev-console   # run one of them
-make build-cli               # build services/control-plane/bin/eco-cli
+make build-cli               # build services/control-plane/bin/popdeploy (and bin/eco-cli)
 make test / test-integration # unit tests / ECO_INTEGRATION=1 suite
 make build                   # Go build + typecheck + console build
 ```
@@ -177,5 +179,5 @@ make build                   # Go build + typecheck + console build
 
 - **119 HTTP routes** across **18 idempotent Postgres 17 migrations (`001`–`018`)** with dual `PostgresStore` and pre-seeded `MemoryStore`.
 - **14 Next.js 15 Console pages** verified end-to-end with **7 Playwright Chromium E2E smoke specs** (`apps/console/e2e/smoke.spec.ts`).
-- **`eco-cli v1.0.0`** with full TTY/JSON output, interactive shell, bundle deploys, Cloudflare live probes, backup verify & restore dry-run, MFA, billing, and observability retention/pruning.
+- **`popdeploy v1.0.0`** with full TTY/JSON output, interactive shell, bundle deploys, Cloudflare live probes, backup verify & restore dry-run, MFA, billing, and observability retention/pruning.
 - **Safe local defaults with live cutover flags:** Cloudflare R2/Workers, tenant Postgres isolation (`schema` / `database`), Stripe payment webhooks, and OIDC/SAML SSO all default to safe local/stub modes and switch cleanly to live production via environment variables documented in [`docs/PRODUCTION.md`](./docs/PRODUCTION.md).

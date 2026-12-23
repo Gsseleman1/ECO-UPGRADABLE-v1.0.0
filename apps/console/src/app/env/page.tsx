@@ -11,7 +11,7 @@ const ENVS: EnvVarEnvironment[] = ["production", "preview", "development"];
 type Filter = EnvVarEnvironment | "all";
 
 const inputCls =
-  "w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none";
+  "w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-red-500 focus:outline-none";
 
 export default function EnvVarsPage() {
   const { activeProject, activeRole, notify, handleError, demoMode } = useConsole();
@@ -140,7 +140,7 @@ export default function EnvVarsPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight text-zinc-100">
-            <KeyRound className="h-5 w-5 text-emerald-400" /> Environment Variables
+            <KeyRound className="h-5 w-5 text-red-400" /> Environment Variables
           </h1>
           <p className="mt-1 text-xs text-zinc-400">
             Project-scoped configuration for <span className="font-mono text-zinc-200">{activeProject?.name || "—"}</span>. Values are encrypted at rest with
@@ -161,7 +161,7 @@ export default function EnvVarsPage() {
             onClick={() => setFilter(f)}
             className={
               "rounded-full border px-3 py-1 text-[11px] font-medium capitalize transition " +
-              (filter === f ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-300" : "border-[#27272a] text-zinc-400 hover:text-zinc-100")
+              (filter === f ? "border-red-500/50 bg-red-500/10 text-red-300" : "border-[#27272a] text-zinc-400 hover:text-zinc-100")
             }
           >
             {f}

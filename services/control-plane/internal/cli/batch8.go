@@ -11,11 +11,11 @@ import (
 
 // cmdBilling handles:
 //
-//	eco-cli billing status --org <orgId> [--json]
-//	eco-cli billing invoices --org <orgId> [--json]
+//	popdeploy billing status --org <orgId> [--json]
+//	popdeploy billing invoices --org <orgId> [--json]
 func cmdBilling(args []string, env Env, configPath string) error {
 	if len(args) == 0 {
-		return errors.New("usage: eco-cli billing <status|invoices|checkout> --org <orgId> [--json]")
+		return errors.New("usage: popdeploy billing <status|invoices|checkout> --org <orgId> [--json]")
 	}
 	switch args[0] {
 	case "status":
@@ -160,10 +160,10 @@ func cmdBillingInvoices(args []string, env Env, configPath string) error {
 	return nil
 }
 
-// cmdRegions handles: eco-cli regions list [--capability <c>] [--jurisdiction <j>] [--json]
+// cmdRegions handles: popdeploy regions list [--capability <c>] [--jurisdiction <j>] [--json]
 func cmdRegions(args []string, env Env, configPath string) error {
 	if len(args) == 0 || args[0] != "list" {
-		return errors.New("usage: eco-cli regions list [--capability <c>] [--jurisdiction <j>] [--json]")
+		return errors.New("usage: popdeploy regions list [--capability <c>] [--jurisdiction <j>] [--json]")
 	}
 	fs := newFlagSet("regions list", env)
 	capability := fs.String("capability", "", "filter by capability (e.g. postgres)")
