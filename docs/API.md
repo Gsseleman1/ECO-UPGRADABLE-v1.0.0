@@ -106,6 +106,8 @@ Every route below was checked against the route registrations in
 | POST | `/api/v1/projects/{projectId}/databases/{dbId}/resume` | admin | Resume |
 | POST | `/api/v1/projects/{projectId}/databases/{dbId}/branch` | developer | Create a branch (optionally point-in-time) |
 | DELETE | `/api/v1/projects/{projectId}/databases/{dbId}` | admin | Delete a database |
+| GET | `/api/v1/projects/{projectId}/databases/{dbId}/connection` | viewer (reveal: developer+) | Pooled & direct connection strings, masked by default; `?reveal=true` returns plaintext credentials (audited) |
+| GET | `/api/v1/system/databases/provisioner` | viewer (any org) | Active database provisioner (`stub` / `live` Neon); `?probe=true` checks the Neon API |
 | GET | `/api/v1/projects/{projectId}/databases/{dbId}/backups` | viewer | List backups |
 | POST | `/api/v1/projects/{projectId}/databases/{dbId}/backups` | admin | Create a backup (`manual` | `scheduled` | `pre_upgrade`) |
 | POST | `/api/v1/projects/{projectId}/databases/{dbId}/backups/{backupId}/restore` | admin | Restore a backup |
@@ -244,3 +246,58 @@ Unknown routes return `404` with code `route_not_found`.
 
 
 `GET /api/v1/auth/me` returns `user.email_verified`, `user.email_verified_at` and `user.has_password` (Milestone 1).
+
+
+## Milestone 2: Live Neon Tenant Postgres
+
+Set `DATABASE_PROVISIONER_MODE=live` and `NEON_API_KEY` to provision new databases as real Neon projects. Optional: `NEON_API_BASE_URL` (default `https://console.neon.tech/api/v2`), `NEON_DEFAULT_REGION` (default `aws-us-east-1`), `NEON_ORG_ID`.
+
+`POST /api/v1/projects/{projectId}/databases` accepts an optional `neon_region` (e.g. `aws-eu-central-1`). Neon database responses include `provider: "neon"`, `external_project_id`, `external_branch_id`, `neon_region`, `neon_host`, `neon_database` and `neon_role`; `connection_uri` / `masked_uri` are masked. Encrypted URIs are never serialized.
+
+```http
+GET /api/v1/projects/prj_edge_01/databases/db_123/connection?reveal=true
+```
+
+```json
+{
+  "database_id": "db_123",
+  "name": "neon-shop",
+  "provider": "neon",
+  "neon_region": "aws-eu-central-1",
+  "pooled_uri": "postgresql://neondb_owner:***@ep-xxx-pooler.eu-central-1.aws.neon.tech/neondb?sslmode=require",
+  "direct_uri": "postgresql://neondb_owner:***@ep-xxx.eu-central-1.aws.neon.tech/neondb?sslmode=require",
+  "masked_pooled_uri": "postgresql://neondb_owner:••••••••@ep-xxx-pooler.eu-central-1.aws.neon.tech/neondb?sslmode=require",
+  "masked_direct_uri": "postgresql://neondb_owner:••••••••@ep-xxx.eu-central-1.aws.neon.tech/neondb?sslmode=require",
+  "revealed": true,
+  "pooling_enabled": true
+}
+```
+
+Errors: `400 invalid_neon_region`, `502 neon_provision_failed` / `neon_branch_failed` / `neon_delete_failed`, `409 database_has_branches`, `409 neon_not_configured`, `403 insufficient_role` (viewer reveal).
+
+
+## Milestone 3: Real Billing & Payments (Stripe + East Africa Mobile Money)
+
+| Method | Path | Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/orgs/{orgId}/billing/providers` | Viewer+ | Reports `billing_mode` (`live`/`stub`), `stripe_enabled`, `mobile_money_enabled`, supported East Africa currencies/networks, plan pricing in USD/TZS/KES/UGX, org `billing_state`, and `stripe_customer_exists`. |
+| `POST` | `/api/v1/orgs/{orgId}/billing/checkout` | Admin+ | When the body includes `provider`, starts a **plan checkout**: `{ "plan_id": "pro", "provider": "stripe" \| "flutterwave" \| "stub", "currency?": "USD" \| "TZS" \| "KES" \| "UGX", "phone_number?": "+255…", "network?": "MPESA" \| "TIGOPESA" \| "AIRTEL" \| "HALOPESA" \| "MTN", "success_url?", "cancel_url?" }`. Live Stripe returns a pending payment + hosted `checkout_url`; live Flutterwave returns `pending` with `checkout_url`/`flw_ref`/`tx_ref`. In `stub` mode, or when the provider key is unset, checkout is simulated instantly (`simulated: true`, payment `succeeded`, plan upgraded). Bodies **without** `provider` keep the existing invoice checkout behaviour unchanged. |
+| `POST` | `/api/v1/orgs/{orgId}/billing/portal` | Admin+ | Creates a Stripe Customer Portal session (`portal_url`) when a Stripe customer exists; otherwise returns `available: false` with an explanatory message. Optional body `{ "return_url": "https://…" }`. |
+| `GET` | `/api/v1/orgs/{orgId}/billing/payments` | Viewer+ | Lists the organization's plan payment history (newest first) plus `billing_state`. |
+| `POST` | `/api/v1/billing/webhooks/stripe` | Public, `Stripe-Signature` HMAC-SHA256 verified | Idempotently handles `checkout.session.completed` (activate plan, store customer/subscription), `customer.subscription.updated`, `customer.subscription.deleted` (downgrade to free, `canceled`), `invoice.payment_succeeded`. Replays return `idempotent_replay: true`. Configure in Stripe as `https://<api-host>/api/v1/billing/webhooks/stripe`. |
+| `POST` | `/api/v1/billing/webhooks/flutterwave` | Public, `verif-hash` verified | Idempotently handles `charge.completed`: verifies the transaction with Flutterwave (`GET /v3/transactions/{id}/verify`), checks amount and currency, marks the payment `succeeded` and upgrades the org plan. Configure in Flutterwave as `https://<api-host>/api/v1/billing/webhooks/flutterwave` with the same secret hash as `FLUTTERWAVE_WEBHOOK_HASH`. |
+
+## Milestone 4: Custom Domains & Branded URLs
+
+Authenticated and project-scoped. Viewers can read; developer, admin and owner can add, verify and delete.
+
+| Method | Path | Role | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/projects/{projectId}/domains` | Viewer+ | Lists the project's custom domains (each with `txt_record` and `cname_record`) plus `custom_domain_mode` (`live` \| `stub`), `app_domain` and `default_cname_target`. |
+| `POST` | `/api/v1/projects/{projectId}/domains` | Developer+ | Body `{ "hostname": "app.example.com", "target_type": "worker" \| "console" \| "r2" }`. Validates an RFC 1123 hostname (rejects protocols, paths, ports, spaces, wildcards, IP addresses, localhost and single-label names; `400 invalid_hostname`), returns `409 domain_exists` when the hostname is already registered in any project (case-insensitive). Generates `verification_token` (`popdeploy-verify=<hex>`) and the CNAME target, and in live mode registers a Cloudflare Custom Hostname. `201` returns `{ domain, txt_record, cname_record, custom_domain_mode }`. |
+| `POST` | `/api/v1/projects/{projectId}/domains/{domainId}/verify` | Developer+ | Resolves TXT `_popdeploy-verify.<hostname>` and CNAME `<hostname>` with the system resolver. When both match, sets `dns_verified = true`; stub mode then sets `ssl_status = active`, live mode polls the Cloudflare Custom Hostname SSL status (`active`, `pending`, `failed`). Returns `{ domain, verified, txt_matched, cname_matched, observed_txt, observed_cname, ssl_status, message, txt_record, cname_record }`. A flattened CNAME (provider ALIAS/CNAME flattening) is accepted when the TXT matches and the hostname and target resolve to a shared address. |
+| `DELETE` | `/api/v1/projects/{projectId}/domains/{domainId}` | Developer+ | Deletes the Cloudflare Custom Hostname (when registered) and the database row. Returns `{ deleted: true, id, hostname }`. |
+
+CNAME target selection: `edge.<POPDEPLOY_APP_DOMAIN>` when set; otherwise `<worker>.<CLOUDFLARE_WORKERS_SUBDOMAIN>.workers.dev` when the workers subdomain is set (worker name from the latest ready production deployment, else the project slug); otherwise `edge.popdeploy.dev`.
+
+Configuration: `CUSTOM_DOMAIN_MODE` (`stub` default \| `live`), `CLOUDFLARE_ZONE_ID` (zone with Cloudflare for SaaS enabled), `CLOUDFLARE_API_TOKEN` (needs SSL and Certificates edit on that zone), `POPDEPLOY_APP_DOMAIN`. `live` without a zone ID or token falls back to stub behaviour and logs a warning.

@@ -202,6 +202,17 @@ type DatabaseInstance struct {
 	IsolationLevel string `json:"isolation_level,omitempty"` // schema | database | dedicated_cluster_stub
 	TenantDB       string `json:"tenant_db,omitempty"`
 	TenantRole     string `json:"tenant_role,omitempty"`
+
+	// Milestone 2: live Neon tenant Postgres. Encrypted URIs are never serialized.
+	Provider               string `json:"provider,omitempty"` // stub | local_postgres | neon
+	ExternalProjectID      string `json:"external_project_id,omitempty"`
+	ExternalBranchID       string `json:"external_branch_id,omitempty"`
+	NeonRegion             string `json:"neon_region,omitempty"`
+	NeonHost               string `json:"neon_host,omitempty"`
+	NeonDatabase           string `json:"neon_database,omitempty"`
+	NeonRole               string `json:"neon_role,omitempty"`
+	ConnectionURIPooledEnc string `json:"-"`
+	ConnectionURIDirectEnc string `json:"-"`
 }
 
 type UpgradeRelease struct {

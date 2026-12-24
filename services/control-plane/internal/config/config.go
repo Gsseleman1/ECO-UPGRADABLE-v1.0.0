@@ -68,6 +68,29 @@ type Config struct {
 	ResendAPIKey          string // RESEND_API_KEY (optional): enables real email delivery via Resend
 	EmailFrom             string // EMAIL_FROM
 	ConsolePublicURL      string // CONSOLE_PUBLIC_URL: base URL for verification & reset links
+
+	// Milestone 2: real tenant Postgres databases via the Neon API
+	DatabaseProvisionerMode string // DATABASE_PROVISIONER_MODE: stub (default) | live
+	NeonAPIKey              string // NEON_API_KEY (optional; required for live)
+	NeonAPIBaseURL          string // NEON_API_BASE_URL (default https://console.neon.tech/api/v2)
+	NeonDefaultRegion       string // NEON_DEFAULT_REGION (default aws-us-east-1)
+	NeonOrgID               string // NEON_ORG_ID (optional; required for organization API keys)
+
+	// Milestone 3: real billing & payments (Stripe + East Africa mobile money via Flutterwave)
+	BillingProviderMode    string // BILLING_PROVIDER_MODE: stub (default) | live
+	StripeSecretKey        string // STRIPE_SECRET_KEY
+	StripeWebhookSecret    string // STRIPE_WEBHOOK_SECRET
+	StripePricePro         string // STRIPE_PRICE_PRO
+	StripePriceTeam        string // STRIPE_PRICE_TEAM (Enterprise plan price; alias STRIPE_PRICE_ENTERPRISE)
+	StripeAPIBaseURL       string // STRIPE_API_BASE_URL (default https://api.stripe.com)
+	FlutterwaveSecretKey   string // FLUTTERWAVE_SECRET_KEY
+	FlutterwaveWebhookHash string // FLUTTERWAVE_WEBHOOK_HASH (dashboard "secret hash", sent as verif-hash)
+	FlutterwaveAPIBaseURL  string // FLUTTERWAVE_API_BASE_URL (default https://api.flutterwave.com/v3)
+
+	// Milestone 4: custom domains & branded URLs
+	CustomDomainMode   string // CUSTOM_DOMAIN_MODE: stub (default) | live (Cloudflare for SaaS custom hostnames)
+	CloudflareZoneID   string // CLOUDFLARE_ZONE_ID (optional; zone hosting custom hostnames)
+	PopDeployAppDomain string // POPDEPLOY_APP_DOMAIN (optional; e.g. popdeploy.dev)
 }
 
 func Load() Config {
@@ -119,6 +142,23 @@ func Load() Config {
 		ResendAPIKey:               strings.TrimSpace(os.Getenv("RESEND_API_KEY")),
 		EmailFrom:                  getEnv("EMAIL_FROM", "PopDeploy <noreply@popdeploy.dev>"),
 		ConsolePublicURL:           strings.TrimRight(getEnv("CONSOLE_PUBLIC_URL", "http://localhost:3000"), "/"),
+		DatabaseProvisionerMode:    strings.ToLower(getEnv("DATABASE_PROVISIONER_MODE", "stub")),
+		NeonAPIKey:                 strings.TrimSpace(os.Getenv("NEON_API_KEY")),
+		NeonAPIBaseURL:             strings.TrimRight(getEnv("NEON_API_BASE_URL", "https://console.neon.tech/api/v2"), "/"),
+		NeonDefaultRegion:          strings.ToLower(getEnv("NEON_DEFAULT_REGION", "aws-us-east-1")),
+		NeonOrgID:                  strings.TrimSpace(os.Getenv("NEON_ORG_ID")),
+		BillingProviderMode:        strings.ToLower(getEnv("BILLING_PROVIDER_MODE", "stub")),
+		StripeSecretKey:            strings.TrimSpace(os.Getenv("STRIPE_SECRET_KEY")),
+		StripeWebhookSecret:        strings.TrimSpace(os.Getenv("STRIPE_WEBHOOK_SECRET")),
+		StripePricePro:             strings.TrimSpace(os.Getenv("STRIPE_PRICE_PRO")),
+		StripePriceTeam:            firstNonEmpty(os.Getenv("STRIPE_PRICE_TEAM"), os.Getenv("STRIPE_PRICE_ENTERPRISE")),
+		StripeAPIBaseURL:           strings.TrimRight(getEnv("STRIPE_API_BASE_URL", "https://api.stripe.com"), "/"),
+		FlutterwaveSecretKey:       strings.TrimSpace(os.Getenv("FLUTTERWAVE_SECRET_KEY")),
+		FlutterwaveWebhookHash:     strings.TrimSpace(os.Getenv("FLUTTERWAVE_WEBHOOK_HASH")),
+		FlutterwaveAPIBaseURL:      strings.TrimRight(getEnv("FLUTTERWAVE_API_BASE_URL", "https://api.flutterwave.com/v3"), "/"),
+		CustomDomainMode:           strings.ToLower(getEnv("CUSTOM_DOMAIN_MODE", "stub")),
+		CloudflareZoneID:           strings.TrimSpace(os.Getenv("CLOUDFLARE_ZONE_ID")),
+		PopDeployAppDomain:         NormalizeAppDomain(os.Getenv("POPDEPLOY_APP_DOMAIN")),
 	}
 }
 
@@ -173,4 +213,24 @@ func (c Config) DemoLoginAllowed() bool {
 		return true
 	}
 	return c.AuthAllowDemoLogin
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if t := strings.TrimSpace(v); t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
+// NormalizeAppDomain accepts "popdeploy.dev", "https://popdeploy.dev/" or ".popdeploy.dev" and
+// returns the bare lowercased domain ("popdeploy.dev").
+func NormalizeAppDomain(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	v = strings.TrimPrefix(strings.TrimPrefix(v, "https://"), "http://")
+	if i := strings.IndexAny(v, "/?#"); i >= 0 {
+		v = v[:i]
+	}
+	return strings.Trim(v, ".")
 }

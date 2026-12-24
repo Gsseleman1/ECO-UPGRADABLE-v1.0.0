@@ -63,6 +63,8 @@ type Store interface {
 	CreateDatabase(ctx context.Context, db domain.DatabaseInstance) (domain.DatabaseInstance, error)
 	UpdateDatabase(ctx context.Context, db domain.DatabaseInstance) (domain.DatabaseInstance, error)
 	DeleteDatabase(ctx context.Context, projectID, dbID string) error
+	// Milestone 2: persist live Neon provider metadata (encrypted connection URIs included).
+	SetDatabaseProviderMeta(ctx context.Context, db domain.DatabaseInstance) error
 
 	// Upgrade Engine
 	ListUpgradeReleases(ctx context.Context) ([]domain.UpgradeRelease, error)
@@ -141,6 +143,17 @@ type Store interface {
 	GetBillingPlan(ctx context.Context, planID string) (domain.BillingPlan, error)
 	GetOrgSubscription(ctx context.Context, orgID string) (domain.OrgSubscription, error)
 	UpsertOrgSubscription(ctx context.Context, sub domain.OrgSubscription) (domain.OrgSubscription, error)
+	// Milestone 3: real billing (Stripe + East Africa mobile money)
+	GetBillingProviderState(ctx context.Context, orgID string) (domain.BillingProviderState, error)
+	UpsertBillingProviderState(ctx context.Context, st domain.BillingProviderState) (domain.BillingProviderState, error)
+	FindOrgByBillingExternalID(ctx context.Context, provider, customerID, subscriptionID string) (string, error)
+	CreateBillingPayment(ctx context.Context, p domain.BillingPayment) (domain.BillingPayment, error)
+	GetBillingPayment(ctx context.Context, id string) (domain.BillingPayment, error)
+	GetBillingPaymentByExternalRef(ctx context.Context, provider, externalRef string) (domain.BillingPayment, error)
+	UpdateBillingPayment(ctx context.Context, p domain.BillingPayment) (domain.BillingPayment, error)
+	ListBillingPayments(ctx context.Context, orgID string) ([]domain.BillingPayment, error)
+	RecordBillingWebhookEvent(ctx context.Context, provider, eventID string) (bool, error)
+	DeleteBillingWebhookEvent(ctx context.Context, provider, eventID string) error
 	ListInvoices(ctx context.Context, orgID string) ([]domain.Invoice, error)
 	GetInvoice(ctx context.Context, orgID, invoiceID string) (domain.Invoice, error)
 	CreateInvoice(ctx context.Context, inv domain.Invoice) (domain.Invoice, error)
@@ -194,4 +207,12 @@ type Store interface {
 	InvalidateAuthTokens(ctx context.Context, userID, purpose string, usedAt time.Time) error
 	MarkUserEmailVerified(ctx context.Context, userID string, verifiedAt time.Time) (domain.User, error)
 	RevokeUserSessions(ctx context.Context, userID string, validAfter time.Time) error
+
+	// Milestone 4: custom domains & branded URLs
+	ListCustomDomains(ctx context.Context, projectID string) ([]domain.CustomDomain, error)
+	GetCustomDomain(ctx context.Context, projectID, domainID string) (domain.CustomDomain, error)
+	FindCustomDomainByHostname(ctx context.Context, hostname string) (domain.CustomDomain, error)
+	CreateCustomDomain(ctx context.Context, d domain.CustomDomain) (domain.CustomDomain, error)
+	UpdateCustomDomain(ctx context.Context, d domain.CustomDomain) (domain.CustomDomain, error)
+	DeleteCustomDomain(ctx context.Context, projectID, domainID string) error
 }

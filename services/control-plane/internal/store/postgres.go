@@ -473,12 +473,29 @@ func (s *PostgresStore) ListDatabases(ctx context.Context, projectID string) ([]
 		}
 		out = append(out, db)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	rows.Close()
+	ptrs := make([]*domain.DatabaseInstance, len(out))
+	for i := range out {
+		ptrs[i] = &out[i]
+	}
+	if err := s.attachNeonMeta(ctx, ptrs); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s *PostgresStore) GetDatabase(ctx context.Context, projectID, dbID string) (domain.DatabaseInstance, error) {
 	db, err := scanDatabase(s.pool.QueryRow(ctx, `SELECT `+dbCols+` FROM database_instances WHERE project_id=$1 AND id=$2`, projectID, dbID))
-	return db, mapPGError(err)
+	if err != nil {
+		return db, mapPGError(err)
+	}
+	if err := s.attachNeonMeta(ctx, []*domain.DatabaseInstance{&db}); err != nil {
+		return db, err
+	}
+	return db, nil
 }
 
 func (s *PostgresStore) CreateDatabase(ctx context.Context, db domain.DatabaseInstance) (domain.DatabaseInstance, error) {
@@ -506,7 +523,14 @@ func (s *PostgresStore) CreateDatabase(ctx context.Context, db domain.DatabaseIn
 		db.ID, db.ProjectID, db.Name, db.Engine, db.Version, db.Tier, db.Region, db.Status, db.PoolingEnabled, db.StorageGB, db.ParentDBID, db.ConnectionURI, db.CreatedAt,
 		db.ParentID, db.BranchName, db.BranchPointLSN, db.BranchPointInTime, db.PausedAt, db.ResumedAt, db.StorageMB, db.LastBackupAt, db.WALLSN,
 		db.ProvisionMode, db.TenantSchema, db.FailoverRegion, db.PlacementScore, db.PlacementReason, db.IsolationLevel, db.TenantDB, db.TenantRole)
-	return db, mapPGError(err)
+	if err != nil {
+		return db, mapPGError(err)
+	}
+	NormalizeDatabaseProvider(&db)
+	if err := s.SetDatabaseProviderMeta(ctx, db); err != nil {
+		return db, err
+	}
+	return db, nil
 }
 
 func (s *PostgresStore) UpdateDatabase(ctx context.Context, db domain.DatabaseInstance) (domain.DatabaseInstance, error) {

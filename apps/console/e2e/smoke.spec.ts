@@ -78,3 +78,31 @@ test.describe("PopDeploy Console Smoke Suite", () => {
     await expect(page.getByText(/Personal Access Tokens/i).first()).toBeVisible();
   });
 });
+
+test.describe("PopDeploy Custom Domains", () => {
+  test("8. Domains renders Add Custom Domain form, nav link and Platform Domain Setup Guide", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/domains");
+    await expect(page.getByRole("heading", { name: /^Domains$/i }).first()).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Add Custom Domain/i })).toBeVisible();
+    await page.getByLabel("Hostname").fill("shop.example.com");
+    await page.getByRole("button", { name: /Add Domain/i }).click();
+    const card = page.getByTestId("custom-domain-card").first();
+    await expect(card).toBeVisible();
+    await expect(card.getByText("shop.example.com").first()).toBeVisible();
+    await expect(card.getByText(/DNS Pending/i)).toBeVisible();
+    await expect(card.getByText("_popdeploy-verify.shop.example.com").first()).toBeVisible();
+    await card.getByRole("button", { name: /Verify DNS/i }).click();
+    await expect(page.getByTestId("verify-result")).toBeVisible();
+    if (USE_DEMO_MODE) {
+      // Demo mode simulates propagation: the second check succeeds.
+      await card.getByRole("button", { name: /Verify DNS/i }).click();
+      await expect(card.getByText("DNS Verified", { exact: true })).toBeVisible();
+    } else {
+      // Live DNS has no published records for example.com, so the domain stays pending.
+      await expect(page.getByTestId("verify-result").getByText(/TXT: not matched/)).toBeVisible();
+    }
+    await page.getByRole("button", { name: /Platform Domain Setup Guide/i }).click();
+    await expect(page.getByText(/Edge target for customer domains/i)).toBeVisible();
+  });
+});

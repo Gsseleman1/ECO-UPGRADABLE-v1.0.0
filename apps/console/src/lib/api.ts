@@ -10,6 +10,14 @@ import type {
   ResendVerificationResponse,
   ForgotPasswordResponse,
   ResetPasswordResponse,
+  DatabaseConnectionInfo,
+  DatabaseProvisionerStatus,
+  BillingProvidersResponse,
+  BillingPayment,
+  BillingProviderState,
+  PlanCheckoutRequest,
+  PlanCheckoutResponse,
+  BillingPortalResponse,
   DatabaseInstance,
   DatabaseTier,
   Deployment,
@@ -89,10 +97,17 @@ import type {
   ObservabilityRetentionPolicy,
   ObservabilityRetentionPolicyResponse,
   ObservabilityOrgPruneResponse,
+  CustomDomain,
+  CustomDomainListResponse,
+  CustomDomainCreateResponse,
+  CustomDomainVerifyResponse,
+  CustomDomainTargetType,
 } from "@eco/shared-types";
 import { DEMO_USERS, hasMinRole, INITIAL_DEMO_STATE } from "./demo-data";
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
+
+export const NEON_REGIONS = ["aws-us-east-1", "aws-us-east-2", "aws-us-west-2", "aws-eu-central-1", "aws-eu-west-2", "aws-ap-southeast-1", "aws-ap-southeast-2", "azure-eastus2"];
 
 export class ApiClientError extends Error {
   status: number;
@@ -1179,13 +1194,35 @@ class EcoApiClient {
     await this.request("/api/v1/projects/" + projectId + "/storage/buckets/" + bucketId + "/objects/" + encodeURIComponent(objectKey), { method: "DELETE" }, 0);
   }
 
+  async getDatabaseProvisionerStatus(): Promise<DatabaseProvisionerStatus> {
+    if (this.demoMode) {
+      return { mode: "stub", requested_mode: "stub", provider: "stub", live: false, api_key_set: false, default_region: "aws-us-east-1", regions: NEON_REGIONS, org_id_set: false };
+    }
+    return this.request<DatabaseProvisionerStatus>("/api/v1/system/databases/provisioner");
+  }
+
+  async getDatabaseConnection(projectId: string, dbId: string, reveal = false): Promise<DatabaseConnectionInfo> {
+    if (this.demoMode) {
+      const db = demoStore.databases.find((d) => d.id === dbId && d.project_id === projectId);
+      if (!db) throw new ApiClientError(404, "database_not_found", "database instance not found");
+      const direct = db.connection_uri.replace(/(@[^/:?]+):\d+/, "$1:5432");
+      const pooled = db.connection_uri.replace(/(@[^/:?]+):\d+/, "$1:6432");
+      const mask = (u: string) => u.replace(/(:\/\/[^:/@]+:)([^@]+)(@)/, "$1••••••••$3");
+      return {
+        database_id: db.id, name: db.name, provider: db.provider || db.provision_mode || "stub", pooled_uri: reveal ? pooled : mask(pooled),
+        direct_uri: reveal ? direct : mask(direct), masked_pooled_uri: mask(pooled), masked_direct_uri: mask(direct), revealed: reveal, pooling_enabled: db.pooling_enabled,
+      };
+    }
+    return this.request<DatabaseConnectionInfo>("/api/v1/projects/" + projectId + "/databases/" + dbId + "/connection" + (reveal ? "?reveal=true" : ""));
+  }
+
   async listDatabases(projectId: string): Promise<DatabaseInstance[]> {
     if (this.demoMode) return demoStore.databases.filter((d) => d.project_id === projectId);
     const res = await this.request<{ databases: DatabaseInstance[] }>("/api/v1/projects/" + projectId + "/databases");
     return res.databases;
   }
 
-  async createDatabase(projectId: string, input: { name: string; tier: DatabaseTier; region: string; pooling_enabled: boolean }): Promise<DatabaseInstance> {
+  async createDatabase(projectId: string, input: { name: string; tier: DatabaseTier; region: string; pooling_enabled: boolean; neon_region?: string }): Promise<DatabaseInstance> {
     if (this.demoMode) {
       await sleep(240);
       assertDemoRole(this.activeRole, "admin");
@@ -2897,6 +2934,95 @@ class EcoApiClient {
     });
   }
 
+  // ---------- Milestone 3: Real Billing & Payments ----------
+
+  async getBillingProviders(orgId: string): Promise<BillingProvidersResponse> {
+    if (this.demoMode) {
+      const cfg = demoOrgPlanMap[orgId] || { plan_id: "free", billing_email: "" };
+      const state = demoBillingState[orgId] || {
+        org_id: orgId, billing_provider: "stub", external_customer_id: "", external_subscription_id: "",
+        payment_channel: "card", currency: "USD",
+      };
+      const fx: Record<string, number> = { USD: 1, TZS: 2600, KES: 130, UGX: 3700 };
+      return {
+        billing_mode: "stub", configured_mode: "stub", stripe_enabled: false, mobile_money_enabled: false,
+        mobile_money_currencies: ["TZS", "KES", "UGX"],
+        mobile_money_networks: [
+          { country: "TZ", currency: "TZS", network: "MPESA", label: "M-Pesa (Vodacom Tanzania)" },
+          { country: "TZ", currency: "TZS", network: "TIGOPESA", label: "Tigo Pesa (Mixx by Yas)" },
+          { country: "TZ", currency: "TZS", network: "AIRTEL", label: "Airtel Money Tanzania" },
+          { country: "TZ", currency: "TZS", network: "HALOPESA", label: "Halopesa" },
+          { country: "KE", currency: "KES", network: "MPESA", label: "M-Pesa Kenya" },
+          { country: "UG", currency: "UGX", network: "MTN", label: "MTN Mobile Money Uganda" },
+          { country: "UG", currency: "UGX", network: "AIRTEL", label: "Airtel Money Uganda" },
+        ],
+        plans: demoPlans.map((p) => {
+          const prices: Record<string, { amount_minor: number; amount: number }> = {};
+          for (const cur of ["USD", "TZS", "KES", "UGX"]) {
+            const major = cur === "USD" ? p.monthly_base_cents / 100 : Math.round((p.monthly_base_cents / 100) * fx[cur]);
+            prices[cur] = { amount_minor: cur === "USD" ? p.monthly_base_cents : major * 100, amount: major };
+          }
+          return { plan_id: p.id, name: p.name, monthly_base_cents: p.monthly_base_cents, prices };
+        }),
+        billing_state: state,
+        stripe_customer_exists: false,
+        portal_available: false,
+        current_plan_id: cfg.plan_id,
+      };
+    }
+    return this.request("/api/v1/orgs/" + orgId + "/billing/providers");
+  }
+
+  async createPlanCheckout(orgId: string, body: PlanCheckoutRequest): Promise<PlanCheckoutResponse> {
+    if (this.demoMode) {
+      const plan = demoPlans.find((p) => p.id === body.plan_id) || demoPlans[0];
+      const currency = body.provider === "flutterwave" ? body.currency || "TZS" : "USD";
+      const fx: Record<string, number> = { USD: 1, TZS: 2600, KES: 130, UGX: 3700 };
+      const amount = currency === "USD" ? plan.monthly_base_cents : Math.round((plan.monthly_base_cents / 100) * fx[currency]) * 100;
+      const now = new Date().toISOString();
+      const payment: BillingPayment = {
+        id: uid("bpay"), org_id: orgId, provider: "stub", payment_channel: currency === "USD" ? "card" : "mobile_money",
+        plan_id: plan.id, amount_cents: amount, currency, status: "succeeded", external_ref: uid("stub"),
+        checkout_url: "", phone_number: body.phone_number || "", network: body.network || "", created_at: now, updated_at: now,
+      };
+      demoBillingPayments[orgId] = [payment, ...(demoBillingPayments[orgId] || [])];
+      demoBillingState[orgId] = {
+        org_id: orgId, billing_provider: "stub", external_customer_id: "", external_subscription_id: "",
+        payment_channel: payment.payment_channel, currency,
+      };
+      const prev = demoOrgPlanMap[orgId] || { plan_id: "free", billing_email: "" };
+      demoOrgPlanMap[orgId] = { plan_id: plan.id, billing_email: prev.billing_email };
+      return {
+        billing_mode: "stub", provider: "stub", simulated: true, payment, checkout_url: "", status: "succeeded",
+        message: "Simulated checkout completed; organization is now on the " + plan.name + " plan.",
+      };
+    }
+    return this.request("/api/v1/orgs/" + orgId + "/billing/checkout", { method: "POST", body: JSON.stringify(body) });
+  }
+
+  async createBillingPortal(orgId: string): Promise<BillingPortalResponse> {
+    if (this.demoMode) {
+      return {
+        billing_mode: "stub", portal_url: "", available: false,
+        message: "Stripe Customer Portal is available after a live Stripe card subscription checkout.",
+      };
+    }
+    return this.request("/api/v1/orgs/" + orgId + "/billing/portal", { method: "POST", body: JSON.stringify({}) });
+  }
+
+  async listBillingPayments(orgId: string): Promise<{ payments: BillingPayment[]; billing_state: BillingProviderState; billing_mode: string }> {
+    if (this.demoMode) {
+      return {
+        payments: demoBillingPayments[orgId] || [],
+        billing_state: demoBillingState[orgId] || {
+          org_id: orgId, billing_provider: "stub", external_customer_id: "", external_subscription_id: "", payment_channel: "card", currency: "USD",
+        },
+        billing_mode: "stub",
+      };
+    }
+    return this.request("/api/v1/orgs/" + orgId + "/billing/payments");
+  }
+
   async getMFAStatus(): Promise<MFAStatus> {
     if (this.demoMode) {
       return { ...this.demoMfa };
@@ -3096,6 +3222,118 @@ class EcoApiClient {
     );
   }
 
+
+  // ---------- Milestone 4: custom domains ----------
+  async listCustomDomains(projectId: string): Promise<CustomDomainListResponse> {
+    if (this.demoMode) {
+      return {
+        domains: demoCustomDomains.filter((d) => d.project_id === projectId).map((d) => ({ ...d })),
+        custom_domain_mode: "stub",
+        app_domain: "popdeploy.dev",
+        default_cname_target: "edge.popdeploy.dev",
+      };
+    }
+    const res = await this.request<CustomDomainListResponse>("/api/v1/projects/" + projectId + "/domains");
+    return { ...res, domains: res.domains || [] };
+  }
+
+  async createCustomDomain(projectId: string, input: { hostname: string; target_type: CustomDomainTargetType }): Promise<CustomDomainCreateResponse> {
+    if (this.demoMode) {
+      await sleep(200);
+      assertDemoRole(this.activeRole, "developer");
+      const hostname = input.hostname.trim().toLowerCase().replace(/\.$/, "");
+      if (!/^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(hostname) || hostname === "localhost" || hostname.endsWith(".localhost")) {
+        throw new ApiClientError(400, "invalid_hostname", "Enter a valid hostname such as app.example.com (no protocol, path, IP or localhost).");
+      }
+      if (demoCustomDomains.some((d) => d.hostname === hostname)) {
+        throw new ApiClientError(409, "domain_exists", "hostname " + hostname + " is already registered");
+      }
+      const now = new Date().toISOString();
+      const token = "popdeploy-verify=" + Math.random().toString(16).slice(2, 12) + Math.random().toString(16).slice(2, 12);
+      const d: CustomDomain = {
+        id: uid("dom_demo"),
+        project_id: projectId,
+        hostname,
+        target_type: input.target_type || "worker",
+        verification_token: token,
+        cname_target: "edge.popdeploy.dev",
+        dns_verified: false,
+        ssl_status: "pending",
+        cloudflare_hostname_id: "",
+        last_error: "",
+        last_checked_at: null,
+        created_at: now,
+        updated_at: now,
+        txt_record: { type: "TXT", name: "_popdeploy-verify." + hostname, value: token },
+        cname_record: { type: "CNAME", name: hostname, value: "edge.popdeploy.dev" },
+      };
+      demoCustomDomains.push(d);
+      return { domain: d, txt_record: d.txt_record, cname_record: d.cname_record, custom_domain_mode: "stub" };
+    }
+    return this.request<CustomDomainCreateResponse>(
+      "/api/v1/projects/" + projectId + "/domains",
+      { method: "POST", body: JSON.stringify(input) },
+      0
+    );
+  }
+
+  async verifyCustomDomain(projectId: string, domainId: string): Promise<CustomDomainVerifyResponse> {
+    if (this.demoMode) {
+      await sleep(300);
+      assertDemoRole(this.activeRole, "developer");
+      const d = demoCustomDomains.find((x) => x.id === domainId && x.project_id === projectId);
+      if (!d) throw new ApiClientError(404, "domain_not_found", "custom domain not found");
+      // Demo mode simulates DNS propagation: the second check succeeds.
+      const attempts = (demoCustomDomainChecks.get(domainId) || 0) + 1;
+      demoCustomDomainChecks.set(domainId, attempts);
+      const ok = attempts >= 2 || d.dns_verified;
+      d.last_checked_at = new Date().toISOString();
+      if (ok) {
+        d.dns_verified = true;
+        d.ssl_status = "active";
+        d.last_error = "";
+      } else {
+        d.last_error = "TXT record _popdeploy-verify." + d.hostname + " not found";
+      }
+      return {
+        domain: { ...d },
+        verified: ok,
+        txt_matched: ok,
+        cname_matched: ok,
+        observed_txt: ok ? [d.verification_token] : [],
+        observed_cname: ok ? d.cname_target : "",
+        ssl_status: d.ssl_status,
+        message: ok ? "DNS verified (demo simulation)" : "DNS not verified yet; DNS changes can take a few minutes to propagate (demo simulation)",
+        txt_record: d.txt_record,
+        cname_record: d.cname_record,
+      };
+    }
+    return this.request<CustomDomainVerifyResponse>(
+      "/api/v1/projects/" + projectId + "/domains/" + domainId + "/verify",
+      { method: "POST", body: JSON.stringify({}) },
+      0
+    );
+  }
+
+  async deleteCustomDomain(projectId: string, domainId: string): Promise<void> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "developer");
+      const idx = demoCustomDomains.findIndex((x) => x.id === domainId && x.project_id === projectId);
+      if (idx < 0) throw new ApiClientError(404, "domain_not_found", "custom domain not found");
+      demoCustomDomains.splice(idx, 1);
+      return;
+    }
+    await this.request("/api/v1/projects/" + projectId + "/domains/" + domainId, { method: "DELETE" }, 0);
+  }
+
 }
 
 export const apiClient = new EcoApiClient();
+
+// Milestone 3 demo-mode billing state
+const demoBillingPayments: Record<string, BillingPayment[]> = {};
+const demoBillingState: Record<string, BillingProviderState> = {};
+
+// Milestone 4 demo-mode custom domains
+const demoCustomDomains: CustomDomain[] = [];
+const demoCustomDomainChecks = new Map<string, number>();

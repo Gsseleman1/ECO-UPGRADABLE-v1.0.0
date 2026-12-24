@@ -13,6 +13,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/databases"
 	"github.com/eco-upgradable/control-plane/internal/deployments"
 	"github.com/eco-upgradable/control-plane/internal/domain"
+	"github.com/eco-upgradable/control-plane/internal/domains"
 	"github.com/eco-upgradable/control-plane/internal/envvars"
 	"github.com/eco-upgradable/control-plane/internal/gitint"
 	"github.com/eco-upgradable/control-plane/internal/httputil"
@@ -52,6 +53,8 @@ type Deps struct {
 	CloudflareService *cloudflare.Service
 	// Phase 2 Batch 2 (optional)
 	DBProvisioner databases.Provisioner
+	// Milestone 4 (optional; built from config if nil)
+	CustomDomains *domains.Handler
 }
 
 // New builds the HTTP handler with explicit dependencies.
@@ -110,6 +113,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 		dbProv = databases.NewProvisioner(cfg.DBProvisionMode, cfg.TenantDatabaseURL, cfg.BackupDir, cfg.DBIsolationMode)
 	}
 	dbH := &databases.Handler{Store: st, Obs: obs, Provisioner: dbProv}
+	configureNeonDatabases(cfg, dbH, ring, logger)
 	delay := time.Duration(cfg.JobStepDelayMs) * time.Millisecond
 	engine := upgrades.NewEngine(st, delay)
 	if deps.Jobs != nil && deps.Jobs.Upgrades != nil {
@@ -220,6 +224,9 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/databases/{dbId}/resume", guard.RequireProjectRole(domain.RoleAdmin, dbH.Resume))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/databases/{dbId}/branch", guard.RequireProjectRole(domain.RoleDeveloper, dbH.Branch))
 	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/databases/{dbId}", guard.RequireProjectRole(domain.RoleAdmin, dbH.Delete))
+	// Milestone 2: connection strings (masked by default; ?reveal=true for developer+) and provisioner status
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/databases/{dbId}/connection", guard.RequireProjectRole(domain.RoleViewer, dbH.Connection))
+	mux.HandleFunc("GET /api/v1/system/databases/provisioner", guard.RequireAnyOrgRole(domain.RoleViewer, dbH.ProvisionerStatus))
 	// Batch 7: Database backups & restore
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/databases/{dbId}/backups", guard.RequireProjectRole(domain.RoleViewer, dbH.ListBackups))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/databases/{dbId}/backups", guard.RequireProjectRole(domain.RoleAdmin, dbH.CreateBackup))
@@ -338,7 +345,20 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	if cfg.PaymentWebhookSecret == payments.DefaultWebhookSecretPlaceholder && logger != nil {
 		logger.Warn("using default ECO_PAYMENT_WEBHOOK_SECRET dev placeholder; set ECO_PAYMENT_WEBHOOK_SECRET in production", "payment_mode", cfg.PaymentMode)
 	}
-	mux.HandleFunc("POST /api/v1/orgs/{orgId}/billing/checkout", guard.RequireOrgRole(domain.RoleAdmin, payH.CreateCheckout))
+	// Milestone 3: plan checkout (body has "provider") is handled by real billing; legacy invoice checkout unchanged.
+	realBill := billing.NewLiveHandler(billH, billing.LiveConfig{
+		Mode: cfg.BillingProviderMode, StripeSecretKey: cfg.StripeSecretKey, StripeWebhookSecret: cfg.StripeWebhookSecret,
+		StripePricePro: cfg.StripePricePro, StripePriceTeam: cfg.StripePriceTeam, StripeAPIBaseURL: cfg.StripeAPIBaseURL,
+		FlutterwaveSecretKey: cfg.FlutterwaveSecretKey, FlutterwaveWebhookHash: cfg.FlutterwaveWebhookHash,
+		FlutterwaveAPIBaseURL: cfg.FlutterwaveAPIBaseURL, ConsolePublicURL: cfg.ConsolePublicURL,
+	}, logger)
+	realBill.Legacy = payH.CreateCheckout
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/billing/checkout", guard.RequireOrgRole(domain.RoleAdmin, realBill.CheckoutDispatch))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/billing/providers", guard.RequireOrgRole(domain.RoleViewer, realBill.Providers))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/billing/portal", guard.RequireOrgRole(domain.RoleAdmin, realBill.Portal))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/billing/payments", guard.RequireOrgRole(domain.RoleViewer, realBill.ListPayments))
+	mux.HandleFunc("POST /api/v1/billing/webhooks/stripe", realBill.StripeWebhook)
+	mux.HandleFunc("POST /api/v1/billing/webhooks/flutterwave", realBill.FlutterwaveWebhook)
 	mux.HandleFunc("GET /api/v1/orgs/{orgId}/billing/checkout/{sessionId}", guard.RequireOrgRole(domain.RoleViewer, payH.GetCheckout))
 	mux.HandleFunc("POST /api/v1/orgs/{orgId}/billing/checkout/{sessionId}/complete-stub", guard.RequireOrgRole(domain.RoleAdmin, payH.CompleteStub))
 	mux.HandleFunc("POST /api/v1/webhooks/payments", payH.Webhook)
@@ -359,6 +379,19 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	auditH := &audit.Handler{Store: st}
 	mux.HandleFunc("GET /api/v1/orgs/{orgId}/audit-logs", guard.RequireOrgRole(domain.RoleViewer, auditH.OrgLogs))
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/audit-logs", guard.RequireProjectRole(domain.RoleViewer, auditH.ProjectLogs))
+
+	// Milestone 4: custom domains & branded URLs
+	domH := deps.CustomDomains
+	if domH == nil {
+		domH = domains.NewHandler(st, domains.Options{
+			Mode: cfg.CustomDomainMode, AppDomain: cfg.PopDeployAppDomain, WorkersSubdomain: cfg.CloudflareWorkersSubdomain,
+			ZoneID: cfg.CloudflareZoneID, APIToken: cfg.CFAPIToken,
+		}, logger)
+	}
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/domains", guard.RequireProjectRole(domain.RoleViewer, domH.List))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/domains", guard.RequireProjectRole(domain.RoleDeveloper, domH.Create))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/domains/{domainId}/verify", guard.RequireProjectRole(domain.RoleDeveloper, domH.Verify))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/domains/{domainId}", guard.RequireProjectRole(domain.RoleDeveloper, domH.Delete))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)

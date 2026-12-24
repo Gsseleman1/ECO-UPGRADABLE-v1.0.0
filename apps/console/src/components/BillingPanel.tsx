@@ -6,6 +6,7 @@ import type { BillingPlan, CheckoutSession, Invoice, OrgSubscriptionResponse } f
 import { apiClient } from "@/lib/api";
 import { useConsole } from "@/components/ConsoleProvider";
 import { ActionButton, ErrorBanner, StatusPill } from "@/components/ui";
+import { PaymentMethodsCard } from "@/components/PaymentMethodsCard";
 
 function formatMoney(cents: number): string {
   return "$" + (cents / 100).toFixed(2);
@@ -33,6 +34,7 @@ export function BillingPanel({ orgId, canAdmin }: { orgId: string; canAdmin: boo
   const [completingStub, setCompletingStub] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [billingEmail, setBillingEmail] = useState("");
+  const [billingRefresh, setBillingRefresh] = useState(0);
 
   const load = useCallback(async () => {
     if (!orgId) return;
@@ -57,7 +59,7 @@ export function BillingPanel({ orgId, canAdmin }: { orgId: string; canAdmin: boo
   useEffect(() => {
     setLoading(true);
     load();
-  }, [load]);
+  }, [load, billingRefresh]);
 
   const switchPlan = async (planId: string) => {
     setSwitchingPlan(planId);
@@ -423,6 +425,9 @@ export function BillingPanel({ orgId, canAdmin }: { orgId: string; canAdmin: boo
           </div>
         )}
       </section>
+
+      {/* Milestone 3: card (Stripe) & East Africa mobile money checkout */}
+      <PaymentMethodsCard orgId={orgId} canAdmin={canAdmin} onPlanChanged={() => setBillingRefresh((n) => n + 1)} />
     </div>
   );
 }

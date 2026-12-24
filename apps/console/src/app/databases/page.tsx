@@ -2,8 +2,8 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { Check, Copy, Database, Eye, EyeOff, GitFork, Pause, Play, Plus, Terminal, Trash2 } from "lucide-react";
-import type { DatabaseInstance, DatabaseTier, Job } from "@eco/shared-types";
-import { apiClient } from "@/lib/api";
+import type { DatabaseConnectionInfo, DatabaseInstance, DatabaseProvisionerStatus, DatabaseTier, Job } from "@eco/shared-types";
+import { apiClient, NEON_REGIONS } from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
 import { useConsole } from "@/components/ConsoleProvider";
 import { PollingControls } from "@/components/PollingControls";
@@ -18,6 +18,29 @@ function withPort(uri: string, port: number): string {
 
 function maskUri(uri: string): string {
   return uri.replace(/(:\/\/[^:/@]+:)([^@]+)(@)/, "$1••••••••••••$3");
+}
+
+function ProviderBadge({ db }: { db: DatabaseInstance }) {
+  const provider = db.provider || db.provision_mode || "stub";
+  if (provider === "neon") {
+    return (
+      <span data-testid="db-provider-badge" className="rounded border border-red-500/40 bg-red-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-red-300">
+        Neon Live
+      </span>
+    );
+  }
+  if (provider === "local_postgres") {
+    return (
+      <span data-testid="db-provider-badge" className="rounded border border-red-500/30 bg-red-500/10 px-2 py-0.5 font-mono text-[10px] text-red-300">
+        local_postgres
+      </span>
+    );
+  }
+  return (
+    <span data-testid="db-provider-badge" className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 font-mono text-[10px] text-zinc-400">
+      Stub
+    </span>
+  );
 }
 
 function DbStatusBadge({ status }: { status: string }) {
@@ -109,6 +132,10 @@ export default function DatabasesPage() {
   const [region, setRegion] = useState("iad-us-east");
   const [pooling, setPooling] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [neonRegion, setNeonRegion] = useState("aws-us-east-1");
+  const [provisioner, setProvisioner] = useState<DatabaseProvisionerStatus | null>(null);
+  const [connInfo, setConnInfo] = useState<Record<string, DatabaseConnectionInfo>>({});
+  const [revealBusy, setRevealBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!activeProject) return;
@@ -131,6 +158,44 @@ export default function DatabasesPage() {
     setLoading(true);
   }, [activeProject]);
 
+  useEffect(() => {
+    let cancelled = false;
+    apiClient
+      .getDatabaseProvisionerStatus()
+      .then((st) => {
+        if (cancelled) return;
+        setProvisioner(st);
+        if (st.default_region) setNeonRegion(st.default_region);
+      })
+      .catch(() => {
+        if (!cancelled) setProvisioner(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProject]);
+
+  const toggleReveal = async (db: DatabaseInstance) => {
+    if (!activeProject) return;
+    if (revealed[db.id]) {
+      setRevealed((p) => ({ ...p, [db.id]: false }));
+      return;
+    }
+    if (db.provider === "neon" && !connInfo[db.id]?.revealed) {
+      setRevealBusy(db.id);
+      try {
+        const info = await apiClient.getDatabaseConnection(activeProject.id, db.id, true);
+        setConnInfo((p) => ({ ...p, [db.id]: info }));
+      } catch (err) {
+        handleError(err, "Could not reveal connection strings");
+        return;
+      } finally {
+        setRevealBusy(null);
+      }
+    }
+    setRevealed((p) => ({ ...p, [db.id]: true }));
+  };
+
   const dbJobs = jobs.filter((j) => j.subject === "eco.jobs.databases");
   const activeDbJobs = dbJobs.filter((j) => j.status === "queued" || j.status === "running");
   const isTransitional = (st: string) => st === "provisioning" || st === "branching" || st === "pausing" || st === "resuming";
@@ -142,7 +207,7 @@ export default function DatabasesPage() {
     if (!activeProject) return;
     setSubmitting(true);
     try {
-      const db = await apiClient.createDatabase(activeProject.id, { name: name.trim().toLowerCase(), tier, region, pooling_enabled: pooling });
+      const db = await apiClient.createDatabase(activeProject.id, { name: name.trim().toLowerCase(), tier, region, pooling_enabled: pooling, neon_region: neonRegion });
       setDatabases((prev) => [...prev.filter((d) => d.id !== db.id), db]);
       setCreateOpen(false);
       setName("");
@@ -249,6 +314,15 @@ export default function DatabasesPage() {
             <Plus className="h-3.5 w-3.5" />
             Provision Database
           </ActionButton>
+          {provisioner && (
+            <span
+              data-testid="db-provisioner-status"
+              title={provisioner.note || (provisioner.live ? "New databases are provisioned as live Neon projects" : "Databases use the built-in stub provisioner")}
+              className={"rounded-full border px-2.5 py-0.5 font-mono text-[10px] " + (provisioner.live ? "border-red-500/40 bg-red-500/10 text-red-300" : "border-zinc-700 bg-zinc-900 text-zinc-400")}
+            >
+              Provisioner: {provisioner.live ? "Neon Live" : "Stub"}
+            </span>
+          )}
           <PollingControls polling={polling} intervalLabel={isActive ? "live 2.5s" : "idle 15s"} />
         </div>
       </div>
@@ -273,7 +347,15 @@ export default function DatabasesPage() {
           {databases.map((db) => {
             const isRevealed = Boolean(revealed[db.id]);
             const mode: ConnMode = modes[db.id] || (db.pooling_enabled ? "pooled" : "direct");
-            const uri = withPort(db.connection_uri, mode === "pooled" ? 6543 : 5432);
+            const isNeon = db.provider === "neon";
+            const info = connInfo[db.id];
+            const uri = isNeon
+              ? info?.revealed
+                ? mode === "pooled"
+                  ? info.pooled_uri
+                  : info.direct_uri
+                : db.connection_uri
+              : withPort(db.connection_uri, mode === "pooled" ? 6543 : 5432);
             const shownUri = isRevealed ? uri : maskUri(uri);
             const psql = 'psql "' + uri + '"';
             const inProgress = isTransitional(db.status);
@@ -289,9 +371,7 @@ export default function DatabasesPage() {
                       <Database className="h-4 w-4 text-sky-400" />
                       <h2 className="font-mono text-sm font-semibold text-zinc-100">{db.name}</h2>
                       <DbStatusBadge status={db.status} />
-                      <span className={"rounded border px-2 py-0.5 font-mono text-[10px] " + (db.provision_mode === "local_postgres" ? "border-red-500/30 bg-red-500/10 text-red-300" : "border-zinc-700 bg-zinc-900 text-zinc-400")}>
-                        {db.provision_mode || "stub"}
-                      </span>
+                      <ProviderBadge db={db} />
                       {db.parent_db_id && <span className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[10px] text-sky-300">branch</span>}
                     </div>
                     <div className="mt-2 flex flex-wrap gap-3 font-mono text-[11px] text-zinc-400">
@@ -372,7 +452,17 @@ export default function DatabasesPage() {
                   </div>
                 )}
 
-                <div className="mt-4 rounded-lg border border-[#27272a] bg-zinc-950 px-3.5 py-2.5">
+                <div className="mt-4 rounded-lg border border-[#27272a] bg-zinc-950 px-3.5 py-2.5" data-testid="db-connection-panel">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-300">Connection Strings (Pooled &amp; Direct)</span>
+                    {isNeon && (
+                      <span className="font-mono text-[10px] text-zinc-500">
+                        Neon{db.neon_region ? " · " + db.neon_region : ""}
+                        {db.neon_database ? " · db " + db.neon_database : ""}
+                        {db.neon_role ? " · role " + db.neon_role : ""}
+                      </span>
+                    )}
+                  </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="inline-flex rounded-md border border-[#27272a] bg-zinc-900 p-0.5" role="radiogroup" aria-label="Connection mode">
                       {(["pooled", "direct"] as ConnMode[]).map((m) => (
@@ -384,14 +474,16 @@ export default function DatabasesPage() {
                           onClick={() => setModes((p) => ({ ...p, [db.id]: m }))}
                           className={"rounded px-2 py-0.5 font-mono text-[10px] " + (mode === m ? "bg-red-500/15 text-red-300" : "text-zinc-400 hover:text-zinc-200")}
                         >
-                          {m === "pooled" ? "Pooled :6543" : "Direct :5432"}
+                          {isNeon ? (m === "pooled" ? "Pooled (-pooler)" : "Direct") : m === "pooled" ? "Pooled :6543" : "Direct :5432"}
                         </button>
                       ))}
                     </div>
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => setRevealed((p) => ({ ...p, [db.id]: !p[db.id] }))}
+                        onClick={() => void toggleReveal(db)}
+                        disabled={revealBusy === db.id}
+                        aria-label={(isRevealed ? "Hide" : "Reveal") + " connection string for " + db.name}
                         className="inline-flex items-center gap-1 rounded-md border border-[#27272a] bg-zinc-900 px-2 py-1 text-[11px] text-zinc-300 hover:border-zinc-600 hover:text-zinc-100"
                       >
                         {isRevealed ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
@@ -449,6 +541,24 @@ export default function DatabasesPage() {
                 <option value="medium">medium (100 GB)</option>
               </select>
             </div>
+              <div>
+                <label className="mb-1.5 block font-medium text-zinc-300" htmlFor="neon-region-select">
+                  Neon Region
+                </label>
+                <select
+                  id="neon-region-select"
+                  data-testid="neon-region-select"
+                  value={neonRegion}
+                  onChange={(e) => setNeonRegion(e.target.value)}
+                  className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-red-500 focus:outline-none"
+                >
+                  {(provisioner?.regions?.length ? provisioner.regions : NEON_REGIONS).map((rg) => (
+                    <option key={rg} value={rg}>
+                      {rg}
+                    </option>
+                  ))}
+                </select>
+              </div>
             <div>
               <label className="mb-1.5 block font-medium text-zinc-300">Region</label>
               <select value={region} onChange={(e) => setRegion(e.target.value)} className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-red-500 focus:outline-none">

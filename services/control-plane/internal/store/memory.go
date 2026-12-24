@@ -47,8 +47,12 @@ type MemoryStore struct {
 	// Batch 8
 	billingPlans  map[string]domain.BillingPlan
 	subscriptions map[string]domain.OrgSubscription // orgID -> subscription
-	invoices      map[string]domain.Invoice
-	regions       map[string]domain.Region
+	// Milestone 3: real billing
+	billingStates        map[string]domain.BillingProviderState
+	billingPayments      map[string]domain.BillingPayment
+	billingWebhookEvents map[string]time.Time
+	invoices             map[string]domain.Invoice
+	regions              map[string]domain.Region
 
 	// Phase 2 Batch 1
 	bundles map[string]domain.DeploymentBundle
@@ -71,6 +75,9 @@ type MemoryStore struct {
 
 	// Milestone 1: real auth tokens (token ID -> token)
 	authTokens map[string]domain.AuthToken
+
+	// Milestone 4: custom domains (domain ID -> domain)
+	customDomains map[string]domain.CustomDomain
 }
 
 type memberEntry struct {
@@ -817,6 +824,7 @@ func (s *MemoryStore) ListDatabases(_ context.Context, projectID string) ([]doma
 	out := make([]domain.DatabaseInstance, 0)
 	for _, db := range s.databases {
 		if db.ProjectID == projectID {
+			NormalizeDatabaseProvider(&db)
 			out = append(out, db)
 		}
 	}
@@ -831,6 +839,7 @@ func (s *MemoryStore) GetDatabase(_ context.Context, projectID, dbID string) (do
 	if !ok || db.ProjectID != projectID {
 		return domain.DatabaseInstance{}, ErrNotFound
 	}
+	NormalizeDatabaseProvider(&db)
 	return db, nil
 }
 
@@ -852,6 +861,7 @@ func (s *MemoryStore) CreateDatabase(_ context.Context, db domain.DatabaseInstan
 		db.IsolationLevel = "schema"
 	}
 	db.MaskedURI = MaskURI(db.ConnectionURI)
+	NormalizeDatabaseProvider(&db)
 	db.CreatedAt = time.Now().UTC()
 	s.databases[db.ID] = db
 	return db, nil
@@ -860,9 +870,11 @@ func (s *MemoryStore) CreateDatabase(_ context.Context, db domain.DatabaseInstan
 func (s *MemoryStore) UpdateDatabase(_ context.Context, db domain.DatabaseInstance) (domain.DatabaseInstance, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.databases[db.ID]; !ok {
+	prev, ok := s.databases[db.ID]
+	if !ok {
 		return domain.DatabaseInstance{}, ErrNotFound
 	}
+	preserveNeonMeta(&db, prev)
 	db.MaskedURI = MaskURI(db.ConnectionURI)
 	s.databases[db.ID] = db
 	return db, nil

@@ -35,6 +35,11 @@ type Handler struct {
 	Jobs        JobEnqueuer
 	Obs         *observability.Hub
 	Provisioner Provisioner
+
+	// Milestone 2: live Neon provisioning (nil = stub / existing behaviour)
+	Neon     NeonAPI
+	Cipher   SecretCipher
+	NeonOpts NeonOptions
 }
 
 func (h *Handler) provisioner() Provisioner {
@@ -176,6 +181,7 @@ type createDBRequest struct {
 	Region         string `json:"region"`
 	PoolingEnabled *bool  `json:"pooling_enabled"`
 	IsolationLevel string `json:"isolation_level,omitempty"`
+	NeonRegion     string `json:"neon_region,omitempty"`
 }
 
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
@@ -226,6 +232,20 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dbID := store.NewID("db")
+	provReq := ProvisionRequest{
+		DatabaseID:     dbID,
+		ProjectID:      project.ID,
+		Name:           name,
+		Version:        version,
+		Tier:           tier,
+		Region:         region,
+		Pooling:        pooling,
+		IsolationLevel: req.IsolationLevel,
+	}
+	if h.neonLive() {
+		h.createNeon(w, r, project, actor.ID, dbID, name, version, tier, region, pooling, provReq, req.NeonRegion, decision)
+		return
+	}
 	provRes, err := h.provisioner().Provision(r.Context(), ProvisionRequest{
 		DatabaseID:     dbID,
 		ProjectID:      project.ID,
@@ -429,13 +449,28 @@ func (h *Handler) Branch(w http.ResponseWriter, r *http.Request) {
 	if h.Jobs == nil {
 		status = "branching"
 	}
-	branched, err := h.Store.CreateDatabase(r.Context(), domain.DatabaseInstance{
+	branchInstance := domain.DatabaseInstance{
 		ProjectID: project.ID, Name: branchName, Engine: "postgres", Version: parent.Version, Tier: parent.Tier, Region: parent.Region,
 		Status: status, PoolingEnabled: parent.PoolingEnabled, StorageGB: parent.StorageGB, StorageMB: parent.StorageMB,
 		ParentDBID: parent.ID, ParentID: parent.ID, BranchName: branchName, BranchPointLSN: lsn, BranchPointInTime: pit,
 		ConnectionURI: buildConnectionURI(branchName, parent.PoolingEnabled),
-	})
+	}
+	if parent.Provider == "neon" {
+		if !h.neonLive() {
+			httputil.WriteError(w, r, http.StatusConflict, "neon_not_configured", "this database lives on Neon but live Neon provisioning is not enabled on this server", nil)
+			return
+		}
+		if err := h.branchNeon(r.Context(), parent, &branchInstance, branchName); err != nil {
+			h.Obs.Log("error", "databases", project.ID, httputil.RequestID(r.Context()), "neon branch failed: "+err.Error(), map[string]any{"database_id": parent.ID})
+			httputil.WriteError(w, r, http.StatusBadGateway, "neon_branch_failed", "Neon branch creation failed: "+err.Error(), nil)
+			return
+		}
+	}
+	branched, err := h.Store.CreateDatabase(r.Context(), branchInstance)
 	if err != nil {
+		if branchInstance.Provider == "neon" {
+			_ = h.Neon.DeleteBranch(r.Context(), branchInstance.ExternalProjectID, branchInstance.ExternalBranchID)
+		}
 		if errors.Is(err, store.ErrConflict) {
 			httputil.WriteError(w, r, http.StatusConflict, "database_exists", "a database instance with that branch name already exists", nil)
 			return
@@ -461,7 +496,19 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	actor, _ := identity.CurrentUser(r.Context())
 	dbID := r.PathValue("dbId")
 	if existing, gerr := h.Store.GetDatabase(r.Context(), project.ID, dbID); gerr == nil {
-		_ = h.provisioner().Deprovision(r.Context(), existing)
+		if existing.Provider == "neon" {
+			if err := h.deprovisionNeon(r.Context(), project.ID, existing); err != nil {
+				if errors.Is(err, errNeonHasBranches) {
+					httputil.WriteError(w, r, http.StatusConflict, "database_has_branches", err.Error(), nil)
+					return
+				}
+				h.Obs.Log("error", "databases", project.ID, httputil.RequestID(r.Context()), "neon delete failed: "+err.Error(), map[string]any{"database_id": dbID})
+				httputil.WriteError(w, r, http.StatusBadGateway, "neon_delete_failed", "Neon deletion failed: "+err.Error(), nil)
+				return
+			}
+		} else {
+			_ = h.provisioner().Deprovision(r.Context(), existing)
+		}
 	}
 	if err := h.Store.DeleteDatabase(r.Context(), project.ID, dbID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {

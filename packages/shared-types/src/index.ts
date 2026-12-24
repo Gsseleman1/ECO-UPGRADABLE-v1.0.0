@@ -173,6 +173,14 @@ export interface DatabaseInstance {
   isolation_level?: "schema" | "database" | "dedicated_cluster_stub" | string;
   tenant_db?: string;
   tenant_role?: string;
+  // Milestone 2: live Neon tenant Postgres
+  provider?: "stub" | "local_postgres" | "neon" | string;
+  external_project_id?: string;
+  external_branch_id?: string;
+  neon_region?: string;
+  neon_host?: string;
+  neon_database?: string;
+  neon_role?: string;
 }
 
 export type UpgradeChannel = "stable" | "canary" | "candidate" | "lts";
@@ -1194,4 +1202,183 @@ export interface ResetPasswordResponse {
   ok: boolean;
   password_reset: boolean;
   sessions_revoked: boolean;
+}
+
+// Milestone 2: database connection strings (masked unless reveal=true)
+export interface DatabaseConnectionInfo {
+  database_id: string;
+  name: string;
+  provider: string;
+  neon_region?: string;
+  host?: string;
+  database?: string;
+  role?: string;
+  pooled_uri: string;
+  direct_uri: string;
+  masked_pooled_uri: string;
+  masked_direct_uri: string;
+  revealed: boolean;
+  pooling_enabled: boolean;
+  external_project_id?: string;
+  external_branch_id?: string;
+}
+
+export interface DatabaseProvisionerStatus {
+  mode: "stub" | "live" | string;
+  requested_mode: string;
+  provider: string;
+  live: boolean;
+  api_key_set: boolean;
+  default_region: string;
+  regions: string[];
+  org_id_set: boolean;
+  note?: string;
+  probe?: { reachable: boolean; project_count: number; latency_ms: number; error?: string };
+}
+
+// ---------- Milestone 3: Real Billing & Payments (Stripe + East Africa Mobile Money) ----------
+
+export type BillingProvider = "stub" | "stripe" | "flutterwave";
+export type BillingCurrency = "USD" | "TZS" | "KES" | "UGX";
+export type BillingPaymentStatus = "pending" | "succeeded" | "failed" | "canceled";
+
+export interface MobileMoneyNetwork {
+  country: string;
+  currency: BillingCurrency;
+  network: string;
+  label: string;
+}
+
+export interface BillingProviderState {
+  org_id: string;
+  billing_provider: BillingProvider;
+  external_customer_id: string;
+  external_subscription_id: string;
+  payment_channel: "card" | "mobile_money";
+  currency: BillingCurrency;
+  updated_at?: string;
+}
+
+export interface BillingPlanPricing {
+  plan_id: string;
+  name: string;
+  monthly_base_cents: number;
+  prices: Record<string, { amount_minor: number; amount: number }>;
+}
+
+export interface BillingProvidersResponse {
+  billing_mode: "live" | "stub";
+  configured_mode?: string;
+  stripe_enabled: boolean;
+  mobile_money_enabled: boolean;
+  mobile_money_currencies: string[];
+  mobile_money_networks: MobileMoneyNetwork[];
+  plans: BillingPlanPricing[];
+  billing_state: BillingProviderState;
+  stripe_customer_exists: boolean;
+  portal_available: boolean;
+  current_plan_id: string;
+  subscription_status?: string;
+}
+
+export interface BillingPayment {
+  id: string;
+  org_id: string;
+  provider: BillingProvider;
+  payment_channel: "card" | "mobile_money";
+  plan_id: string;
+  amount_cents: number;
+  currency: BillingCurrency;
+  status: BillingPaymentStatus;
+  external_ref: string;
+  checkout_url: string;
+  phone_number: string;
+  network: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PlanCheckoutRequest {
+  plan_id: string;
+  provider: BillingProvider;
+  currency?: BillingCurrency;
+  phone_number?: string;
+  network?: string;
+  success_url?: string;
+  cancel_url?: string;
+}
+
+export interface PlanCheckoutResponse {
+  billing_mode: "live" | "stub";
+  provider: BillingProvider;
+  simulated: boolean;
+  payment: BillingPayment;
+  checkout_url: string;
+  status: BillingPaymentStatus;
+  tx_ref?: string;
+  flw_ref?: string;
+  flow?: string;
+  message?: string;
+}
+
+export interface BillingPortalResponse {
+  billing_mode: "live" | "stub";
+  portal_url: string;
+  available: boolean;
+  message?: string;
+}
+
+// ---------- Milestone 4: custom domains & branded URLs ----------
+export type CustomDomainTargetType = "worker" | "console" | "r2";
+export type CustomDomainSSLStatus = "pending" | "active" | "failed";
+
+export interface DNSRecord {
+  type: string;
+  name: string;
+  value: string;
+}
+
+export interface CustomDomain {
+  id: string;
+  project_id: string;
+  hostname: string;
+  target_type: CustomDomainTargetType;
+  verification_token: string;
+  cname_target: string;
+  dns_verified: boolean;
+  ssl_status: CustomDomainSSLStatus;
+  cloudflare_hostname_id: string;
+  last_error: string;
+  last_checked_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  txt_record: DNSRecord;
+  cname_record: DNSRecord;
+}
+
+export interface CustomDomainListResponse {
+  domains: CustomDomain[];
+  custom_domain_mode: "live" | "stub";
+  app_domain: string;
+  default_cname_target?: string;
+}
+
+export interface CustomDomainCreateResponse {
+  domain: CustomDomain;
+  txt_record: DNSRecord;
+  cname_record: DNSRecord;
+  custom_domain_mode: "live" | "stub";
+}
+
+export interface CustomDomainVerifyResponse {
+  domain: CustomDomain;
+  verified: boolean;
+  txt_matched: boolean;
+  cname_matched: boolean;
+  observed_txt: string[];
+  observed_cname: string;
+  ssl_status: CustomDomainSSLStatus;
+  message: string;
+  txt_record: DNSRecord;
+  cname_record: DNSRecord;
 }
