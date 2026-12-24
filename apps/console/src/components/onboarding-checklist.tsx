@@ -37,18 +37,23 @@ interface StepState {
   detail?: string;
 }
 
+/**
+ * Overview v2: the checklist is collapsed/hidden by default so the dashboard
+ * (KPI row, Recent Deployments, System Health) matches the approved layout.
+ * It is only shown when the user explicitly re-opens it via "Quickstart"
+ * (stored as "0"); any other value, or no stored value, keeps it hidden.
+ */
 function readDismissed(): boolean {
   try {
-    return window.localStorage.getItem(DISMISS_KEY) === "1";
+    return window.localStorage.getItem(DISMISS_KEY) !== "0";
   } catch {
-    return false;
+    return true;
   }
 }
 
 function writeDismissed(v: boolean) {
   try {
-    if (v) window.localStorage.setItem(DISMISS_KEY, "1");
-    else window.localStorage.removeItem(DISMISS_KEY);
+    window.localStorage.setItem(DISMISS_KEY, v ? "1" : "0");
   } catch {
     // localStorage may be unavailable (private mode); the toggle still works for this session
   }
@@ -73,6 +78,13 @@ export function OnboardingChecklist() {
   useEffect(() => {
     setDismissed(readDismissed());
     setHydrated(true);
+    const onOpen = () => {
+      setDismissed(false);
+      writeDismissed(false);
+      setCollapsed(false);
+    };
+    window.addEventListener("popdeploy:quickstart", onOpen);
+    return () => window.removeEventListener("popdeploy:quickstart", onOpen);
   }, []);
 
   const projectId = activeProject?.id;

@@ -3,25 +3,165 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowUpCircle,
-  CheckCircle2,
+  ChevronRight,
+  Clock,
+  Cloud,
   Database,
   ExternalLink,
+  Globe,
   HardDrive,
-  Rocket,
-  ShieldCheck,
+  Layers,
   Plus,
+  Rocket,
+  Sparkles,
+  ArrowUpCircle,
 } from "lucide-react";
 import type { DatabaseInstance, Deployment, R2Bucket } from "@eco/shared-types";
 import { apiClient } from "@/lib/api";
-import { formatBytes } from "@/lib/demo-data";
+import { DEMO_USERS, formatBytes } from "@/lib/demo-data";
 import { useConsole } from "@/components/ConsoleProvider";
 import { UsageSummaryCard } from "@/components/UsageSummaryCard";
 import { OnboardingChecklist } from "@/components/onboarding-checklist";
-import { EmptyState, ErrorBanner, PageHeader, SkeletonCards, SkeletonTable, StatusPill } from "@/components/ui";
+import { EmptyState, ErrorBanner, SkeletonCards, SkeletonTable } from "@/components/ui";
+
+function relativeTime(iso?: string): string {
+  if (!iso) return "—";
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return iso;
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (s < 60) return s + "s ago";
+  const m = Math.round(s / 60);
+  if (m < 60) return m + "m ago";
+  const h = Math.round(m / 60);
+  if (h < 24) return h + "h ago";
+  const d = Math.round(h / 24);
+  if (d < 7) return d + "d ago";
+  const w = Math.round(d / 7);
+  if (w < 5) return w + "w ago";
+  return new Date(t).toLocaleDateString();
+}
+
+function within(iso: string | undefined, ms: number) {
+  if (!iso) return false;
+  const t = new Date(iso).getTime();
+  return !Number.isNaN(t) && Date.now() - t <= ms;
+}
+
+const DAY = 86_400_000;
+
+function targetLabel(target: string) {
+  if (target === "cloudflare-workers") return "Cloudflare Workers";
+  if (target === "cloudflare-pages") return "Cloudflare Pages";
+  return target;
+}
+
+function actorLabel(id: string) {
+  const known = Object.values(DEMO_USERS).find((u) => u.id === id);
+  if (known) return known.name.split(" ")[0].toLowerCase();
+  return id;
+}
+
+function statusLabel(status: string) {
+  if (status === "ready") return "Deployed";
+  return status.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+}
+
+function statusTone(status: string) {
+  const s = status.toLowerCase();
+  if (["ready", "running", "active", "completed"].includes(s)) return { cls: "border-emerald-500/25 bg-emerald-500/10 text-emerald-300", dot: "bg-emerald-400" };
+  if (["building", "queued", "pending", "provisioning"].includes(s)) return { cls: "border-sky-500/25 bg-sky-500/10 text-sky-300", dot: "bg-sky-400" };
+  if (["failed", "error", "dead_letter"].includes(s)) return { cls: "border-rose-500/25 bg-rose-500/10 text-rose-300", dot: "bg-rose-400" };
+  return { cls: "border-amber-500/25 bg-amber-500/10 text-amber-300", dot: "bg-amber-400" };
+}
+
+function KpiCard({
+  label,
+  icon: Icon,
+  value,
+  meta,
+  tone = "muted",
+}: {
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  value: React.ReactNode;
+  meta: React.ReactNode;
+  tone?: "up" | "down" | "muted";
+}) {
+  return (
+    <div className="group relative overflow-hidden rounded-xl border border-white/[0.08] bg-gradient-to-b from-[#101014] to-[#0b0b0e] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04),0_10px_30px_-18px_rgba(0,0,0,0.9)] transition duration-200 hover:border-white/[0.14]">
+      <span aria-hidden className="pointer-events-none absolute -right-10 -top-12 h-32 w-32 rounded-full bg-red-600/[0.10] blur-2xl transition group-hover:bg-red-600/[0.16]" />
+      <div className="relative flex items-start justify-between gap-3">
+        <span className="whitespace-nowrap pt-1 text-[13px] font-medium text-zinc-400">{label}</span>
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-red-500 to-red-600 text-white shadow-[0_6px_18px_-6px_rgba(239,68,68,0.7),inset_0_1px_0_rgba(255,255,255,0.18)]">
+          <Icon className="h-5 w-5" />
+        </span>
+      </div>
+      <p className="relative mt-1 text-[32px] font-bold leading-tight tracking-tight text-white">{value}</p>
+      <p
+        className={
+          "relative mt-3 flex items-center gap-1 whitespace-nowrap text-xs " +
+          (tone === "up" ? "text-emerald-400" : tone === "down" ? "text-red-400" : "text-zinc-500")
+        }
+      >
+        {tone === "up" && <span aria-hidden className="text-sm font-semibold leading-none text-emerald-400">↑</span>}
+        {tone === "down" && <span aria-hidden className="text-sm font-semibold leading-none text-red-400">↓</span>}
+        <span>{meta}</span>
+      </p>
+    </div>
+  );
+}
+
+const BAR_HEIGHTS = [55, 80, 45, 95, 65, 85, 50, 90, 70];
+
+function HealthRow({
+  icon: Icon,
+  title,
+  subtitle,
+  pct,
+  healthy,
+}: {
+  icon: React.ComponentType<{ className?: string }>;
+  title: string;
+  subtitle: string;
+  pct: number;
+  healthy: boolean;
+}) {
+  const lit = Math.round((Math.max(0, Math.min(100, pct)) / 100) * BAR_HEIGHTS.length);
+  return (
+    <div className="flex items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-4 transition-colors hover:border-white/[0.12] hover:bg-white/[0.035]">
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-red-500 to-red-600 text-white shadow-[0_6px_18px_-6px_rgba(239,68,68,0.7),inset_0_1px_0_rgba(255,255,255,0.18)]">
+        <Icon className="h-5 w-5" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-semibold text-white">{title}</p>
+        <p className="truncate text-xs text-zinc-500">{subtitle}</p>
+      </div>
+      <div className="hidden items-end gap-[3px] sm:flex" aria-hidden>
+        {BAR_HEIGHTS.map((h, i) => (
+          <span
+            key={i}
+            className={"w-[4px] rounded-[2px] " + (i < lit ? (healthy ? "bg-gradient-to-t from-red-700 to-red-500" : "bg-gradient-to-t from-amber-600 to-amber-400") : "bg-white/10")}
+            style={{ height: Math.round(h * 0.36) + "px" }}
+          />
+        ))}
+      </div>
+      <span className="hidden text-sm font-semibold text-white sm:inline">{pct}%</span>
+      <div className="flex shrink-0 flex-col items-end gap-1 text-xs">
+        <span className={"inline-flex items-center gap-1.5 " + (healthy ? "text-emerald-400" : "text-amber-400")}>
+          <span className={"h-2 w-2 rounded-full " + (healthy ? "bg-emerald-500" : "bg-amber-400")} />
+          <span className="font-medium text-zinc-100">{pct}%</span>
+        </span>
+        <span className={"inline-flex items-center gap-1.5 " + (healthy ? "text-emerald-400" : "text-amber-400")}>
+          <span className={"h-2 w-2 rounded-full " + (healthy ? "bg-emerald-500" : "bg-amber-400")} />
+          <span className="text-zinc-300">{healthy ? "Healthy" : "Attention"}</span>
+        </span>
+      </div>
+    </div>
+  );
+}
 
 export default function OverviewPage() {
-  const { activeProject, activeOrg, demoMode, apiBackend } = useConsole();
+  const { activeProject, activeOrg, demoMode, apiOnline, apiBackend } = useConsole();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deployments, setDeployments] = useState<Deployment[]>([]);
@@ -54,35 +194,51 @@ export default function OverviewPage() {
 
   const totalR2Bytes = buckets.reduce((acc, b) => acc + b.total_size_bytes, 0);
   const runningDbs = databases.filter((d) => d.status === "running").length;
+  const activeDeployments = deployments.filter((d) => d.status === "ready").length;
+  const deps24h = deployments.filter((d) => within(d.created_at, DAY)).length;
+  const dbs7d = databases.filter((d) => within(d.created_at, 7 * DAY)).length;
+  const depsFailed = deployments.filter((d) => d.status === "failed").length;
+
+  const sortedDeps = [...deployments].sort(
+    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+  );
+  const recent = sortedDeps.slice(0, 3);
+
+  const edgeOk = demoMode || apiOnline;
+  const dbPct = databases.length === 0 ? 100 : Math.round((runningDbs / databases.length) * 100);
+  const depPct = deployments.length === 0 ? 100 : Math.round(((deployments.length - depsFailed) / deployments.length) * 100);
+
+  const openQuickstart = () => {
+    window.dispatchEvent(new Event("popdeploy:quickstart"));
+    window.setTimeout(() => {
+      document.getElementById("quickstart")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 50);
+  };
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        eyebrow={(activeOrg?.name || "Organization") + " / Project Overview"}
-        title={activeProject?.name || "Select a Project"}
-        actions={<>
-        {activeProject && (
+    <div className="space-y-5">
+      {/* Page header */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight text-white">Overview</h1>
+          <p className="mt-1.5 text-sm text-zinc-400">Monitor and manage your PopDeploy projects and infrastructure.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={openQuickstart}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0d0d10] px-3 py-2.5 text-sm font-medium text-zinc-300 transition hover:border-white/20 hover:text-white"
+          >
+            <Sparkles className="h-4 w-4 text-red-400" /> Quickstart
+          </button>
           <Link
             href="/deployments"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3.5 py-2 text-xs font-medium text-white shadow-[0_0_20px_rgba(220,38,38,0.25)] transition hover:bg-red-500"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-red-500"
           >
-            <Plus className="h-3.5 w-3.5" /> Trigger Deployment
+            <Plus className="h-4 w-4" /> Trigger Deployment
           </Link>
-        )}
-        {activeProject && (
-          <div className="flex items-center gap-2 font-mono text-xs text-zinc-400">
-            <span className="rounded-md border border-white/10 bg-[#0d0d10] px-2.5 py-1">
-              id: {activeProject.id}
-            </span>
-            <span className="rounded-md border border-white/10 bg-[#0d0d10] px-2.5 py-1">
-              region: {activeProject.region}
-            </span>
-          </div>
-        )}
-        </>}
-      />
-
-      <OnboardingChecklist />
+        </div>
+      </div>
 
       {error && <ErrorBanner message={error} onRetry={fetchOverview} />}
       {!activeProject && !loading && (
@@ -90,68 +246,187 @@ export default function OverviewPage() {
       )}
 
       {/* KPI Stat Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {loading ? (
-          <>
-            <div className="sm:col-span-2 lg:col-span-4">
-              <SkeletonCards count={4} />
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="rounded-xl border border-white/10 bg-[#0d0d10] p-5">
-              <div className="flex items-center justify-between text-xs text-zinc-400">
-                <span>Active Deployments</span>
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-red-600 text-white"><Rocket className="h-4 w-4" /></span>
-              </div>
-              <p className="mt-3 font-mono text-2xl font-bold text-white">
-                {deployments.filter((d) => d.status === "ready").length}
-              </p>
-              <p className="mt-1 text-xs text-zinc-500">
-                {deployments.length} total revisions on CF Edge
-              </p>
-            </div>
+      {loading ? (
+        <SkeletonCards count={4} />
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <KpiCard
+            label="Active Deployments"
+            icon={Rocket}
+            value={activeDeployments}
+            tone={deps24h > 0 ? "up" : "muted"}
+            meta={deps24h + " from last 24h · " + deployments.length + " total"}
+          />
+          <KpiCard
+            label="Postgres 17 Databases"
+            icon={Database}
+            value={databases.length}
+            tone={dbs7d > 0 ? "up" : "muted"}
+            meta={dbs7d + " from last 7d · " + runningDbs + " running"}
+          />
+          <KpiCard
+            label="R2 Storage Used"
+            icon={HardDrive}
+            value={formatBytes(totalR2Bytes)}
+            meta={"Across " + buckets.length + " bucket" + (buckets.length === 1 ? "" : "s") + " · $0 egress"}
+          />
+          <KpiCard
+            label="Platform Version"
+            icon={Layers}
+            value={"v" + (activeProject?.platform_version || "1.0.0")}
+            meta={
+              <Link href="/upgrades" className="transition hover:text-zinc-200 hover:underline">
+                Latest stable release
+              </Link>
+            }
+          />
+        </div>
+      )}
 
-            <div className="rounded-xl border border-white/10 bg-[#0d0d10] p-5">
-              <div className="flex items-center justify-between text-xs text-zinc-400">
-                <span>Postgres 17 Databases</span>
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-red-600 text-white"><Database className="h-4 w-4" /></span>
+      {/* Recent Deployments + System Health */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <div className="lg:col-span-8">
+          {loading ? (
+            <SkeletonTable rows={3} />
+          ) : (
+            <div className="flex h-full flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-gradient-to-b from-[#101014] to-[#0b0b0e] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+              <div className="flex items-center justify-between px-5 pb-3.5 pt-4">
+                <h2 className="text-base font-semibold text-white">Recent Deployments</h2>
+                <Link href="/deployments" className="inline-flex items-center gap-1 text-sm font-medium text-red-500 hover:text-red-400">
+                  View all deployments <ChevronRight className="h-4 w-4" />
+                </Link>
               </div>
-              <p className="mt-3 font-mono text-2xl font-bold text-white">
-                {runningDbs} / {databases.length}
-              </p>
-              <p className="mt-1 text-xs text-zinc-500">Postgres 17.2 with pooling</p>
+              <div>
+                <div className="grid grid-cols-[minmax(0,2.1fr)_86px_84px_62px_minmax(0,1.7fr)] items-center gap-2.5 border-y border-white/[0.06] bg-white/[0.012] px-5 py-2.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                  <span>Service</span>
+                  <span>Environment</span>
+                  <span>Status</span>
+                  <span>Deployed</span>
+                  <span>Preview</span>
+                </div>
+                <div className="divide-y divide-white/[0.06]">
+                  {recent.map((d) => {
+                    const tone = statusTone(d.status);
+                    const preview = d.environment === "preview" || d.is_preview;
+                    return (
+                      <div
+                        key={d.id}
+                        className="grid grid-cols-[minmax(0,2.1fr)_86px_84px_62px_minmax(0,1.7fr)] items-center gap-2.5 px-5 py-4 transition-colors hover:bg-white/[0.02]"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <Cloud className="h-7 w-7 shrink-0 fill-red-500/25 text-red-500" strokeWidth={1.75} />
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium text-white">{targetLabel(d.target)}</p>
+                            <p className="truncate font-mono text-xs text-zinc-500" title={d.commit_message}>
+                              {(activeProject?.slug || activeProject?.name || d.project_id) + " · " + d.branch + "@" + d.commit_sha}
+                            </p>
+                          </div>
+                        </div>
+                        <div>
+                          <span
+                            className={
+                              "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium " +
+                              (preview
+                                ? "border-violet-500/25 bg-violet-500/10 text-violet-300"
+                                : "border-emerald-500/25 bg-emerald-500/10 text-emerald-300")
+                            }
+                          >
+                            <span className={"h-1.5 w-1.5 rounded-full " + (preview ? "bg-violet-400" : "bg-emerald-400")} />
+                            {preview ? "Preview" : "Production"}
+                          </span>
+                        </div>
+                        <div>
+                          <span className={"inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium " + tone.cls}>
+                            <span className={"h-1.5 w-1.5 rounded-full " + tone.dot} />
+                            {statusLabel(d.status)}
+                          </span>
+                        </div>
+                        <div className="min-w-0 text-xs leading-5 text-zinc-400">
+                          <span className="block truncate text-zinc-300">{relativeTime(d.finished_at || d.created_at)}</span>
+                          <span className="block truncate text-zinc-500" title={"by " + actorLabel(d.created_by)}>
+                            by {actorLabel(d.created_by)}
+                          </span>
+                        </div>
+                        <div className="min-w-0">
+                          {d.preview_url ? (
+                            <a
+                              href={d.preview_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              title={d.preview_url}
+                              className="inline-flex max-w-full items-center gap-1.5 text-xs text-zinc-300 transition hover:text-white hover:underline"
+                            >
+                              <span className="truncate">{d.preview_url.replace(/^https?:\/\//, "")}</span>
+                              <ExternalLink className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                            </a>
+                          ) : (
+                            <span className="text-xs text-zinc-600">—</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                {deployments.length === 0 && (
+                  <div className="p-4">
+                    <EmptyState
+                      icon={<Rocket className="h-5 w-5" />}
+                      title="No deployments yet"
+                      description="Trigger a deployment to ship this project to Cloudflare Workers or Pages."
+                      action={
+                        <Link href="/deployments" className="inline-flex items-center rounded-lg bg-red-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-red-500">
+                          Go to Deployments
+                        </Link>
+                      }
+                    />
+                  </div>
+                )}
+              </div>
+              <div className="mt-auto flex items-center gap-2 border-t border-white/[0.06] px-5 py-3 text-xs text-zinc-500">
+                <Clock className="h-3.5 w-3.5" />
+                Showing latest {recent.length} of {deployments.length} deployments
+              </div>
             </div>
+          )}
+        </div>
 
-            <div className="rounded-xl border border-white/10 bg-[#0d0d10] p-5">
-              <div className="flex items-center justify-between text-xs text-zinc-400">
-                <span>R2 Storage Used</span>
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-red-600 text-white"><HardDrive className="h-4 w-4" /></span>
-              </div>
-              <p className="mt-3 font-mono text-2xl font-bold text-white">
-                {formatBytes(totalR2Bytes)}
-              </p>
-              <p className="mt-1 text-xs text-zinc-500">
-                Across {buckets.length} R2 bucket(s) · $0 egress
-              </p>
+        <div className="lg:col-span-4">
+          <div className="h-full rounded-xl border border-white/[0.08] bg-gradient-to-b from-[#101014] to-[#0b0b0e] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-white">System Health</h2>
+              <Link href="/upgrades" className="inline-flex items-center gap-1 text-sm font-medium text-red-500 hover:text-red-400">
+                View status page <ChevronRight className="h-4 w-4" />
+              </Link>
             </div>
-
-            <div className="rounded-xl border border-white/10 bg-[#0d0d10] p-5">
-              <div className="flex items-center justify-between text-xs text-zinc-400">
-                <span>Platform Version</span>
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-red-600 text-white"><ArrowUpCircle className="h-4 w-4" /></span>
-              </div>
-              <p className="mt-3 font-mono text-2xl font-bold text-white">
-                v{activeProject?.platform_version || "2.4.0"}
-              </p>
-              <p className="mt-1 text-xs text-red-400">Upgrade 2.5.0 available</p>
+            <div className="mt-4 space-y-3">
+              <HealthRow
+                icon={Globe}
+                title="Edge Network"
+                subtitle={edgeOk ? (demoMode ? "Demo Mode · edge reachable" : "All regions operational · " + apiBackend) : "Control plane unreachable"}
+                pct={edgeOk ? depPct : 0}
+                healthy={edgeOk && depsFailed === 0}
+              />
+              <HealthRow
+                icon={Database}
+                title="Databases"
+                subtitle={dbPct === 100 ? "All systems operational" : runningDbs + " of " + databases.length + " running"}
+                pct={dbPct}
+                healthy={dbPct === 100}
+              />
+              <HealthRow
+                icon={HardDrive}
+                title="Storage (R2)"
+                subtitle={buckets.length + " bucket" + (buckets.length === 1 ? "" : "s") + " · All systems operational"}
+                pct={100}
+                healthy
+              />
             </div>
-          </>
-        )}
+          </div>
+        </div>
       </div>
 
-      {/* Quick Actions */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {/* Below the fold: quick actions, Getting Started checklist (hidden by default), usage summary */}
+      <div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-2 lg:grid-cols-4">
         {[
           { href: "/deployments", title: "Trigger Deployment", desc: "Ship to Workers or Pages", icon: Rocket },
           { href: "/databases", title: "Provision Postgres 17", desc: "Spin up or branch a DB", icon: Database },
@@ -173,89 +448,11 @@ export default function OverviewPage() {
         })}
       </div>
 
-      {/* Recent Deployments + System Health */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="lg:col-span-2">
-          {loading ? (
-            <SkeletonTable rows={3} />
-          ) : (
-            <div className="overflow-hidden rounded-xl border border-white/10 bg-[#0d0d10]">
-              <div className="flex items-center justify-between border-b border-[#27272a] px-5 py-3.5">
-                <h2 className="text-sm font-semibold text-zinc-100">Recent Deployments</h2>
-                <Link href="/deployments" className="text-xs font-medium text-red-500 hover:text-red-400 hover:underline">
-                  View all
-                </Link>
-              </div>
-              <div className="divide-y divide-[#27272a]">
-                {deployments.slice(0, 4).map((d) => (
-                  <div key={d.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs font-medium text-zinc-100">{d.branch}</span>
-                        <span className="font-mono text-[11px] text-zinc-500">@{d.commit_sha}</span>
-                        <span className="rounded border border-[#27272a] bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-                          {d.target}
-                        </span>
-                      </div>
-                      <p className="mt-1 truncate text-xs text-zinc-400">{d.commit_message}</p>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <a
-                        href={d.preview_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 font-mono text-[11px] text-sky-400 hover:underline"
-                      >
-                        Preview <ExternalLink className="h-3 w-3" />
-                      </a>
-                      <StatusPill status={d.status} />
-                    </div>
-                  </div>
-                ))}
-                {deployments.length === 0 && (
-                  <div className="p-4">
-                    <EmptyState
-                      icon={<Rocket className="h-5 w-5" />}
-                      title="No deployments yet"
-                      description="Trigger a deployment to ship this project to Cloudflare Workers or Pages."
-                      action={
-                        <Link href="/deployments" className="inline-flex items-center rounded-lg bg-red-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-red-500">
-                          Go to Deployments
-                        </Link>
-                      }
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="rounded-xl border border-white/10 bg-[#0d0d10] p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-zinc-100">System Health</h2>
-            <ShieldCheck className="h-4 w-4 text-red-400" />
-          </div>
-          <div className="mt-4 space-y-3 text-xs">
-            {[
-              { name: "Control Plane API", detail: demoMode ? "Demo Mode Fallback" : "Live (" + apiBackend + ")" },
-              { name: "Cloudflare Edge Workers", detail: "310 PoPs · Operational" },
-              { name: "Cloudflare R2 S3 Adapter", detail: "Zero-Egress · Ready" },
-              { name: "Postgres 17 Pooler", detail: "PgBouncer · Healthy" },
-              { name: "Upgrade Engine", detail: "Staged Pipeline · Idle" },
-            ].map((item) => (
-              <div key={item.name} className="flex items-center justify-between rounded-lg border border-[#27272a] bg-zinc-950/60 px-3 py-2.5">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                  <span className="font-medium text-zinc-200">{item.name}</span>
-                </div>
-                <span className="font-mono text-[11px] text-zinc-400">{item.detail}</span>
-              </div>
-            ))}
-          </div>
-        </div>
+      <div id="quickstart" className="scroll-mt-24">
+        <OnboardingChecklist />
       </div>
-    {activeProject && <UsageSummaryCard projectId={activeProject.id} orgId={activeOrg?.id} />}
+
+      {activeProject && <UsageSummaryCard projectId={activeProject.id} orgId={activeOrg?.id} />}
     </div>
   );
 }

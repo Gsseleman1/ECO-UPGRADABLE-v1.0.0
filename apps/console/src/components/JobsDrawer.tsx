@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useState } from "react";
-import { ListChecks, X } from "lucide-react";
+import { Bell, ListChecks, X } from "lucide-react";
 import type { Job, ProjectJobsResponse } from "@eco/shared-types";
 import { apiClient } from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
@@ -16,7 +16,7 @@ function fmt(iso?: string) {
 }
 
 /** Topbar button + slide-over drawer showing live eco.jobs.* background jobs for the active project. */
-export function JobsDrawerButton() {
+export function JobsDrawerButton({ variant = "default" }: { variant?: "default" | "bell" } = {}) {
   const { activeProject } = useConsole();
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<ProjectJobsResponse | null>(null);
@@ -36,13 +36,20 @@ export function JobsDrawerButton() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="inline-flex items-center gap-1.5 rounded-md border border-[#27272a] bg-[#111113] px-2.5 py-1.5 text-xs text-zinc-200 hover:border-zinc-600"
+        className={
+          variant === "bell"
+            ? "relative inline-flex h-10 w-10 items-center justify-center rounded-lg text-zinc-300 transition hover:bg-white/[0.05] hover:text-white"
+            : "inline-flex items-center gap-1.5 rounded-md border border-[#27272a] bg-[#111113] px-2.5 py-1.5 text-xs text-zinc-200 hover:border-zinc-600"
+        }
         aria-label="Open background jobs"
       >
-        <ListChecks className="h-3.5 w-3.5 text-sky-300" />
-        <span className="hidden sm:inline">Jobs</span>
-        {activeCount > 0 && (
+        {variant === "bell" ? <Bell className="h-5 w-5" /> : <ListChecks className="h-3.5 w-3.5 text-sky-300" />}
+        {variant !== "bell" && <span className="hidden sm:inline">Jobs</span>}
+        {activeCount > 0 && variant !== "bell" && (
           <span className="rounded-full bg-sky-500/20 px-1.5 font-mono text-[10px] text-sky-300">{activeCount}</span>
+        )}
+        {activeCount > 0 && variant === "bell" && (
+          <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-red-500 ring-2 ring-[#09090b]" aria-label={activeCount + " active jobs"} />
         )}
       </button>
 
