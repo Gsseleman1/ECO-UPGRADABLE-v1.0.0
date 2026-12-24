@@ -10,3 +10,4 @@ coverage/
 .env.local
 services/control-plane/bin/
 services/control-plane/control-plane
+.neon

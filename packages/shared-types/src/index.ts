@@ -15,6 +15,11 @@ export interface User {
   name: string;
   avatar_url?: string;
   created_at: string;
+  /** Milestone 1: true when the account has a bcrypt password set. */
+  has_password?: boolean;
+  /** Milestone 1: true once the user confirmed their email address. */
+  email_verified?: boolean;
+  email_verified_at?: string | null;
 }
 
 export interface OrgMembership {
@@ -1147,4 +1152,46 @@ export interface ObservabilityOrgPruneResponse {
   metric_cutoff: string;
   pruned_at: string;
   policy: ObservabilityRetentionPolicy;
+}
+
+// ---------- Milestone 1: real sign-up, email verification & password reset ----------
+export interface SignupRequest {
+  email: string;
+  name: string;
+  password: string;
+  org_name?: string;
+}
+
+export interface SignupResponse extends AuthSessionResponse {
+  org: Organization;
+  project: Project;
+  verification_sent: boolean;
+  /** Only present when the API runs without RESEND_API_KEY (dev log mailer). */
+  verification_preview_token?: string;
+}
+
+export interface VerifyEmailResponse {
+  verified: boolean;
+  already_verified?: boolean;
+  user: User;
+}
+
+export interface ResendVerificationResponse {
+  verification_sent: boolean;
+  already_verified: boolean;
+  delivery_error?: string;
+  verification_preview_token?: string;
+}
+
+export interface ForgotPasswordResponse {
+  ok: boolean;
+  message: string;
+  /** Only present in dev log-mailer mode and only when the account exists. */
+  reset_preview_token?: string;
+}
+
+export interface ResetPasswordResponse {
+  ok: boolean;
+  password_reset: boolean;
+  sessions_revoked: boolean;
 }

@@ -74,16 +74,16 @@ func (s *PostgresStore) FindOrCreateUser(ctx context.Context, email, name string
 
 func (s *PostgresStore) GetUserByID(ctx context.Context, id string) (domain.User, error) {
 	var u domain.User
-	err := s.pool.QueryRow(ctx, `SELECT id, email, name, avatar_url, COALESCE(password_hash, ''), created_at FROM users WHERE id=$1`, id).
-		Scan(&u.ID, &u.Email, &u.Name, &u.AvatarURL, &u.PasswordHash, &u.CreatedAt)
+	err := s.pool.QueryRow(ctx, `SELECT id, email, name, avatar_url, COALESCE(password_hash, ''), created_at, email_verified, email_verified_at, sessions_valid_after FROM users WHERE id=$1`, id).
+		Scan(&u.ID, &u.Email, &u.Name, &u.AvatarURL, &u.PasswordHash, &u.CreatedAt, &u.EmailVerified, &u.EmailVerifiedAt, &u.SessionsValidAfter)
 	u.HasPassword = u.PasswordHash != ""
 	return u, mapPGError(err)
 }
 
 func (s *PostgresStore) GetUserByEmail(ctx context.Context, email string) (domain.User, error) {
 	var u domain.User
-	err := s.pool.QueryRow(ctx, `SELECT id, email, name, avatar_url, COALESCE(password_hash, ''), created_at FROM users WHERE LOWER(email)=LOWER($1)`, email).
-		Scan(&u.ID, &u.Email, &u.Name, &u.AvatarURL, &u.PasswordHash, &u.CreatedAt)
+	err := s.pool.QueryRow(ctx, `SELECT id, email, name, avatar_url, COALESCE(password_hash, ''), created_at, email_verified, email_verified_at, sessions_valid_after FROM users WHERE LOWER(email)=LOWER($1)`, email).
+		Scan(&u.ID, &u.Email, &u.Name, &u.AvatarURL, &u.PasswordHash, &u.CreatedAt, &u.EmailVerified, &u.EmailVerifiedAt, &u.SessionsValidAfter)
 	u.HasPassword = u.PasswordHash != ""
 	return u, mapPGError(err)
 }

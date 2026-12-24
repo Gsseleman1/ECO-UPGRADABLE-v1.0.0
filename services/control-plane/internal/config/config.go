@@ -61,6 +61,13 @@ type Config struct {
 
 	// CloudflareWorkersSubdomain overrides the account's *.workers.dev subdomain (e.g. "popdeployhq").
 	CloudflareWorkersSubdomain string
+
+	// Milestone 1: real sign-up, passwords & email verification
+	AuthAllowDemoLogin    bool   // AUTH_ALLOW_DEMO_LOGIN (default true): passwordless login for accounts without a password
+	AuthAllowDemoLoginSet bool   // true when AUTH_ALLOW_DEMO_LOGIN was provided explicitly (zero-value Config keeps the default true)
+	ResendAPIKey          string // RESEND_API_KEY (optional): enables real email delivery via Resend
+	EmailFrom             string // EMAIL_FROM
+	ConsolePublicURL      string // CONSOLE_PUBLIC_URL: base URL for verification & reset links
 }
 
 func Load() Config {
@@ -107,6 +114,11 @@ func Load() Config {
 		LogRetentionDays:           getEnvInt("ECO_LOG_RETENTION_DAYS", 30),
 		MetricRetentionDays:        getEnvInt("ECO_METRIC_RETENTION_DAYS", 90),
 		ObservabilityAutoPrune:     getEnvBool("ECO_OBSERVABILITY_AUTO_PRUNE", true),
+		AuthAllowDemoLogin:         getEnvBool("AUTH_ALLOW_DEMO_LOGIN", true),
+		AuthAllowDemoLoginSet:      strings.TrimSpace(os.Getenv("AUTH_ALLOW_DEMO_LOGIN")) != "",
+		ResendAPIKey:               strings.TrimSpace(os.Getenv("RESEND_API_KEY")),
+		EmailFrom:                  getEnv("EMAIL_FROM", "PopDeploy <noreply@popdeploy.dev>"),
+		ConsolePublicURL:           strings.TrimRight(getEnv("CONSOLE_PUBLIC_URL", "http://localhost:3000"), "/"),
 	}
 }
 
@@ -151,4 +163,14 @@ func NormalizeWorkersSubdomain(v string) string {
 	v = strings.Trim(v, "/.")
 	v = strings.TrimSuffix(v, ".workers.dev")
 	return strings.Trim(v, "/.")
+}
+
+// DemoLoginAllowed reports whether passwordless login is allowed for accounts without a password.
+// Defaults to true unless AUTH_ALLOW_DEMO_LOGIN was explicitly set to a false value, so Config
+// literals built by existing tests keep the historical passwordless login behavior.
+func (c Config) DemoLoginAllowed() bool {
+	if !c.AuthAllowDemoLoginSet && !c.AuthAllowDemoLogin {
+		return true
+	}
+	return c.AuthAllowDemoLogin
 }

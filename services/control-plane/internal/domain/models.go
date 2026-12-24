@@ -42,6 +42,28 @@ type User struct {
 	PasswordHash string    `json:"-"`
 	HasPassword  bool      `json:"has_password"`
 	CreatedAt    time.Time `json:"created_at"`
+
+	// Milestone 1: real sign-up & email verification
+	EmailVerified      bool       `json:"email_verified"`
+	EmailVerifiedAt    *time.Time `json:"email_verified_at,omitempty"`
+	SessionsValidAfter *time.Time `json:"-"`
+}
+
+// Auth token purposes.
+const (
+	AuthTokenEmailVerify   = "email_verify"
+	AuthTokenPasswordReset = "password_reset"
+)
+
+// AuthToken is a single-use, SHA-256 hashed email verification or password reset token.
+type AuthToken struct {
+	ID        string     `json:"id"`
+	UserID    string     `json:"user_id"`
+	TokenHash string     `json:"-"`
+	Purpose   string     `json:"purpose"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	UsedAt    *time.Time `json:"used_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
 }
 
 type Organization struct {

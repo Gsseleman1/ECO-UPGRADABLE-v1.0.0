@@ -186,4 +186,12 @@ type Store interface {
 	ListObservabilityRetentionPolicies(ctx context.Context) ([]domain.ObservabilityRetentionPolicy, error)
 	PruneObservabilityLogsForOrg(ctx context.Context, orgID string, cutoff time.Time) (int64, error)
 	PruneObservabilityMetricRollups(ctx context.Context, cutoff time.Time) (int64, error)
+
+	// Milestone 1: real sign-up, email verification & password reset
+	CreateAuthToken(ctx context.Context, tok domain.AuthToken) (domain.AuthToken, error)
+	GetAuthTokenByHash(ctx context.Context, tokenHash, purpose string) (domain.AuthToken, error)
+	MarkAuthTokenUsed(ctx context.Context, tokenID string, usedAt time.Time) error
+	InvalidateAuthTokens(ctx context.Context, userID, purpose string, usedAt time.Time) error
+	MarkUserEmailVerified(ctx context.Context, userID string, verifiedAt time.Time) (domain.User, error)
+	RevokeUserSessions(ctx context.Context, userID string, validAfter time.Time) error
 }

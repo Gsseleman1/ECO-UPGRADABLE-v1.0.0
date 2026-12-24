@@ -68,6 +68,9 @@ type MemoryStore struct {
 
 	// Production Batch 2 (v1.0.0)
 	obsRetentionPolicies map[string]domain.ObservabilityRetentionPolicy
+
+	// Milestone 1: real auth tokens (token ID -> token)
+	authTokens map[string]domain.AuthToken
 }
 
 type memberEntry struct {
@@ -106,6 +109,7 @@ func NewMemoryStore() *MemoryStore {
 		obsRollups:           make(map[string]domain.ObservabilityMetricRollup),
 		paymentWebhookEvents: make(map[string]domain.PaymentWebhookEvent),
 		obsRetentionPolicies: make(map[string]domain.ObservabilityRetentionPolicy),
+		authTokens:           make(map[string]domain.AuthToken),
 	}
 	s.seedDemoData()
 	return s
@@ -136,10 +140,10 @@ func (s *MemoryStore) seedDemoData() {
 	earlier := now.Add(-48 * time.Hour)
 
 	users := []domain.User{
-		{ID: "usr_owner_01", Email: "gidion@acmecloud.dev", Name: "Gidion Seleman", CreatedAt: earlier},
-		{ID: "usr_admin_02", Email: "amara@acmecloud.dev", Name: "Amara Okafor", CreatedAt: earlier},
-		{ID: "usr_dev_03", Email: "dev@acmecloud.dev", Name: "Kofi Mensah", CreatedAt: earlier},
-		{ID: "usr_view_04", Email: "auditor@acmecloud.dev", Name: "Neema Hassan", CreatedAt: earlier},
+		{ID: "usr_owner_01", Email: "gidion@acmecloud.dev", Name: "Gidion Seleman", EmailVerified: true, CreatedAt: earlier},
+		{ID: "usr_admin_02", Email: "amara@acmecloud.dev", Name: "Amara Okafor", EmailVerified: true, CreatedAt: earlier},
+		{ID: "usr_dev_03", Email: "dev@acmecloud.dev", Name: "Kofi Mensah", EmailVerified: true, CreatedAt: earlier},
+		{ID: "usr_view_04", Email: "auditor@acmecloud.dev", Name: "Neema Hassan", EmailVerified: true, CreatedAt: earlier},
 	}
 	for _, u := range users {
 		s.users[u.ID] = u

@@ -25,6 +25,7 @@ import {
 import type { OrgRole } from "@eco/shared-types";
 import { apiClient } from "@/lib/api";
 import { useConsole } from "./ConsoleProvider";
+import { EmailVerificationBanner } from "./EmailVerificationBanner";
 import { JobsDrawerButton } from "./JobsDrawer";
 
 const NAV_ITEMS = [
@@ -503,6 +504,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </div>
 
+        <EmailVerificationBanner />
         {sessionExpired && (
           <div className="flex items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-500/10 px-5 py-2 text-xs text-amber-200">
             <span>Your session expired or is no longer valid. Please sign in again.</span>

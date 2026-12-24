@@ -36,7 +36,11 @@ interface ConsoleContextValue {
   signedIn: boolean;
   sessionExpired: boolean;
   memberships: OrgMembership[];
-  signIn: (email: string, name: string | undefined, opts: { demo: boolean; mfaCode?: string }) => Promise<void>;
+  signIn: (email: string, name: string | undefined, opts: { demo: boolean; mfaCode?: string; password?: string }) => Promise<void>;
+  /** Milestone 1: adopt a session token returned by /auth/signup (or another auth flow). */
+  adoptSession: (token: string, user: User) => Promise<void>;
+  /** Milestone 1: reload the current user from /auth/me (e.g. after email verification). */
+  refreshUser: () => Promise<void>;
   signOut: () => void;
   continueAsDemo: (role?: OrgRole) => Promise<void>;
 }
@@ -195,14 +199,16 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
   }, [notify]);
 
   const signIn = useCallback(
-    async (email: string, name: string | undefined, opts: { demo: boolean; mfaCode?: string }) => {
+    async (email: string, name: string | undefined, opts: { demo: boolean; mfaCode?: string; password?: string }) => {
       const useDemo = opts.demo || !apiOnline;
       apiClient.setMode(useDemo);
       apiClient.setToken("");
       const session = await apiClient.login(
         email.trim(),
         name?.trim() || undefined,
-        opts.mfaCode ? { mfa_code: opts.mfaCode.trim() } : undefined
+        opts.mfaCode || opts.password
+          ? { ...(opts.mfaCode ? { mfa_code: opts.mfaCode.trim() } : {}), ...(opts.password ? { password: opts.password } : {}) }
+          : undefined
       );
       storeSession(session.token, session.user, useDemo);
       apiClient.setToken(session.token);
@@ -233,6 +239,28 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     },
     [apiOnline, notify]
   );
+
+  const adoptSession = useCallback(
+    async (token: string, user: User) => {
+      apiClient.setMode(false);
+      storeSession(token, user, false);
+      apiClient.setToken(token);
+      await hydrateStoredSession(token, false);
+      setDemoMode(false);
+      setSessionExpired(false);
+      notify("Welcome to PopDeploy", "success", user.email);
+    },
+    [hydrateStoredSession, notify]
+  );
+
+  const refreshUser = useCallback(async () => {
+    try {
+      const me = await apiClient.me();
+      if (me?.user) setUser(me.user);
+    } catch {
+      // ignore; the unauthorized handler deals with expired sessions
+    }
+  }, []);
 
   const continueAsDemo = useCallback(
     async (role: OrgRole = "owner") => {
@@ -323,6 +351,8 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
         signIn,
         signOut,
         continueAsDemo,
+        adoptSession,
+        refreshUser,
       }}
     >
       {children}

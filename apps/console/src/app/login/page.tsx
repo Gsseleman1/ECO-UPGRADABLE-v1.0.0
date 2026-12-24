@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Zap, FlaskConical, KeyRound, Loader2, ShieldCheck } from "lucide-react";
+import { ArrowRight, Zap, FlaskConical, KeyRound, Loader2, ShieldCheck, Mail, UserPlus, CheckCircle2 } from "lucide-react";
 import type { OrgRole } from "@eco/shared-types";
 import { useConsole } from "@/components/ConsoleProvider";
 import { DEMO_USERS } from "@/lib/demo-data";
-import { ApiClientError } from "@/lib/api";
+import { ApiClientError, apiClient } from "@/lib/api";
 
 const PERSONAS: { role: OrgRole; label: string; hint: string }[] = [
   { role: "owner", label: "Owner", hint: "Full control incl. org deletion" },
@@ -15,21 +16,70 @@ const PERSONAS: { role: OrgRole; label: string; hint: string }[] = [
   { role: "viewer", label: "Viewer", hint: "Read-only access" },
 ];
 
+type View = "signin" | "signup" | "forgot" | "reset";
+
+const inputCls =
+  "w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-red-500 focus:outline-none";
+const primaryBtn =
+  "flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-red-500 disabled:opacity-60";
+
+function errMsg(err: unknown, fallback: string): string {
+  return err instanceof ApiClientError ? err.message : err instanceof Error ? err.message : fallback;
+}
+
 export default function LoginPage() {
   const router = useRouter();
-  const { apiOnline, demoMode, signedIn, sessionExpired, signIn, continueAsDemo, ready } = useConsole();
+  const { apiOnline, demoMode, signedIn, sessionExpired, signIn, continueAsDemo, adoptSession, ready } = useConsole();
+  const [view, setView] = useState<View>("signin");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
+  const [password, setPassword] = useState("");
   const [mfaRequired, setMfaRequired] = useState(false);
   const [mfaCode, setMfaCode] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Sign-up fields
+  const [suName, setSuName] = useState("");
+  const [suEmail, setSuEmail] = useState("");
+  const [suPassword, setSuPassword] = useState("");
+  const [suOrg, setSuOrg] = useState("");
+
+  // Forgot / reset fields
+  const [fpEmail, setFpEmail] = useState("");
+  const [resetToken, setResetToken] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [devResetToken, setDevResetToken] = useState<string | null>(null);
 
   useEffect(() => {
     if (ready && signedIn && !sessionExpired) {
       // already signed in; keep the form usable but hint
     }
   }, [ready, signedIn, sessionExpired]);
+
+  // Handle email links: /login?reset_token=... and /login?verify_token=...
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const rt = params.get("reset_token");
+    const vt = params.get("verify_token");
+    if (rt) {
+      setResetToken(rt);
+      setView("reset");
+    } else if (vt) {
+      router.replace("/verify-email?verify_token=" + encodeURIComponent(vt));
+    } else if (params.get("mode") === "signup") {
+      setView("signup");
+    }
+  }, [router]);
+
+  const switchView = (v: View) => {
+    setView(v);
+    setError(null);
+    setNotice(null);
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -40,7 +90,11 @@ export default function LoginPage() {
     setBusy("form");
     setError(null);
     try {
-      await signIn(email, name, { demo: !apiOnline, mfaCode: mfaRequired ? mfaCode : undefined });
+      await signIn(email, name, {
+        demo: !apiOnline,
+        mfaCode: mfaRequired ? mfaCode : undefined,
+        password: password || undefined,
+      });
       router.push("/");
     } catch (err) {
       if (err instanceof ApiClientError && err.code === "mfa_required") {
@@ -48,9 +102,87 @@ export default function LoginPage() {
         setError("Enter your 6-digit authenticator TOTP code or a one-time recovery code.");
       } else if (err instanceof ApiClientError && err.code === "sso_enforced") {
         setError("SSO is enforced for this email domain. Please sign in through your organization's identity provider.");
+      } else if (err instanceof ApiClientError && err.code === "password_required") {
+        setError("This account has no password yet. Use “Forgot password?” to set one.");
+      } else if (err instanceof ApiClientError && err.code === "invalid_credentials") {
+        setError("Invalid email or password.");
       } else {
-        setError(err instanceof ApiClientError ? err.message : err instanceof Error ? err.message : "Sign in failed");
+        setError(errMsg(err, "Sign in failed"));
       }
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const submitSignup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!suName.trim()) return setError("Enter your full name.");
+    if (!suEmail.includes("@")) return setError("Enter a valid email address.");
+    if (suPassword.length < 8) return setError("Password must be at least 8 characters.");
+    if (!apiOnline) return setError("The PopDeploy API is offline, so new accounts cannot be created right now. Use Demo Mode instead.");
+    setBusy("signup");
+    setError(null);
+    try {
+      apiClient.setMode(false);
+      const res = await apiClient.signup({
+        email: suEmail.trim(),
+        name: suName.trim(),
+        password: suPassword,
+        org_name: suOrg.trim() || undefined,
+      });
+      if (res.verification_preview_token && typeof window !== "undefined") {
+        try {
+          window.sessionStorage.setItem("popdeploy_verify_preview", res.verification_preview_token);
+        } catch {
+          // ignore storage failures
+        }
+      }
+      await adoptSession(res.token, res.user);
+      router.push("/");
+    } catch (err) {
+      if (err instanceof ApiClientError && err.status === 409) {
+        setError("An account with this email already exists. Sign in instead.");
+      } else {
+        setError(errMsg(err, "Could not create account"));
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const submitForgot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fpEmail.includes("@")) return setError("Enter a valid email address.");
+    setBusy("forgot");
+    setError(null);
+    try {
+      const res = await apiClient.forgotPassword(fpEmail.trim());
+      setNotice(res.message || "If an account exists for that email, a password reset link has been sent.");
+      setDevResetToken(res.reset_preview_token || null);
+    } catch (err) {
+      setError(errMsg(err, "Could not request password reset"));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const submitReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetToken.trim()) return setError("Paste the reset token from your email link.");
+    if (newPassword.length < 8) return setError("Password must be at least 8 characters.");
+    if (newPassword !== confirmPassword) return setError("Passwords do not match.");
+    setBusy("reset");
+    setError(null);
+    try {
+      await apiClient.resetPassword(resetToken.trim(), newPassword);
+      setNotice("Your password has been reset. Sign in with your new password.");
+      setPassword("");
+      setView("signin");
+      if (typeof window !== "undefined" && window.location.search) {
+        window.history.replaceState(null, "", "/login");
+      }
+    } catch (err) {
+      setError(errMsg(err, "Could not reset password"));
     } finally {
       setBusy(null);
     }
@@ -90,6 +222,26 @@ export default function LoginPage() {
     }
   };
 
+  const demoAccount = async () => {
+    if (!email.includes("@")) {
+      await persona("owner");
+      return;
+    }
+    setBusy("demoacct");
+    setError(null);
+    try {
+      await signIn(email, name, { demo: !apiOnline, mfaCode: mfaRequired ? mfaCode : undefined });
+      router.push("/");
+    } catch (err) {
+      setError(errMsg(err, "Demo sign in failed"));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const heading =
+    view === "signup" ? "Create your PopDeploy account" : view === "forgot" || view === "reset" ? "Reset your password" : "Sign in to PopDeploy";
+
   return (
     <div className="mx-auto flex min-h-[70vh] w-full max-w-md flex-col justify-center">
       <div className="mb-6 flex items-center gap-3">
@@ -97,7 +249,7 @@ export default function LoginPage() {
           <Zap className="h-5 w-5 fill-white text-white" />
         </div>
         <div>
-          <h1 className="text-lg font-bold tracking-tight text-white">Sign in to PopDeploy</h1>
+          <h1 className="text-lg font-bold tracking-tight text-white">{heading}</h1>
           <p className="text-xs text-zinc-500">Cloudflare-first unified cloud console</p>
         </div>
       </div>
@@ -121,96 +273,304 @@ export default function LoginPage() {
           </span>
         </div>
 
-        <form onSubmit={submit} className="space-y-3">
-          <label className="block">
-            <span className="mb-1 block text-xs font-medium text-zinc-300">Email</span>
-            <input
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@acmecloud.dev"
-              className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 font-mono text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-red-500 focus:outline-none"
-            />
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-xs font-medium text-zinc-300">
-              Display name <span className="text-zinc-600">(optional)</span>
-            </span>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Your name"
-              className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-red-500 focus:outline-none"
-            />
-          </label>
-          {mfaRequired && (
-            <label className="block rounded-lg border border-red-500/30 bg-red-500/5 p-3">
-              <span className="mb-1 block text-xs font-medium text-red-300">
-                Two-Factor Authentication Code (TOTP or recovery code)
-              </span>
+        {(view === "signin" || view === "signup") && (
+          <div role="tablist" aria-label="Authentication" className="mb-4 grid grid-cols-2 gap-1 rounded-lg border border-[#27272a] bg-[#09090b] p-1">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === "signin"}
+              onClick={() => switchView("signin")}
+              className={"rounded-md px-3 py-1.5 text-xs font-semibold transition " + (view === "signin" ? "bg-red-600 text-white" : "text-zinc-400 hover:text-white")}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === "signup"}
+              onClick={() => switchView("signup")}
+              className={"rounded-md px-3 py-1.5 text-xs font-semibold transition " + (view === "signup" ? "bg-red-600 text-white" : "text-zinc-400 hover:text-white")}
+            >
+              Create Account
+            </button>
+          </div>
+        )}
+
+        {notice && (
+          <p className="mb-3 flex items-start gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{notice}</span>
+          </p>
+        )}
+
+        {view === "signin" && (
+          <form onSubmit={submit} className="space-y-3">
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-zinc-300">Email</span>
               <input
-                type="text"
-                autoComplete="one-time-code"
-                value={mfaCode}
-                onChange={(e) => setMfaCode(e.target.value)}
-                placeholder="123456 or XXXX-XXXX"
-                className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 font-mono text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-red-500 focus:outline-none"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@acmecloud.dev"
+                className={inputCls + " font-mono"}
               />
             </label>
-          )}
-          {error && <p className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{error}</p>}
-          <button
-            type="submit"
-            disabled={busy !== null}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-red-500 disabled:opacity-60"
-          >
-            {busy === "form" ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
-            Sign in
-            <ArrowRight className="h-4 w-4" />
-          </button>
-        </form>
+            <label className="block">
+              <span className="mb-1 flex items-center justify-between text-xs font-medium text-zinc-300">
+                <span>
+                  Password <span className="text-zinc-600">(leave empty for demo accounts)</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFpEmail(email);
+                    switchView("forgot");
+                  }}
+                  className="text-[11px] font-medium text-red-400 hover:text-red-300"
+                >
+                  Forgot password?
+                </button>
+              </span>
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className={inputCls}
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-zinc-300">
+                Display name <span className="text-zinc-600">(optional)</span>
+              </span>
+              <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" className={inputCls} />
+            </label>
+            {mfaRequired && (
+              <label className="block rounded-lg border border-red-500/30 bg-red-500/5 p-3">
+                <span className="mb-1 block text-xs font-medium text-red-300">
+                  Two-Factor Authentication Code (TOTP or recovery code)
+                </span>
+                <input
+                  type="text"
+                  autoComplete="one-time-code"
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                  placeholder="123456 or XXXX-XXXX"
+                  className={inputCls + " font-mono"}
+                />
+              </label>
+            )}
+            {error && <p className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{error}</p>}
+            <button type="submit" disabled={busy !== null} className={primaryBtn}>
+              {busy === "form" ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
+              Sign in
+              <ArrowRight className="h-4 w-4" />
+            </button>
+            {!password && (
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={demoAccount}
+                className="flex w-full items-center justify-center gap-1.5 text-[11px] font-medium text-zinc-500 transition hover:text-zinc-200 disabled:opacity-60"
+              >
+                {busy === "demoacct" ? <Loader2 className="h-3 w-3 animate-spin" /> : <ShieldCheck className="h-3 w-3" />}
+                Continue with Demo Account
+              </button>
+            )}
+          </form>
+        )}
 
-        <div className="my-5 flex items-center gap-3 text-[10px] uppercase tracking-wider text-zinc-600">
-          <span className="h-px flex-1 bg-[#27272a]" />
-          Demo personas
-          <span className="h-px flex-1 bg-[#27272a]" />
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          {PERSONAS.map((p) => (
+        {view === "signup" && (
+          <form onSubmit={submitSignup} className="space-y-3">
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-zinc-300">Full name</span>
+              <input type="text" autoComplete="name" value={suName} onChange={(e) => setSuName(e.target.value)} placeholder="Asha Mwinyi" className={inputCls} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-zinc-300">Email</span>
+              <input
+                type="email"
+                autoComplete="email"
+                value={suEmail}
+                onChange={(e) => setSuEmail(e.target.value)}
+                placeholder="you@company.com"
+                className={inputCls + " font-mono"}
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-zinc-300">
+                Password <span className="text-zinc-600">(min. 8 characters)</span>
+              </span>
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={suPassword}
+                onChange={(e) => setSuPassword(e.target.value)}
+                placeholder="••••••••"
+                className={inputCls}
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-zinc-300">
+                Workspace name <span className="text-zinc-600">(optional)</span>
+              </span>
+              <input type="text" value={suOrg} onChange={(e) => setSuOrg(e.target.value)} placeholder="Defaults to “Your Name's Workspace”" className={inputCls} />
+            </label>
+            {error && <p className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{error}</p>}
+            <button type="submit" disabled={busy !== null} className={primaryBtn}>
+              {busy === "signup" ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
+              Create account
+              <ArrowRight className="h-4 w-4" />
+            </button>
+            <p className="text-center text-[10px] text-zinc-600">
+              We&apos;ll create your workspace and a starter project, and email you a verification link.
+            </p>
+          </form>
+        )}
+
+        {view === "forgot" && (
+          <form onSubmit={submitForgot} className="space-y-3">
+            <p className="text-xs text-zinc-400">Enter your account email and we&apos;ll send you a link to reset your password.</p>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-zinc-300">Email</span>
+              <input
+                type="email"
+                autoComplete="email"
+                value={fpEmail}
+                onChange={(e) => setFpEmail(e.target.value)}
+                placeholder="you@company.com"
+                className={inputCls + " font-mono"}
+              />
+            </label>
+            {error && <p className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{error}</p>}
+            <button type="submit" disabled={busy !== null} className={primaryBtn}>
+              {busy === "forgot" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
+              Send reset link
+            </button>
+            {devResetToken && (
+              <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                Dev mode (no email provider configured):{" "}
+                <button
+                  type="button"
+                  className="font-semibold underline"
+                  onClick={() => {
+                    setResetToken(devResetToken);
+                    switchView("reset");
+                  }}
+                >
+                  continue to reset password
+                </button>
+              </div>
+            )}
+            <div className="flex items-center justify-between text-[11px]">
+              <button type="button" onClick={() => switchView("signin")} className="text-zinc-500 hover:text-white">
+                ← Back to sign in
+              </button>
+              <button type="button" onClick={() => switchView("reset")} className="text-red-400 hover:text-red-300">
+                I have a reset token
+              </button>
+            </div>
+          </form>
+        )}
+
+        {view === "reset" && (
+          <form onSubmit={submitReset} className="space-y-3">
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-zinc-300">Reset token</span>
+              <input
+                type="text"
+                value={resetToken}
+                onChange={(e) => setResetToken(e.target.value)}
+                placeholder="From your reset email link"
+                className={inputCls + " font-mono"}
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-zinc-300">New password</span>
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="At least 8 characters"
+                className={inputCls}
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-zinc-300">Confirm new password</span>
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Repeat new password"
+                className={inputCls}
+              />
+            </label>
+            {error && <p className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{error}</p>}
+            <button type="submit" disabled={busy !== null} className={primaryBtn}>
+              {busy === "reset" ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
+              Set new password
+            </button>
+            <button type="button" onClick={() => switchView("signin")} className="text-[11px] text-zinc-500 hover:text-white">
+              ← Back to sign in
+            </button>
+          </form>
+        )}
+
+        {view === "signin" && (
+          <>
+            <div className="my-5 flex items-center gap-3 text-[10px] uppercase tracking-wider text-zinc-600">
+              <span className="h-px flex-1 bg-[#27272a]" />
+              Demo personas
+              <span className="h-px flex-1 bg-[#27272a]" />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {PERSONAS.map((p) => (
+                <button
+                  key={p.role}
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => persona(p.role)}
+                  className="rounded-lg border border-[#27272a] bg-zinc-950/60 px-3 py-2 text-left transition hover:border-red-500/40 disabled:opacity-60"
+                >
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-100">
+                    {busy === p.role ? <Loader2 className="h-3 w-3 animate-spin" /> : <ShieldCheck className="h-3 w-3 text-red-400" />}
+                    {p.label}
+                  </span>
+                  <span className="block truncate font-mono text-[10px] text-zinc-500">{DEMO_USERS[p.role].email}</span>
+                  <span className="block text-[10px] text-zinc-600">{p.hint}</span>
+                </button>
+              ))}
+            </div>
+
             <button
-              key={p.role}
               type="button"
               disabled={busy !== null}
-              onClick={() => persona(p.role)}
-              className="rounded-lg border border-[#27272a] bg-zinc-950/60 px-3 py-2 text-left transition hover:border-red-500/40 disabled:opacity-60"
+              onClick={demo}
+              className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg border border-[#27272a] px-3 py-2 text-xs font-medium text-zinc-300 transition hover:border-amber-500/40 hover:text-amber-200 disabled:opacity-60"
             >
-              <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-100">
-                {busy === p.role ? <Loader2 className="h-3 w-3 animate-spin" /> : <ShieldCheck className="h-3 w-3 text-red-400" />}
-                {p.label}
-              </span>
-              <span className="block truncate font-mono text-[10px] text-zinc-500">{DEMO_USERS[p.role].email}</span>
-              <span className="block text-[10px] text-zinc-600">{p.hint}</span>
+              {busy === "demo" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FlaskConical className="h-3.5 w-3.5" />}
+              Continue in Demo Mode
             </button>
-          ))}
-        </div>
-
-        <button
-          type="button"
-          disabled={busy !== null}
-          onClick={demo}
-          className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg border border-[#27272a] px-3 py-2 text-xs font-medium text-zinc-300 transition hover:border-amber-500/40 hover:text-amber-200 disabled:opacity-60"
-        >
-          {busy === "demo" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FlaskConical className="h-3.5 w-3.5" />}
-          Continue in Demo Mode
-        </button>
+          </>
+        )}
         {!apiOnline && (
           <p className="mt-2 text-center text-[10px] text-zinc-600">
             The Go control plane is not reachable, so sign-in uses the in-browser demo dataset.
           </p>
         )}
         {demoMode && signedIn && <p className="mt-2 text-center text-[10px] text-zinc-600">Currently browsing in Demo Mode.</p>}
+        {signedIn && !sessionExpired && view === "signin" && (
+          <p className="mt-2 text-center text-[10px] text-zinc-600">
+            Already signed in ·{" "}
+            <Link href="/" className="text-red-400 hover:text-red-300">
+              go to console
+            </Link>
+          </p>
+        )}
       </div>
     </div>
   );

@@ -4,6 +4,12 @@ import type {
   UsageSummary,
   ApiErrorEnvelope,
   AuthSessionResponse,
+  SignupRequest,
+  SignupResponse,
+  VerifyEmailResponse,
+  ResendVerificationResponse,
+  ForgotPasswordResponse,
+  ResetPasswordResponse,
   DatabaseInstance,
   DatabaseTier,
   Deployment,
@@ -3043,6 +3049,53 @@ class EcoApiClient {
       body: JSON.stringify(input),
     });
   }
+
+  // ---------- Milestone 1: real sign-up, email verification & password reset ----------
+  async signup(input: SignupRequest): Promise<SignupResponse> {
+    if (this.demoMode) {
+      throw new ApiClientError(0, "demo_mode", "Creating an account requires the live PopDeploy API.");
+    }
+    const res = await this.request<SignupResponse>(
+      "/api/v1/auth/signup",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          email: input.email,
+          name: input.name,
+          password: input.password,
+          ...(input.org_name ? { org_name: input.org_name } : {}),
+        }),
+      },
+      0
+    );
+    this.token = res.token;
+    return res;
+  }
+
+  async verifyEmail(token: string): Promise<VerifyEmailResponse> {
+    if (this.demoMode) return { verified: true, user: readStoredUser() || DEMO_USERS.owner };
+    return this.request<VerifyEmailResponse>("/api/v1/auth/verify-email", { method: "POST", body: JSON.stringify({ token }) }, 0);
+  }
+
+  async resendVerification(): Promise<ResendVerificationResponse> {
+    if (this.demoMode) return { verification_sent: false, already_verified: true };
+    return this.request<ResendVerificationResponse>("/api/v1/auth/resend-verification", { method: "POST", body: JSON.stringify({}) }, 0);
+  }
+
+  async forgotPassword(email: string): Promise<ForgotPasswordResponse> {
+    if (this.demoMode) return { ok: true, message: "If an account exists for that email, a password reset link has been sent." };
+    return this.request<ForgotPasswordResponse>("/api/v1/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) }, 0);
+  }
+
+  async resetPassword(token: string, newPassword: string): Promise<ResetPasswordResponse> {
+    if (this.demoMode) throw new ApiClientError(0, "demo_mode", "Password reset requires the live PopDeploy API.");
+    return this.request<ResetPasswordResponse>(
+      "/api/v1/auth/reset-password",
+      { method: "POST", body: JSON.stringify({ token, new_password: newPassword }) },
+      0
+    );
+  }
+
 }
 
 export const apiClient = new EcoApiClient();

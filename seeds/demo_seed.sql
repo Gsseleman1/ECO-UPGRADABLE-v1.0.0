@@ -58,3 +58,7 @@ ON CONFLICT (version) DO NOTHING;
 INSERT INTO org_subscriptions (id, org_id, plan_id, status, billing_email) VALUES
   ('sub_acme_01', 'org_acme_01', 'enterprise', 'active', 'gidion@acmecloud.dev')
 ON CONFLICT (org_id) DO NOTHING;
+
+-- Milestone 1: seeded demo accounts are verified so they never see the unverified-email banner.
+UPDATE users SET email_verified = TRUE, email_verified_at = COALESCE(email_verified_at, NOW())
+WHERE id IN ('usr_owner_01', 'usr_admin_02', 'usr_dev_03', 'usr_view_04') AND email_verified = FALSE;

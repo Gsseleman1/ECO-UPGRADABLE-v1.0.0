@@ -31,7 +31,12 @@ Every route below was checked against the route registrations in
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | POST | `/api/v1/auth/register` | public | Create a password account (bcrypt; password ≥ 8 chars) |
-| POST | `/api/v1/auth/login` | public | Log in. Demo accounts (no password set) log in by email; password accounts must send `password` |
+| POST | `/api/v1/auth/login` | public | Log in. Demo accounts (no password set) log in by email; password accounts must send `password`. With `AUTH_ALLOW_DEMO_LOGIN=false`, accounts without a password get `401 password_required` and unknown emails are not auto-created (`401 invalid_credentials`) |
+| POST | `/api/v1/auth/signup` | public | Milestone 1: real sign-up `{email, name, password, org_name?}`. Creates the user (bcrypt), a default workspace (`<name>'s Workspace`), owner membership and starter project `My First App`; sends a 24h email-verification link. `201 {token, user, org, project, memberships, verification_sent, verification_preview_token?}`. `409 email_exists` on duplicate email. `verification_preview_token` is only returned when `RESEND_API_KEY` is unset (dev log mailer). |
+| POST | `/api/v1/auth/verify-email` | public | `{token}` marks the email verified (single-use, 24h). `400 invalid_or_expired_token` otherwise. |
+| POST | `/api/v1/auth/resend-verification` | authenticated | Issues a fresh verification token (older ones are invalidated) and resends the email. |
+| POST | `/api/v1/auth/forgot-password` | public | `{email}` always returns `200` (no email enumeration); sends a 1h reset link if the account exists (`reset_preview_token` only in dev log-mailer mode). |
+| POST | `/api/v1/auth/reset-password` | public | `{token, new_password}` sets a new bcrypt password, consumes the token and revokes previously issued session JWTs. |
 | GET | `/api/v1/auth/me` | authenticated | Current user and org memberships |
 | GET | `/api/v1/auth/tokens` | authenticated | List your PATs (hashes only) |
 | POST | `/api/v1/auth/tokens` | authenticated | Create a PAT; the plaintext `eco_pat_…` is returned once |
@@ -236,3 +241,6 @@ Unknown routes return `404` with code `route_not_found`.
 | `PUT` | `/api/v1/orgs/{orgId}/observability/retention` | `admin+` | Update per-org log/metric retention days & auto-prune schedule |
 | `POST` | `/api/v1/orgs/{orgId}/observability/prune` | `admin+` | Manually prune expired org logs & metric rollups |
 | `POST` | `/api/v1/observability/metrics/snapshot` | Admin+ (any org) | Flush and return the current hourly metrics rollup snapshot immediately. |
+
+
+`GET /api/v1/auth/me` returns `user.email_verified`, `user.email_verified_at` and `user.has_password` (Milestone 1).

@@ -75,6 +75,7 @@ func (g *Guard) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 		rawToken := strings.TrimSpace(authHeader[7:])
 		var userID string
 		var patScopes []string
+		var claimsIssuedAt int64
 		isPAT := false
 		if IsPAT(rawToken) {
 			tok, err := g.Store.GetAPITokenByHash(r.Context(), HashPAT(rawToken))
@@ -101,10 +102,15 @@ func (g *Guard) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 			userID = claims.Sub
+			claimsIssuedAt = claims.Iat
 		}
 		user, err := g.Store.GetUserByID(r.Context(), userID)
 		if err != nil {
 			httputil.WriteError(w, r, http.StatusUnauthorized, "user_not_found", "authenticated user no longer exists", nil)
+			return
+		}
+		if !isPAT && user.SessionsValidAfter != nil && claimsIssuedAt > 0 && claimsIssuedAt < user.SessionsValidAfter.Unix() {
+			httputil.WriteError(w, r, http.StatusUnauthorized, "session_revoked", "session was revoked; please sign in again", nil)
 			return
 		}
 		ctx := context.WithValue(r.Context(), userCtxKey, user)

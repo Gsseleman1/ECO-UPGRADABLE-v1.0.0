@@ -2,6 +2,7 @@ package identity
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -15,6 +16,12 @@ type Handler struct {
 	Store  store.Store
 	Signer *TokenSigner
 	Cipher SecretCipher
+
+	// Milestone 1: real sign-up, passwords & email verification
+	Mailer           Mailer
+	AllowDemoLogin   bool
+	ConsolePublicURL string
+	Logger           *slog.Logger
 }
 
 type loginRequest struct {
@@ -65,6 +72,10 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	var user domain.User
 	existing, lookupErr := h.Store.GetUserByEmail(r.Context(), email)
 	if lookupErr == nil {
+		if existing.PasswordHash == "" && !h.AllowDemoLogin {
+			httputil.WriteError(w, r, http.StatusUnauthorized, "password_required", "this account has no password set; use password reset to set one", nil)
+			return
+		}
 		if existing.PasswordHash != "" {
 			if !VerifyPassword(existing.PasswordHash, req.Password) {
 				httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_credentials", "invalid email or password", nil)
@@ -72,7 +83,15 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		user = existing
+	} else if !errors.Is(lookupErr, store.ErrNotFound) {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "auth_error", "failed to look up user", nil)
+		return
 	} else {
+		if !h.AllowDemoLogin {
+			// Demo login disabled: unknown accounts cannot be auto-provisioned without signing up.
+			httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_credentials", "invalid email or password", nil)
+			return
+		}
 		var err error
 		user, err = h.Store.FindOrCreateUser(r.Context(), email, req.Name)
 		if err != nil {

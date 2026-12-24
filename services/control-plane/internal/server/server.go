@@ -74,6 +74,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 		}
 	}
 	idH := &identity.Handler{Store: st, Signer: signer, Cipher: ring}
+	idH.SetAuthOptions(identity.NewMailer(cfg.ResendAPIKey, cfg.EmailFrom, logger), cfg.DemoLoginAllowed(), cfg.ConsolePublicURL, logger)
 	orgH := &orgs.Handler{Store: st}
 	projH := &projects.Handler{Store: st}
 	obs := deps.Obs
@@ -155,6 +156,11 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	// Auth & Identity
 	mux.HandleFunc("POST /api/v1/auth/register", idH.Register)
 	mux.HandleFunc("POST /api/v1/auth/login", idH.Login)
+	mux.HandleFunc("POST /api/v1/auth/signup", idH.Signup)
+	mux.HandleFunc("POST /api/v1/auth/verify-email", idH.VerifyEmail)
+	mux.HandleFunc("POST /api/v1/auth/resend-verification", guard.RequireAuth(idH.ResendVerification))
+	mux.HandleFunc("POST /api/v1/auth/forgot-password", idH.ForgotPassword)
+	mux.HandleFunc("POST /api/v1/auth/reset-password", idH.ResetPassword)
 	mux.HandleFunc("GET /api/v1/auth/me", guard.RequireAuth(idH.Me))
 	// Batch 7: Personal Access Tokens
 	mux.HandleFunc("GET /api/v1/auth/tokens", guard.RequireAuth(idH.ListTokens))
