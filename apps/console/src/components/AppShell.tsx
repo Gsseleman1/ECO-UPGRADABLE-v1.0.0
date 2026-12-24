@@ -416,9 +416,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { ready, signedIn, sessionExpired } = useConsole();
   const isLogin = pathname === "/login";
+  const { demoMode } = useConsole();
+  // Upgrade 1: public landing page renders without the console sidebar/top bar.
+  const isPublicLanding =
+    pathname === "/welcome" || (pathname === "/" && (!ready || (!signedIn && !demoMode)));
 
   if (isLogin) {
     return <div className="min-h-screen bg-[#09090b] px-4 text-zinc-100">{children}</div>;
+  }
+
+  if (isPublicLanding) {
+    return <div className="min-h-screen bg-[#050506] text-white">{children}</div>;
   }
 
   return (

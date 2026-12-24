@@ -1,0 +1,412 @@
+"use client";
+
+import React from "react";
+import Link from "next/link";
+import {
+  ArrowRight,
+  Check,
+  Database,
+  GitBranch,
+  Globe,
+  HardDrive,
+  Lock,
+  Rocket,
+  ShieldCheck,
+  Terminal,
+  Zap,
+} from "lucide-react";
+
+// Upgrade 1: public marketing landing page (Black / Red / White).
+// Rendered at /welcome always, and at / for unauthenticated visitors in live mode.
+
+const SIGNUP = "/login?tab=signup";
+
+const STACK = [
+  {
+    icon: Rocket,
+    title: "Edge Workers",
+    desc: "Git-to-Edge deploys: esbuild bundles your repo and ships it to Cloudflare Workers on *.workers.dev in seconds.",
+    points: ["Git push deploys", "Preview environments", "Instant rollbacks"],
+  },
+  {
+    icon: HardDrive,
+    title: "R2 Object Storage",
+    desc: "$0 egress fees on Cloudflare R2, with bucket CORS policies, public access controls and presigned upload/download URLs.",
+    points: ["$0 egress", "CORS & public access", "Presigned URLs"],
+  },
+  {
+    icon: Database,
+    title: "Neon Postgres",
+    desc: "Instant serverless Postgres databases with branching, pooled and direct connection strings, backups and PITR.",
+    points: ["Serverless Postgres", "Instant branching", "Encrypted connection strings"],
+  },
+  {
+    icon: Globe,
+    title: "Custom Domains & Auth",
+    desc: "Attach your own domains with automatic DNS verification and SSL, plus secure email sign-up, verification and password reset.",
+    points: ["DNS verification", "Automatic SSL", "Email auth & MFA"],
+  },
+];
+
+type Plan = {
+  name: string;
+  usd: string;
+  tzs: string;
+  tagline: string;
+  highlight?: boolean;
+  limits: [string, string][];
+  cta: string;
+};
+
+const PLANS: Plan[] = [
+  {
+    name: "Free",
+    usd: "$0",
+    tzs: "TZS 0",
+    tagline: "For side projects and first deploys.",
+    limits: [
+      ["Projects", "3"],
+      ["Postgres databases", "2"],
+      ["R2 buckets", "3"],
+      ["Custom domains", "2"],
+      ["Deployments / day", "20"],
+    ],
+    cta: "Start Free",
+  },
+  {
+    name: "Pro",
+    usd: "$29",
+    tzs: "TZS 75,400",
+    tagline: "For growing teams shipping to production.",
+    highlight: true,
+    limits: [
+      ["Projects", "20"],
+      ["Postgres databases", "10"],
+      ["R2 buckets", "25"],
+      ["Custom domains", "25"],
+      ["Deployments / day", "500"],
+    ],
+    cta: "Start with Pro",
+  },
+  {
+    name: "Enterprise",
+    usd: "$299",
+    tzs: "TZS 777,400",
+    tagline: "For platforms that need scale and control.",
+    limits: [
+      ["Projects", "200"],
+      ["Postgres databases", "100"],
+      ["R2 buckets", "250"],
+      ["Custom domains", "250"],
+      ["Deployments / day", "10,000"],
+    ],
+    cta: "Contact Sales",
+  },
+];
+
+function Logo({ size = "md" }: { size?: "md" | "sm" }) {
+  return (
+    <Link href="/welcome" className="flex items-center gap-2.5" aria-label="PopDeploy home">
+      <Zap
+        className={(size === "md" ? "h-7 w-7" : "h-5 w-5") + " fill-red-500 text-red-500 drop-shadow-[0_0_10px_rgba(239,68,68,0.45)]"}
+        strokeWidth={1.5}
+      />
+      <span className={(size === "md" ? "text-xl" : "text-base") + " font-bold tracking-tight text-white"}>PopDeploy</span>
+    </Link>
+  );
+}
+
+function TerminalPreview() {
+  return (
+    <div
+      data-testid="landing-terminal"
+      className="relative w-full overflow-hidden rounded-2xl border border-white/10 bg-[#0a0a0c] shadow-[0_0_60px_rgba(239,68,68,0.12)]"
+    >
+      <div className="flex items-center justify-between border-b border-white/10 bg-[#0f0f12] px-4 py-2.5">
+        <div className="flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-full bg-red-500" />
+          <span className="h-2.5 w-2.5 rounded-full bg-zinc-600" />
+          <span className="h-2.5 w-2.5 rounded-full bg-zinc-700" />
+        </div>
+        <span className="flex items-center gap-1.5 font-mono text-[11px] text-zinc-500">
+          <Terminal className="h-3 w-3" /> popdeploy — deploy
+        </span>
+        <span className="rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 font-mono text-[10px] text-red-300">live</span>
+      </div>
+      <div className="space-y-2 px-5 py-5 font-mono text-[12.5px] leading-relaxed">
+        <p className="text-zinc-500">
+          <span className="text-red-400">$</span> git push popdeploy main
+        </p>
+        <p className="text-zinc-400">→ Cloning <span className="text-white">acme/edge-commerce-api</span> @ <span className="text-white">9f4a2c1</span></p>
+        <p className="text-zinc-400">→ Bundling with esbuild <span className="text-zinc-600">(worker, 184 KB)</span></p>
+        <p className="text-zinc-400">→ Uploading to Cloudflare Workers edge…</p>
+        <p className="text-zinc-400">
+          → Provisioning Postgres <span className="text-white">commerce-primary</span> on Neon <span className="text-zinc-600">(pooled)</span>
+        </p>
+        <p className="text-zinc-400">
+          → Binding R2 bucket <span className="text-white">storefront-assets</span>
+        </p>
+        <p className="pt-1 text-white">
+          <span className="text-red-500">✓</span> Deployed in <span className="text-red-300">4.2s</span> to 300+ edge locations
+        </p>
+        <div className="mt-3 rounded-lg border border-white/10 bg-black/60 p-3">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-zinc-500">popdeploy.dev</span>
+            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-red-500" />
+            <span className="truncate text-white">edge-commerce-api.popdeployhq.workers.dev</span>
+          </div>
+        </div>
+      </div>
+      <div className="grid grid-cols-3 divide-x divide-white/10 border-t border-white/10 bg-[#0c0c0f] text-center">
+        {[
+          ["Workers", "ready"],
+          ["R2", "synced"],
+          ["Postgres", "running"],
+        ].map(([k, v]) => (
+          <div key={k} className="px-3 py-2.5">
+            <p className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">{k}</p>
+            <p className="mt-0.5 flex items-center justify-center gap-1.5 text-xs font-medium text-white">
+              <span className="h-1.5 w-1.5 rounded-full bg-red-500" /> {v}
+            </p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function LandingPage() {
+  return (
+    <div data-testid="landing-page" className="min-h-screen bg-[#050506] text-white antialiased">
+      {/* Ambient red glow */}
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-[640px] overflow-hidden">
+        <div className="absolute left-1/2 top-[-260px] h-[520px] w-[900px] -translate-x-1/2 rounded-full bg-red-600/20 blur-[140px]" />
+        <div
+          className="absolute inset-0 opacity-[0.07]"
+          style={{
+            backgroundImage:
+              "linear-gradient(to right, #ffffff 1px, transparent 1px), linear-gradient(to bottom, #ffffff 1px, transparent 1px)",
+            backgroundSize: "48px 48px",
+            maskImage: "radial-gradient(ellipse at top, black 30%, transparent 75%)",
+          }}
+        />
+      </div>
+
+      {/* Top navbar */}
+      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#050506]/85 backdrop-blur-md">
+        <nav className="mx-auto flex h-[72px] max-w-7xl items-center justify-between px-5 sm:px-8">
+          <Logo />
+          <div className="hidden items-center gap-8 text-sm text-zinc-400 md:flex">
+            <a href="#features" className="transition hover:text-white">Features</a>
+            <a href="#stack" className="transition hover:text-white">Stack</a>
+            <a href="#pricing" className="transition hover:text-white">Pricing</a>
+          </div>
+          <div className="flex items-center gap-2 sm:gap-3">
+            <Link
+              href="/login"
+              className="inline-flex h-9 items-center rounded-lg px-3 text-sm font-medium text-zinc-300 transition hover:bg-white/5 hover:text-white"
+            >
+              Sign In
+            </Link>
+            <Link
+              href={SIGNUP}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-red-600 px-4 text-sm font-semibold text-white shadow-[0_0_20px_rgba(239,68,68,0.35)] transition hover:bg-red-500"
+            >
+              Start Free <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        </nav>
+      </header>
+
+      <main className="relative">
+        {/* Hero */}
+        <section id="features" className="mx-auto grid max-w-7xl scroll-mt-24 grid-cols-1 items-center gap-12 px-5 pb-20 pt-16 sm:px-8 lg:grid-cols-[1.05fr_1fr] lg:pt-24">
+          <div>
+            <div className="inline-flex items-center gap-2 rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1 text-xs font-medium text-red-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
+              Cloudflare-first · Built for East Africa &amp; global developers
+            </div>
+            <h1 className="mt-6 text-4xl font-extrabold leading-[1.05] tracking-tight text-white sm:text-5xl lg:text-6xl">
+              Deploy Edge Workers, R2 Storage &amp; Postgres{" "}
+              <span className="bg-gradient-to-r from-red-500 to-red-300 bg-clip-text text-transparent">in seconds</span>
+            </h1>
+            <p className="mt-6 max-w-xl text-base leading-relaxed text-zinc-400 sm:text-lg">
+              PopDeploy is the unified cloud platform on the global Cloudflare Edge. Push your code, get a live Worker,
+              object storage and a serverless Postgres database — one console, one workflow, from Dar es Salaam to anywhere
+              on earth.
+            </p>
+            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+              <Link
+                href={SIGNUP}
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-red-600 px-6 text-sm font-semibold text-white shadow-[0_0_28px_rgba(239,68,68,0.4)] transition hover:bg-red-500"
+              >
+                Start Deploying Free <ArrowRight className="h-4 w-4" />
+              </Link>
+              <Link
+                href="/login"
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.03] px-6 text-sm font-semibold text-white transition hover:border-white/30 hover:bg-white/[0.06]"
+              >
+                View Live Demo / Sign In
+              </Link>
+            </div>
+            <ul className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-xs text-zinc-500">
+              {["No credit card required", "Free tier forever", "M-Pesa & mobile money ready"].map((t) => (
+                <li key={t} className="flex items-center gap-1.5">
+                  <Check className="h-3.5 w-3.5 text-red-500" /> {t}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <TerminalPreview />
+        </section>
+
+        {/* Core stack */}
+        <section id="stack" className="mx-auto max-w-7xl scroll-mt-24 px-5 py-16 sm:px-8">
+          <div className="max-w-2xl">
+            <p className="font-mono text-xs uppercase tracking-[0.2em] text-red-500">The Stack</p>
+            <h2 className="mt-3 text-3xl font-bold tracking-tight text-white sm:text-4xl">Everything your app needs, in one console</h2>
+            <p className="mt-3 text-zinc-400">
+              Compute, storage, databases, domains and identity — wired together with RBAC, audit logs and usage metering.
+            </p>
+          </div>
+          <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {STACK.map((s) => {
+              const Icon = s.icon;
+              return (
+                <div
+                  key={s.title}
+                  data-testid="landing-stack-card"
+                  className="group relative overflow-hidden rounded-2xl border border-white/10 bg-[#0d0d10] p-6 transition hover:-translate-y-0.5 hover:border-red-500/50"
+                >
+                  <div aria-hidden className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-red-500/60 to-transparent opacity-0 transition group-hover:opacity-100" />
+                  <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-red-500/30 bg-red-500/10">
+                    <Icon className="h-5 w-5 text-red-500" />
+                  </div>
+                  <h3 className="mt-5 text-lg font-semibold text-white">{s.title}</h3>
+                  <p className="mt-2 text-sm leading-relaxed text-zinc-400">{s.desc}</p>
+                  <ul className="mt-4 space-y-1.5">
+                    {s.points.map((p) => (
+                      <li key={p} className="flex items-center gap-2 text-xs text-zinc-300">
+                        <span className="h-1 w-1 rounded-full bg-red-500" /> {p}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
+            {[
+              { icon: GitBranch, t: "Git-native workflow", d: "Connect a repository and deploy branches with preview environments." },
+              { icon: ShieldCheck, t: "Secure by default", d: "RBAC roles, scoped tokens, MFA/SSO and full audit logs." },
+              { icon: Lock, t: "Encrypted secrets", d: "Environment variables and DB connection strings encrypted at rest." },
+            ].map((f) => {
+              const Icon = f.icon;
+              return (
+                <div key={f.t} className="flex items-start gap-3 rounded-xl border border-white/10 bg-[#0a0a0c] p-4">
+                  <Icon className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
+                  <div>
+                    <p className="text-sm font-medium text-white">{f.t}</p>
+                    <p className="mt-0.5 text-xs text-zinc-500">{f.d}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Pricing */}
+        <section id="pricing" className="mx-auto max-w-7xl scroll-mt-24 px-5 py-16 sm:px-8">
+          <div className="mx-auto max-w-2xl text-center">
+            <p className="font-mono text-xs uppercase tracking-[0.2em] text-red-500">Pricing</p>
+            <h2 className="mt-3 text-3xl font-bold tracking-tight text-white sm:text-4xl">Transparent plans, clear limits</h2>
+            <p className="mt-3 text-zinc-400">Start free. Upgrade when you grow. Prices in USD and Tanzanian Shillings.</p>
+          </div>
+          <div className="mt-10 grid grid-cols-1 gap-5 md:grid-cols-3">
+            {PLANS.map((p) => (
+              <div
+                key={p.name}
+                data-testid={"landing-plan-" + p.name.toLowerCase()}
+                className={
+                  "relative flex flex-col rounded-2xl border p-7 " +
+                  (p.highlight
+                    ? "border-red-500/60 bg-gradient-to-b from-red-600/[0.12] to-[#0d0d10] shadow-[0_0_40px_rgba(239,68,68,0.18)]"
+                    : "border-white/10 bg-[#0d0d10]")
+                }
+              >
+                {p.highlight && (
+                  <span className="absolute -top-3 left-7 rounded-full bg-red-600 px-3 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-white">
+                    Most popular
+                  </span>
+                )}
+                <h3 className="text-lg font-semibold text-white">{p.name}</h3>
+                <p className="mt-1 text-sm text-zinc-500">{p.tagline}</p>
+                <div className="mt-5 flex items-baseline gap-2">
+                  <span className="text-4xl font-extrabold tracking-tight text-white">{p.usd}</span>
+                  <span className="text-sm text-zinc-500">/ month</span>
+                </div>
+                <p className="mt-1 font-mono text-xs text-red-300">{p.tzs} / month</p>
+                <ul className="mt-6 space-y-2.5 border-t border-white/10 pt-5">
+                  {p.limits.map(([k, v]) => (
+                    <li key={k} className="flex items-center justify-between text-sm">
+                      <span className="flex items-center gap-2 text-zinc-400">
+                        <Check className="h-3.5 w-3.5 text-red-500" /> {k}
+                      </span>
+                      <span className="font-mono font-semibold text-white">{v}</span>
+                    </li>
+                  ))}
+                </ul>
+                <Link
+                  href={SIGNUP}
+                  className={
+                    "mt-7 inline-flex h-11 items-center justify-center gap-2 rounded-xl px-5 text-sm font-semibold transition " +
+                    (p.highlight
+                      ? "bg-red-600 text-white hover:bg-red-500"
+                      : "border border-white/15 bg-white/[0.03] text-white hover:border-red-500/50 hover:bg-white/[0.06]")
+                  }
+                >
+                  {p.cta} <ArrowRight className="h-4 w-4" />
+                </Link>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Final CTA */}
+        <section className="mx-auto max-w-7xl px-5 pb-20 sm:px-8">
+          <div className="relative overflow-hidden rounded-3xl border border-red-500/30 bg-[#0d0d10] px-6 py-12 text-center sm:px-12">
+            <div aria-hidden className="absolute left-1/2 top-0 h-40 w-[600px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-red-600/25 blur-[90px]" />
+            <h2 className="relative text-3xl font-bold tracking-tight text-white">Ship your next app to the edge today</h2>
+            <p className="relative mx-auto mt-3 max-w-xl text-zinc-400">Create a free PopDeploy account and deploy your first Worker in minutes.</p>
+            <Link
+              href={SIGNUP}
+              className="relative mt-7 inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-red-600 px-7 text-sm font-semibold text-white shadow-[0_0_28px_rgba(239,68,68,0.4)] transition hover:bg-red-500"
+            >
+              Start Free <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+        </section>
+      </main>
+
+      {/* Footer */}
+      <footer className="border-t border-white/10 bg-[#050506]">
+        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-5 py-8 sm:flex-row sm:px-8">
+          <div className="flex items-center gap-3">
+            <Logo size="sm" />
+            <span className="font-mono text-xs text-zinc-500">popdeploy.dev</span>
+          </div>
+          <div className="flex items-center gap-6 text-xs text-zinc-500">
+            <a href="#features" className="hover:text-white">Features</a>
+            <a href="#stack" className="hover:text-white">Stack</a>
+            <a href="#pricing" className="hover:text-white">Pricing</a>
+            <Link href="/login" className="hover:text-white">Sign In</Link>
+          </div>
+          <p className="text-xs text-zinc-600">© {new Date().getFullYear()} PopDeploy · Cloudflare-first cloud platform</p>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+export default LandingPage;

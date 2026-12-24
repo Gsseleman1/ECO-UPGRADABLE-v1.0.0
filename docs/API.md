@@ -301,3 +301,33 @@ Authenticated and project-scoped. Viewers can read; developer, admin and owner c
 CNAME target selection: `edge.<POPDEPLOY_APP_DOMAIN>` when set; otherwise `<worker>.<CLOUDFLARE_WORKERS_SUBDOMAIN>.workers.dev` when the workers subdomain is set (worker name from the latest ready production deployment, else the project slug); otherwise `edge.popdeploy.dev`.
 
 Configuration: `CUSTOM_DOMAIN_MODE` (`stub` default \| `live`), `CLOUDFLARE_ZONE_ID` (zone with Cloudflare for SaaS enabled), `CLOUDFLARE_API_TOKEN` (needs SSL and Certificates edit on that zone), `POPDEPLOY_APP_DOMAIN`. `live` without a zone ID or token falls back to stub behaviour and logs a warning.
+
+## Upgrade 1: Plan Quotas & Guardrails
+
+| Method | Path | Role | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/orgs/{orgId}/quotas` | Viewer+ | Returns `{ org_id, plan, enforcement_enabled, resources, limits, upgrade_path }`. `resources` is an array of `{ key, label, used, limit, percent, exceeded }` for `projects`, `databases`, `buckets`, `custom_domains`, `deployments_today` (UTC day). Counts are org-wide across all projects. |
+
+Per-plan limits: `free`/`starter` = 3 projects, 2 databases, 3 buckets, 2 custom domains, 20 deployments/day; `pro` = 20 / 10 / 25 / 25 / 500; `enterprise` = 200 / 100 / 250 / 250 / 10,000.
+
+When `QUOTA_ENFORCEMENT_ENABLED=true` (default), these endpoints return **HTTP 429** with `error.code = "quota_exceeded"` and `error.details = { resource, used, limit, plan, upgrade_path: "/billing" }` once the org is at its limit:
+
+- `POST /api/v1/orgs/{orgId}/projects` (`projects`)
+- `POST /api/v1/projects/{projectId}/databases` and `POST /api/v1/projects/{projectId}/databases/{dbId}/branch` (`databases`)
+- `POST /api/v1/projects/{projectId}/storage/buckets` (`buckets`)
+- `POST /api/v1/projects/{projectId}/domains` (`custom_domains`)
+- `POST /api/v1/projects/{projectId}/deployments` and `POST /api/v1/projects/{projectId}/deployments/bundle` (`deployments_today`)
+
+Each denial writes a `quota.exceeded` audit event. Example:
+
+```json
+{
+  "error": {
+    "code": "quota_exceeded",
+    "message": "Projects limit reached for the free plan (3 of 3 used). Upgrade your plan to add more.",
+    "details": { "resource": "projects", "used": 3, "limit": 3, "plan": "free", "upgrade_path": "/billing" }
+  }
+}
+```
+
+Configuration: `QUOTA_ENFORCEMENT_ENABLED` (default `true`).

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/eco-upgradable/control-plane/internal/billing"
 	"github.com/eco-upgradable/control-plane/internal/domain"
 	"github.com/eco-upgradable/control-plane/internal/httputil"
 	"github.com/eco-upgradable/control-plane/internal/identity"
@@ -22,6 +23,8 @@ func slugify(s string) string {
 
 type Handler struct {
 	Store store.Store
+	// Upgrade 1: optional per-plan quota guardrails (nil = disabled)
+	Quotas *billing.QuotaGuard
 }
 
 func (h *Handler) ListByOrg(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +58,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	slug := slugify(req.Slug)
 	if slug == "" {
 		slug = slugify(name)
+	}
+	if !h.Quotas.CheckOrg(w, r, orgID, billing.ResourceProjects) {
+		return
 	}
 	project, err := h.Store.CreateProject(r.Context(), domain.Project{OrgID: orgID, Name: name, Slug: slug, Region: strings.TrimSpace(req.Region)})
 	if err != nil {

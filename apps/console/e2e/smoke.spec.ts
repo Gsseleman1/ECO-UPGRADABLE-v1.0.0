@@ -106,3 +106,46 @@ test.describe("PopDeploy Custom Domains", () => {
     await expect(page.getByText(/Edge target for customer domains/i)).toBeVisible();
   });
 });
+
+test.describe("PopDeploy Upgrade 1: Landing page & plan quotas", () => {
+  test("9. /welcome renders the public landing page and Start Free opens the Create Account tab", async ({ page }) => {
+    await page.goto("/welcome");
+    await expect(page.getByTestId("landing-page")).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Deploy Edge Workers, R2 Storage & Postgres/i })).toBeVisible();
+    await expect(page.getByTestId("landing-terminal").getByText("edge-commerce-api.popdeployhq.workers.dev")).toBeVisible();
+    await expect(page.getByTestId("landing-stack-card")).toHaveCount(4);
+    await expect(page.getByTestId("landing-plan-free")).toBeVisible();
+    await expect(page.getByTestId("landing-plan-pro")).toBeVisible();
+    await expect(page.getByTestId("landing-plan-enterprise")).toBeVisible();
+    // Public landing page has no console sidebar.
+    await expect(page.getByRole("link", { name: "Upgrade Engine" })).toHaveCount(0);
+
+    await page.getByRole("link", { name: /^Start Free/ }).first().click();
+    await page.waitForURL(/\/login\?tab=signup/);
+    await expect(page.getByRole("tab", { name: /Create Account/i })).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("10. /login?tab=signup opens directly on the Create Account tab", async ({ page }) => {
+    await page.goto("/login?tab=signup");
+    await expect(page.getByRole("tab", { name: /Create Account/i })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("heading", { name: /Create your PopDeploy account/i })).toBeVisible();
+  });
+
+  test("11. /billing shows the Plan Quotas & Guardrails card", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/billing");
+    const card = page.getByTestId("plan-quotas-card");
+    await expect(card).toBeVisible();
+    await expect(card.getByRole("heading", { name: /Plan Quotas & Guardrails/i })).toBeVisible();
+    for (const key of ["projects", "databases", "buckets", "custom_domains", "deployments_today"]) {
+      await expect(card.getByTestId("plan-quota-" + key)).toBeVisible();
+    }
+  });
+
+  test("12. Signed-in users still see the Overview Console at /", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/");
+    await expect(page.getByTestId("landing-page")).toHaveCount(0);
+    await expect(page.getByText(/Getting Started/i).first()).toBeVisible();
+  });
+});

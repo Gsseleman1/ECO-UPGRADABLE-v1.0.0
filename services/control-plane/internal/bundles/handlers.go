@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eco-upgradable/control-plane/internal/billing"
 	"github.com/eco-upgradable/control-plane/internal/deployments"
 	"github.com/eco-upgradable/control-plane/internal/domain"
 	"github.com/eco-upgradable/control-plane/internal/httputil"
@@ -31,6 +32,8 @@ type Handler struct {
 	Events    deployments.EventEmitter
 	Adapter   deployments.DeployAdapter
 	BundleDir string
+	// Upgrade 1: optional per-plan quota guardrails (nil = disabled)
+	Quotas *billing.QuotaGuard
 }
 
 func (h *Handler) adapterMode() string {
@@ -231,6 +234,9 @@ func (h *Handler) UploadAndDeploy(w http.ResponseWriter, r *http.Request) {
 		previewURL = fmt.Sprintf("https://%s-%s.eco.workers.dev", gitSHA, project.Slug)
 	}
 
+	if !h.Quotas.CheckProject(w, r, project, billing.ResourceDeploymentsToday) {
+		return
+	}
 	now := time.Now().UTC()
 	dep, err := h.Store.CreateDeployment(r.Context(), domain.Deployment{
 		ProjectID:     project.ID,

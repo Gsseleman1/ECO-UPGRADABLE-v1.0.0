@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eco-upgradable/control-plane/internal/billing"
 	"github.com/eco-upgradable/control-plane/internal/domain"
 	"github.com/eco-upgradable/control-plane/internal/httputil"
 	"github.com/eco-upgradable/control-plane/internal/identity"
@@ -40,6 +41,9 @@ type Handler struct {
 	Neon     NeonAPI
 	Cipher   SecretCipher
 	NeonOpts NeonOptions
+
+	// Upgrade 1: optional per-plan quota guardrails (nil = disabled)
+	Quotas *billing.QuotaGuard
 }
 
 func (h *Handler) provisioner() Provisioner {
@@ -231,6 +235,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		pooling = *req.PoolingEnabled
 	}
 
+	if !h.Quotas.CheckProject(w, r, project, billing.ResourceDatabases) {
+		return
+	}
 	dbID := store.NewID("db")
 	provReq := ProvisionRequest{
 		DatabaseID:     dbID,
@@ -443,6 +450,11 @@ func (h *Handler) Branch(w http.ResponseWriter, r *http.Request) {
 	if pit == nil {
 		t := now
 		pit = &t
+	}
+
+	// A branch is a new database instance, so it counts against the databases quota.
+	if !h.Quotas.CheckProject(w, r, project, billing.ResourceDatabases) {
+		return
 	}
 
 	status := "provisioning"

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eco-upgradable/control-plane/internal/billing"
 	"github.com/eco-upgradable/control-plane/internal/domain"
 	"github.com/eco-upgradable/control-plane/internal/httputil"
 	"github.com/eco-upgradable/control-plane/internal/identity"
@@ -34,6 +35,8 @@ type Handler struct {
 	Provider HostnameProvider // nil => stub behaviour
 	Logger   *slog.Logger
 	opts     Options
+	// Upgrade 1: optional per-plan quota guardrails (nil = disabled)
+	Quotas *billing.QuotaGuard
 }
 
 // NewHandler builds a Handler. Live Cloudflare Custom Hostnames are only used when
@@ -273,6 +276,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.Quotas.CheckProject(w, r, project, billing.ResourceCustomDomains) {
+		return
+	}
 	d := domain.CustomDomain{
 		ProjectID: project.ID, Hostname: host, TargetType: target, VerificationToken: newToken(),
 		CNAMETarget: h.cnameTarget(r.Context(), project, target), SSLStatus: "pending",

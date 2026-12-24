@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eco-upgradable/control-plane/internal/billing"
 	"github.com/eco-upgradable/control-plane/internal/domain"
 	"github.com/eco-upgradable/control-plane/internal/httputil"
 	"github.com/eco-upgradable/control-plane/internal/identity"
@@ -22,6 +23,8 @@ type Handler struct {
 	Store  store.Store
 	R2     R2Adapter
 	Client R2Client
+	// Upgrade 1: optional per-plan quota guardrails (nil = disabled)
+	Quotas *billing.QuotaGuard
 }
 
 func (h *Handler) ListBuckets(w http.ResponseWriter, r *http.Request) {
@@ -79,6 +82,9 @@ func (h *Handler) CreateBucket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	decision, _ := regions.RecommendPlacement(r.Context(), h.Store, project, "r2", "")
+	if !h.Quotas.CheckProject(w, r, project, billing.ResourceBuckets) {
+		return
+	}
 	bucket, err := h.Store.CreateBucket(r.Context(), domain.R2Bucket{
 		ProjectID: project.ID, Name: name, Jurisdiction: jurisdiction,
 		PublicAccess: req.PublicAccess, CustomDomain: strings.TrimSpace(req.CustomDomain),

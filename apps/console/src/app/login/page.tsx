@@ -70,7 +70,7 @@ export default function LoginPage() {
       setView("reset");
     } else if (vt) {
       router.replace("/verify-email?verify_token=" + encodeURIComponent(vt));
-    } else if (params.get("mode") === "signup") {
+    } else if (params.get("tab") === "signup" || params.get("mode") === "signup") {
       setView("signup");
     }
   }, [router]);

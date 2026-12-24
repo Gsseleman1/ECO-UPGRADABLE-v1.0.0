@@ -20,6 +20,7 @@ import type { DatabaseInstance, Deployment, R2Bucket } from "@eco/shared-types";
 import { apiClient } from "@/lib/api";
 import { DEMO_USERS, formatBytes } from "@/lib/demo-data";
 import { useConsole } from "@/components/ConsoleProvider";
+import { LandingPage } from "@/components/LandingPage";
 import { UsageSummaryCard } from "@/components/UsageSummaryCard";
 import { OnboardingChecklist } from "@/components/onboarding-checklist";
 import { EmptyState, ErrorBanner, SkeletonCards, SkeletonTable } from "@/components/ui";
@@ -160,7 +161,7 @@ function HealthRow({
   );
 }
 
-export default function OverviewPage() {
+function OverviewPage() {
   const { activeProject, activeOrg, demoMode, apiOnline, apiBackend } = useConsole();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -455,4 +456,17 @@ export default function OverviewPage() {
       {activeProject && <UsageSummaryCard projectId={activeProject.id} orgId={activeOrg?.id} />}
     </div>
   );
+}
+
+// Upgrade 1: smart root. Authenticated users and demo mode (incl. the Playwright flow) see the
+// unchanged Overview Console; unauthenticated visitors in live mode see the public landing page.
+export default function HomePage() {
+  const { ready, signedIn, demoMode } = useConsole();
+  if (!ready) {
+    return (
+      <div className="flex h-64 items-center justify-center text-xs text-zinc-400">Initializing PopDeploy console...</div>
+    );
+  }
+  if (!signedIn && !demoMode) return <LandingPage />;
+  return <OverviewPage />;
 }

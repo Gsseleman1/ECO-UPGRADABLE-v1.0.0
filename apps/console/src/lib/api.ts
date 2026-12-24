@@ -3326,7 +3326,74 @@ class EcoApiClient {
     await this.request("/api/v1/projects/" + projectId + "/domains/" + domainId, { method: "DELETE" }, 0);
   }
 
+
+  // Upgrade 1: org plan quotas & guardrails
+  async getOrgQuotas(orgId: string): Promise<OrgQuotasResponse> {
+    if (this.demoMode) {
+      const cfg = demoOrgPlanMap[orgId] || { plan_id: "free", billing_email: "" };
+      const plan = QUOTA_LIMITS[cfg.plan_id] ? cfg.plan_id : "free";
+      const limits = QUOTA_LIMITS[plan];
+      const projects = demoStore.projects.filter((p) => p.org_id === orgId);
+      const ids = new Set(projects.map((p) => p.id));
+      const today = new Date().toISOString().slice(0, 10);
+      const used: Record<QuotaResourceKey, number> = {
+        projects: projects.length,
+        databases: demoStore.databases.filter((d) => ids.has(d.project_id)).length,
+        buckets: demoStore.buckets.filter((b) => ids.has(b.project_id)).length,
+        custom_domains: demoCustomDomains.filter((d) => ids.has(d.project_id)).length,
+        deployments_today: demoStore.deployments.filter((d) => ids.has(d.project_id) && String(d.created_at || "").slice(0, 10) === today).length,
+      };
+      return {
+        org_id: orgId,
+        plan,
+        enforcement_enabled: true,
+        resources: QUOTA_LABELS.map(([key, label]) => {
+          const limit = limits[key];
+          const u = used[key];
+          return { key, label, used: u, limit, percent: limit > 0 ? Math.round((u / limit) * 1000) / 10 : 0, exceeded: limit > 0 && u >= limit };
+        }),
+        upgrade_path: "/billing",
+      };
+    }
+    return this.request<OrgQuotasResponse>("/api/v1/orgs/" + orgId + "/quotas");
+  }
 }
+
+
+// ---------- Upgrade 1: Plan quotas & guardrails ----------
+
+export type QuotaResourceKey = "projects" | "databases" | "buckets" | "custom_domains" | "deployments_today";
+
+export interface QuotaResource {
+  key: QuotaResourceKey;
+  label: string;
+  used: number;
+  limit: number;
+  percent: number;
+  exceeded: boolean;
+}
+
+export interface OrgQuotasResponse {
+  org_id: string;
+  plan: string;
+  enforcement_enabled: boolean;
+  resources: QuotaResource[];
+  upgrade_path?: string;
+}
+
+const QUOTA_LIMITS: Record<string, Record<QuotaResourceKey, number>> = {
+  free: { projects: 3, databases: 2, buckets: 3, custom_domains: 2, deployments_today: 20 },
+  pro: { projects: 20, databases: 10, buckets: 25, custom_domains: 25, deployments_today: 500 },
+  enterprise: { projects: 200, databases: 100, buckets: 250, custom_domains: 250, deployments_today: 10000 },
+};
+
+const QUOTA_LABELS: [QuotaResourceKey, string][] = [
+  ["projects", "Projects"],
+  ["databases", "Postgres Databases"],
+  ["buckets", "R2 Buckets"],
+  ["custom_domains", "Custom Domains"],
+  ["deployments_today", "Daily Deploys"],
+];
 
 export const apiClient = new EcoApiClient();
 

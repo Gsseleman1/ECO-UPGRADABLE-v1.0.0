@@ -91,6 +91,10 @@ type Config struct {
 	CustomDomainMode   string // CUSTOM_DOMAIN_MODE: stub (default) | live (Cloudflare for SaaS custom hostnames)
 	CloudflareZoneID   string // CLOUDFLARE_ZONE_ID (optional; zone hosting custom hostnames)
 	PopDeployAppDomain string // POPDEPLOY_APP_DOMAIN (optional; e.g. popdeploy.dev)
+
+	// Upgrade 1: free-tier quota guardrails
+	QuotaEnforcementEnabled    bool // QUOTA_ENFORCEMENT_ENABLED (default true): enforce per-plan resource limits
+	QuotaEnforcementEnabledSet bool // true when QUOTA_ENFORCEMENT_ENABLED was provided explicitly (zero-value Config keeps the default true)
 }
 
 func Load() Config {
@@ -159,6 +163,8 @@ func Load() Config {
 		CustomDomainMode:           strings.ToLower(getEnv("CUSTOM_DOMAIN_MODE", "stub")),
 		CloudflareZoneID:           strings.TrimSpace(os.Getenv("CLOUDFLARE_ZONE_ID")),
 		PopDeployAppDomain:         NormalizeAppDomain(os.Getenv("POPDEPLOY_APP_DOMAIN")),
+		QuotaEnforcementEnabled:    getEnvBool("QUOTA_ENFORCEMENT_ENABLED", true),
+		QuotaEnforcementEnabledSet: strings.TrimSpace(os.Getenv("QUOTA_ENFORCEMENT_ENABLED")) != "",
 	}
 }
 
@@ -233,4 +239,14 @@ func NormalizeAppDomain(v string) string {
 		v = v[:i]
 	}
 	return strings.Trim(v, ".")
+}
+
+// QuotaEnforcement reports whether per-plan resource limits are enforced.
+// Defaults to true unless QUOTA_ENFORCEMENT_ENABLED was explicitly set to a false value, so
+// Config literals built by existing tests get the production default.
+func (c Config) QuotaEnforcement() bool {
+	if !c.QuotaEnforcementEnabledSet && !c.QuotaEnforcementEnabled {
+		return true
+	}
+	return c.QuotaEnforcementEnabled
 }

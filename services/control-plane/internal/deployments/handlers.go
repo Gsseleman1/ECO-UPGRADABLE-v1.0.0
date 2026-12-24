@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eco-upgradable/control-plane/internal/billing"
 	"github.com/eco-upgradable/control-plane/internal/domain"
 	"github.com/eco-upgradable/control-plane/internal/httputil"
 	"github.com/eco-upgradable/control-plane/internal/identity"
@@ -33,6 +34,8 @@ type Handler struct {
 	// WorkersSubdomain is the optional CLOUDFLARE_WORKERS_SUBDOMAIN override used
 	// for the initial queued preview_url (falls back to the adapter's override).
 	WorkersSubdomain string
+	// Upgrade 1: optional per-plan quota guardrails (nil = disabled)
+	Quotas *billing.QuotaGuard
 }
 
 func (h *Handler) workersSubdomain() string {
@@ -185,6 +188,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		pURL = fmt.Sprintf("https://%s.%s.workers.dev", workerName, sub)
 	}
 
+	if !h.Quotas.CheckProject(w, r, project, billing.ResourceDeploymentsToday) {
+		return
+	}
 	now := time.Now().UTC()
 	decision, _ := regions.RecommendPlacement(r.Context(), h.Store, project, "workers", "")
 	dep, err := h.Store.CreateDeployment(r.Context(), domain.Deployment{

@@ -161,3 +161,23 @@
 - **Config:** `CUSTOM_DOMAIN_MODE` (`stub` default \| `live`), `CLOUDFLARE_ZONE_ID`, `POPDEPLOY_APP_DOMAIN`.
 - **Backend (`internal/domains/`):** injectable `DNSResolver` (production: `net.DefaultResolver`), `CloudflareHostnamesClient` (create / get / delete custom hostnames), RFC hostname validation, TXT + CNAME verification, audit events `domain.created`, `domain.verified`, `domain.deleted`. Routes registered in `internal/server/server.go` with project RBAC; no existing routes changed.
 - **Console:** new `/domains` page in the Black/Red/White theme with an **Add Custom Domain** form (hostname + Worker | Console | R2), per-domain cards with **DNS Verified / Pending** and **SSL Active / Pending** badges, copyable TXT and CNAME records, **Verify DNS** with live check feedback, **Delete** (confirm), a mode badge, and a collapsible **Platform Domain Setup Guide** for `popdeploy.dev` / `api.popdeploy.dev`. **Domains** added to the sidebar and mobile nav; demo mode simulates the flow.
+
+## Upgrade 1 — Public Landing Page & Free-Tier Quota Guardrails (December 25, 2026)
+
+- **Config:** `QUOTA_ENFORCEMENT_ENABLED` (default `true`). Set to `false` to disable enforcement; `GET .../quotas` then reports `enforcement_enabled: false`.
+- **Limits (`internal/billing/quotas.go`, org-wide):**
+
+| Plan | Projects | Postgres databases | R2 buckets | Custom domains | Deployments / day (UTC) |
+| --- | --- | --- | --- | --- | --- |
+| `free` (alias `starter`) | 3 | 2 | 3 | 2 | 20 |
+| `pro` | 20 | 10 | 25 | 25 | 500 |
+| `enterprise` | 200 | 100 | 250 | 250 | 10,000 |
+
+- **Plan resolution:** the org's `org_subscriptions` plan; otherwise `organizations.plan` when it names a known plan; otherwise `free`. Canceled subscriptions fall back to `free`. The seeded demo org `org_acme_01` is `enterprise`, so existing tests and demos keep generous limits. New sign-ups create `free` orgs (with one starter project), which protects the owner's Neon and Cloudflare accounts from abuse.
+- **API:** `GET /api/v1/orgs/{orgId}/quotas` (Viewer+) returns `{ org_id, plan, enforcement_enabled, resources: [{ key, label, used, limit, percent, exceeded }], limits, upgrade_path }`. Resource keys: `projects`, `databases`, `buckets`, `custom_domains`, `deployments_today`.
+- **Enforcement:** `CreateProject`, `CreateDatabase` (and database `Branch`, which creates a new instance), `CreateBucket`, custom domain `Create`, `CreateDeployment` and bundle upload deploys. When the limit is reached the API returns **HTTP 429** `quota_exceeded` with details `{ resource, used, limit, plan, upgrade_path: "/billing" }` and writes a `quota.exceeded` audit event. Quota bookkeeping errors never block requests. No migration is required.
+- **Console:** new `LandingPage` component (Black/Red/White) with navbar (Features, Stack, Pricing, Sign In, Start Free), hero with terminal deploy preview (`popdeploy.dev` → `edge-commerce-api.popdeployhq.workers.dev`), 4-card core stack, pricing grid (Free $0 / TZS 0, Pro $29 / TZS 75,400, Enterprise $299 / TZS 777,400) and footer. Always available at `/welcome`.
+- **Smart root `/`:** signed-in users and demo mode (including the Playwright flow) see the unchanged Overview Console. Unauthenticated visitors in live mode (API reachable, no session) see the public landing page without the console shell.
+- **`/login?tab=signup`** opens the Create Account tab (`?mode=signup` still works).
+- **Plan Quotas & Guardrails card** on `/usage` and the new `/billing` alias: progress bars for Projects, Postgres Databases, R2 Buckets, Custom Domains and Daily Deploys, with **Nearing limit** (≥ 80%) and **Limit reached** badges. Demo mode computes the same shape locally.
+- **Tests:** `internal/server/quotas_test.go` (limits table, demo-org counts, free-plan 429s + audit, pro-plan headroom, enforcement disabled). Playwright adds tests 9–12 (`/welcome`, `/login?tab=signup`, `/billing` quotas card, signed-in `/` overview).

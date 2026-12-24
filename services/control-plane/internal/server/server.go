@@ -79,7 +79,9 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	idH := &identity.Handler{Store: st, Signer: signer, Cipher: ring}
 	idH.SetAuthOptions(identity.NewMailer(cfg.ResendAPIKey, cfg.EmailFrom, logger), cfg.DemoLoginAllowed(), cfg.ConsolePublicURL, logger)
 	orgH := &orgs.Handler{Store: st}
-	projH := &projects.Handler{Store: st}
+	// Upgrade 1: per-plan free-tier quota guardrails (QUOTA_ENFORCEMENT_ENABLED, default true)
+	quotaGuard := billing.NewQuotaGuard(st, cfg.QuotaEnforcement())
+	projH := &projects.Handler{Store: st, Quotas: quotaGuard}
 	obs := deps.Obs
 	if obs == nil {
 		obs = observability.NewHub()
@@ -96,8 +98,8 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	if live, ok := deployAdapter.(*deployments.LiveCloudflareDeployAdapter); ok && live.ConfiguredWorkersSubdomain() == "" && cfg.CloudflareWorkersSubdomain != "" {
 		live.SetWorkersSubdomain(cfg.CloudflareWorkersSubdomain)
 	}
-	depH := &deployments.Handler{Store: st, Obs: obs, Events: dispatcher, Adapter: deployAdapter, WorkersSubdomain: cfg.CloudflareWorkersSubdomain}
-	bundleH := &bundles.Handler{Store: st, Obs: obs, Events: dispatcher, Adapter: deployAdapter, BundleDir: cfg.BundleDir}
+	depH := &deployments.Handler{Store: st, Obs: obs, Events: dispatcher, Adapter: deployAdapter, WorkersSubdomain: cfg.CloudflareWorkersSubdomain, Quotas: quotaGuard}
+	bundleH := &bundles.Handler{Store: st, Obs: obs, Events: dispatcher, Adapter: deployAdapter, BundleDir: cfg.BundleDir, Quotas: quotaGuard}
 	cfSvc := deps.CloudflareService
 	if cfSvc == nil {
 		cfSvc = cloudflare.NewService(cfg)
@@ -107,12 +109,12 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	if r2 == nil {
 		r2 = storage.NewR2Client(cfg.R2Mode, cfg.R2Endpoint, cfg.CFAccountID, cfg.CFAPIToken, cfg.R2AccessKeyID, cfg.R2SecretKey)
 	}
-	storH := &storage.Handler{Store: st, R2: storage.NewStubR2Adapter(cfg.R2Endpoint, cfg.JWTSecret), Client: r2}
+	storH := &storage.Handler{Store: st, R2: storage.NewStubR2Adapter(cfg.R2Endpoint, cfg.JWTSecret), Client: r2, Quotas: quotaGuard}
 	dbProv := deps.DBProvisioner
 	if dbProv == nil {
 		dbProv = databases.NewProvisioner(cfg.DBProvisionMode, cfg.TenantDatabaseURL, cfg.BackupDir, cfg.DBIsolationMode)
 	}
-	dbH := &databases.Handler{Store: st, Obs: obs, Provisioner: dbProv}
+	dbH := &databases.Handler{Store: st, Obs: obs, Provisioner: dbProv, Quotas: quotaGuard}
 	configureNeonDatabases(cfg, dbH, ring, logger)
 	delay := time.Duration(cfg.JobStepDelayMs) * time.Millisecond
 	engine := upgrades.NewEngine(st, delay)
@@ -388,6 +390,10 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 			ZoneID: cfg.CloudflareZoneID, APIToken: cfg.CFAPIToken,
 		}, logger)
 	}
+	if domH.Quotas == nil {
+		domH.Quotas = quotaGuard
+	}
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/quotas", guard.RequireOrgRole(domain.RoleViewer, quotaGuard.GetQuotas))
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/domains", guard.RequireProjectRole(domain.RoleViewer, domH.List))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/domains", guard.RequireProjectRole(domain.RoleDeveloper, domH.Create))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/domains/{domainId}/verify", guard.RequireProjectRole(domain.RoleDeveloper, domH.Verify))
