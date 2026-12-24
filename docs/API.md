@@ -342,3 +342,24 @@ Configuration: `QUOTA_ENFORCEMENT_ENABLED` (default `true`).
 | `GET` | `/api/v1/projects/{projectId}/git/deliveries` | Viewer+ | List recent GitHub webhook deliveries newest-first (`?limit=25`). |
 | `POST` | `/api/v1/projects/{projectId}/git/test-webhook` | Developer+ | Simulate a GitHub `push` event (`{ branch, commit_message, commit_sha }`) through the live auto-deploy/preview pipeline. |
 | `POST` | `/api/v1/webhooks/github/{projectId}` | Public (HMAC-SHA256) | GitHub webhook receiver verified via `X-Hub-Signature-256`. Handles `ping` and `push` (production deploys, branch previews, delivery deduplication, and daily deployment quota enforcement). |
+
+## Upgrade 3: Live Worker Metrics, Runtime Logs & Custom Domain Routing
+
+### `GET /api/v1/projects/{projectId}/workers/metrics?window=1h|24h|7d`
+- **RBAC:** Viewer+
+- **Response:** `{ project_id, worker_name, worker_url, window, source ("cloudflare_live"|"stub"), warning?, totals: { requests, errors, error_rate, subrequests, cpu_time_p50_ms, cpu_time_p99_ms, duration_p50_ms, duration_p99_ms }, series: [...], generated_at }`
+
+### `GET /api/v1/projects/{projectId}/workers/logs?level=all|info|warn|error&q=&limit=50`
+- **RBAC:** Viewer+
+- **Response:** `{ logs: WorkerRuntimeLog[], total, project_id, worker_name, worker_url, mode, source }`
+
+### `POST /api/v1/projects/{projectId}/workers/logs/probe`
+- **RBAC:** Developer+
+- **Body (optional):** `{ "path": "/" }`
+- **Response (201):** `{ log: WorkerRuntimeLog, worker_url, target_url, mode }`
+
+### `POST /api/v1/projects/{projectId}/domains/{domainId}/bind-worker`
+- **RBAC:** Developer+
+- **Precondition:** Custom domain must have `dns_verified: true` (otherwise `400 domain_not_verified`).
+- **Body (optional):** `{ "worker_script_name": "edge-commerce-api" }` (defaults to project Worker script name)
+- **Response (200):** `{ domain: CustomDomain, worker_routing_mode: "live" | "stub" }`

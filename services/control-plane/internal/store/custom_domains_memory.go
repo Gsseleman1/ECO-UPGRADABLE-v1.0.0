@@ -19,6 +19,9 @@ func normalizeCustomDomain(d *domain.CustomDomain) {
 	if d.SSLStatus == "" {
 		d.SSLStatus = "pending"
 	}
+	if d.WorkerRouteStatus == "" {
+		d.WorkerRouteStatus = "pending"
+	}
 }
 
 func (s *MemoryStore) ListCustomDomains(_ context.Context, projectID string) ([]domain.CustomDomain, error) {

@@ -21,8 +21,10 @@ import (
 // Options configures custom domain behaviour.
 type Options struct {
 	Mode             string // stub | live
+	DeployMode       string // CLOUDFLARE_DEPLOY_MODE: stub | live
 	AppDomain        string // POPDEPLOY_APP_DOMAIN (normalized)
 	WorkersSubdomain string // CLOUDFLARE_WORKERS_SUBDOMAIN (normalized)
+	AccountID        string // CLOUDFLARE_ACCOUNT_ID
 	ZoneID           string
 	APIToken         string
 	APIBase          string // optional override (tests)
@@ -30,11 +32,12 @@ type Options struct {
 
 // Handler serves project custom domain endpoints.
 type Handler struct {
-	Store    store.Store
-	Resolver DNSResolver
-	Provider HostnameProvider // nil => stub behaviour
-	Logger   *slog.Logger
-	opts     Options
+	Store         store.Store
+	Resolver      DNSResolver
+	Provider      HostnameProvider     // nil => stub behaviour
+	WorkerDomains WorkerDomainProvider // nil => stub worker routing
+	Logger        *slog.Logger
+	opts          Options
 	// Upgrade 1: optional per-plan quota guardrails (nil = disabled)
 	Quotas *billing.QuotaGuard
 }
@@ -61,6 +64,14 @@ func NewHandler(st store.Store, opts Options, logger *slog.Logger) *Handler {
 			logger.Warn("CUSTOM_DOMAIN_MODE=live but CLOUDFLARE_ZONE_ID or CLOUDFLARE_API_TOKEN is unset; custom domains fall back to stub SSL handling")
 		}
 	}
+	deployLive := strings.EqualFold(strings.TrimSpace(opts.DeployMode), "live")
+	if (opts.Mode == "live" || deployLive) && opts.AccountID != "" && opts.APIToken != "" {
+		wc := NewCloudflareWorkerDomainsClient(opts.AccountID, opts.ZoneID, opts.APIToken)
+		if opts.APIBase != "" {
+			wc.APIBase = opts.APIBase
+		}
+		h.WorkerDomains = wc
+	}
 	return h
 }
 
@@ -73,6 +84,17 @@ func (h *Handler) SetResolver(r DNSResolver) {
 
 // SetProvider overrides the Cloudflare custom hostname provider (tests).
 func (h *Handler) SetProvider(p HostnameProvider) { h.Provider = p }
+
+// SetWorkerDomainsProvider overrides the Cloudflare Workers Domains provider (tests).
+func (h *Handler) SetWorkerDomainsProvider(p WorkerDomainProvider) { h.WorkerDomains = p }
+
+// WorkerRoutingMode returns "live" when a Cloudflare Workers Domains provider is active.
+func (h *Handler) WorkerRoutingMode() string {
+	if h.WorkerDomains != nil {
+		return "live"
+	}
+	return "stub"
+}
 
 // Mode returns the effective mode: "live" only when a Cloudflare provider is active.
 func (h *Handler) Mode() string {
@@ -495,10 +517,122 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if d.WorkerDomainID != "" && h.WorkerDomains != nil && !strings.HasPrefix(d.WorkerDomainID, "stub_") {
+		if err := h.WorkerDomains.DeleteWorkerDomain(r.Context(), d.WorkerDomainID); err != nil && h.Logger != nil {
+			h.Logger.Warn("best-effort cloudflare worker domain delete failed", "hostname", d.Hostname, "worker_domain_id", d.WorkerDomainID, "error", err.Error())
+		}
+	}
 	if err := h.Store.DeleteCustomDomain(r.Context(), project.ID, d.ID); err != nil {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "internal_error", "could not delete custom domain", nil)
 		return
 	}
 	h.audit(r, project, "domain.deleted", d, nil)
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": d.ID, "hostname": d.Hostname})
+}
+
+func (h *Handler) defaultWorkerScriptName(ctx context.Context, project domain.Project) string {
+	if w := h.latestWorkerHost(ctx, project.ID); w != "" {
+		if label, sub, ok := strings.Cut(w, "."); ok && label != "" && strings.HasSuffix(sub, ".workers.dev") {
+			return label
+		}
+	}
+	return scriptSlug(project.Slug)
+}
+
+func newStubWorkerDomainID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return "stub_wdom_" + hex.EncodeToString(b)
+}
+
+// BindWorker handles POST /api/v1/projects/{projectId}/domains/{domainId}/bind-worker.
+func (h *Handler) BindWorker(w http.ResponseWriter, r *http.Request) {
+	project, ok := h.project(w, r)
+	if !ok {
+		return
+	}
+	d, ok := h.load(w, r, project.ID)
+	if !ok {
+		return
+	}
+	if !d.DNSVerified {
+		httputil.WriteError(w, r, http.StatusBadRequest, "domain_not_verified", "verify DNS ownership before binding this domain to a Worker", nil)
+		return
+	}
+	var req struct {
+		WorkerScriptName string `json:"worker_script_name"`
+	}
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := httputil.DecodeJSON(r, &req); err != nil {
+			httputil.WriteError(w, r, http.StatusBadRequest, "invalid_json", "invalid request body: "+err.Error(), nil)
+			return
+		}
+	}
+	scriptName := strings.TrimSpace(req.WorkerScriptName)
+	if scriptName == "" {
+		scriptName = h.defaultWorkerScriptName(r.Context(), project)
+	} else {
+		scriptName = scriptSlug(scriptName)
+	}
+
+	now := time.Now().UTC()
+	d.WorkerScriptName = scriptName
+
+	if h.WorkerDomains != nil {
+		binding, err := h.WorkerDomains.BindWorkerDomain(r.Context(), d.Hostname, scriptName, "production")
+		if err != nil {
+			d.WorkerRouteStatus = "failed"
+			d.WorkerRouteError = err.Error()
+			updated, _ := h.Store.UpdateCustomDomain(r.Context(), d)
+			_, _ = h.Store.InsertWorkerRuntimeLog(r.Context(), domain.WorkerRuntimeLog{
+				ProjectID:  project.ID,
+				OrgID:      project.OrgID,
+				WorkerName: scriptName,
+				Level:      "error",
+				Source:     "routing",
+				Message:    "Failed to bind custom domain " + d.Hostname + " to Worker " + scriptName + ": " + err.Error(),
+				CreatedAt:  now,
+			})
+			httputil.WriteError(w, r, http.StatusBadGateway, "cloudflare_worker_route_failed", err.Error(), map[string]any{"domain": view(updated)})
+			return
+		}
+		d.WorkerDomainID = binding.ID
+		d.WorkerRouteStatus = "active"
+		d.WorkerRoutedAt = &now
+		d.WorkerRouteError = ""
+	} else {
+		if d.WorkerDomainID == "" {
+			d.WorkerDomainID = newStubWorkerDomainID()
+		}
+		d.WorkerRouteStatus = "active"
+		d.WorkerRoutedAt = &now
+		d.WorkerRouteError = ""
+	}
+
+	updated, err := h.Store.UpdateCustomDomain(r.Context(), d)
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "internal_error", "could not update custom domain worker binding", nil)
+		return
+	}
+
+	_, _ = h.Store.InsertWorkerRuntimeLog(r.Context(), domain.WorkerRuntimeLog{
+		ProjectID:  project.ID,
+		OrgID:      project.OrgID,
+		WorkerName: scriptName,
+		Level:      "info",
+		Source:     "routing",
+		Message:    "Bound custom domain " + updated.Hostname + " -> Worker " + scriptName + " (" + h.WorkerRoutingMode() + ")",
+		CreatedAt:  now,
+	})
+	h.audit(r, project, "domain.worker_bound", updated, map[string]any{
+		"worker_script_name":  updated.WorkerScriptName,
+		"worker_route_status": updated.WorkerRouteStatus,
+		"worker_domain_id":    updated.WorkerDomainID,
+		"worker_routing_mode": h.WorkerRoutingMode(),
+	})
+
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"domain":              view(updated),
+		"worker_routing_mode": h.WorkerRoutingMode(),
+	})
 }

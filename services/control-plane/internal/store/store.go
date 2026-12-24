@@ -218,4 +218,8 @@ type Store interface {
 	CreateCustomDomain(ctx context.Context, d domain.CustomDomain) (domain.CustomDomain, error)
 	UpdateCustomDomain(ctx context.Context, d domain.CustomDomain) (domain.CustomDomain, error)
 	DeleteCustomDomain(ctx context.Context, projectID, domainID string) error
+
+	// Upgrade 3: worker runtime logs
+	InsertWorkerRuntimeLog(ctx context.Context, entry domain.WorkerRuntimeLog) (domain.WorkerRuntimeLog, error)
+	ListWorkerRuntimeLogs(ctx context.Context, filter domain.WorkerRuntimeLogFilter) ([]domain.WorkerRuntimeLog, error)
 }

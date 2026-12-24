@@ -21,6 +21,7 @@ import {
   ScrollText,
   Settings,
   ShieldCheck,
+  Terminal,
   Zap,
 } from "lucide-react";
 import type { OrgRole } from "@eco/shared-types";
@@ -35,6 +36,7 @@ const NAV_ITEMS = [
   { href: "/databases", label: "Databases", icon: Database },
   { href: "/storage", label: "Storage (R2)", icon: HardDrive },
   { href: "/domains", label: "Domains", icon: Globe },
+  { href: "/observability", label: "Observability", icon: Terminal },
   { href: "/upgrades", label: "Upgrade Engine", icon: Layers },
   { href: "/identity", label: "Identity & Access", icon: ShieldCheck },
   { href: "/env", label: "Env Vars", icon: KeyRound },

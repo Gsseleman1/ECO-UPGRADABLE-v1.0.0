@@ -105,6 +105,12 @@ import type {
   CustomDomainCreateResponse,
   CustomDomainVerifyResponse,
   CustomDomainTargetType,
+  CustomDomainBindWorkerResponse,
+  WorkerMetricsWindow,
+  WorkerMetricsResponse,
+  WorkerRuntimeLog,
+  WorkerRuntimeLogsResponse,
+  WorkerProbeResponse,
 } from "@eco/shared-types";
 import { DEMO_USERS, hasMinRole, INITIAL_DEMO_STATE } from "./demo-data";
 
@@ -3473,6 +3479,11 @@ class EcoApiClient {
         cloudflare_hostname_id: "",
         last_error: "",
         last_checked_at: null,
+        worker_script_name: "",
+        worker_route_status: "pending",
+        worker_domain_id: "",
+        worker_routed_at: null,
+        worker_route_error: "",
         created_at: now,
         updated_at: now,
         txt_record: { type: "TXT", name: "_popdeploy-verify." + hostname, value: token },
@@ -3535,6 +3546,203 @@ class EcoApiClient {
       return;
     }
     await this.request("/api/v1/projects/" + projectId + "/domains/" + domainId, { method: "DELETE" }, 0);
+  }
+
+  // ---------- Upgrade 3: Worker Routing, Metrics & Live Edge Logs ----------
+  async bindDomainToWorker(projectId: string, domainId: string, workerScriptName?: string): Promise<CustomDomainBindWorkerResponse> {
+    if (this.demoMode) {
+      await sleep(220);
+      assertDemoRole(this.activeRole, "developer");
+      const d = demoCustomDomains.find((x) => x.id === domainId && x.project_id === projectId);
+      if (!d) throw new ApiClientError(404, "domain_not_found", "custom domain not found");
+      if (!d.dns_verified) {
+        throw new ApiClientError(400, "domain_not_verified", "verify DNS ownership before binding this domain to a Worker");
+      }
+      const proj = demoStore.projects.find((p) => p.id === projectId);
+      const script = (workerScriptName || proj?.slug || "edge-worker").toLowerCase().replace(/[^a-z0-9-]/g, "-");
+      const now = new Date().toISOString();
+      d.worker_script_name = script;
+      d.worker_route_status = "active";
+      d.worker_domain_id = d.worker_domain_id || "stub_wdom_" + Math.random().toString(16).slice(2, 10);
+      d.worker_routed_at = now;
+      d.worker_route_error = "";
+      d.updated_at = now;
+      demoWorkerLogs.unshift({
+        id: uid("wlog_demo"),
+        project_id: projectId,
+        org_id: proj?.org_id || "org_acme_01",
+        worker_name: script,
+        level: "info",
+        source: "routing",
+        message: "Bound custom domain " + d.hostname + " -> Worker " + script + " (stub)",
+        method: "",
+        path: "",
+        status_code: 0,
+        duration_ms: 0,
+        ray_id: "",
+        created_at: now,
+      });
+      return { domain: { ...d }, worker_routing_mode: "stub" };
+    }
+    return this.request<CustomDomainBindWorkerResponse>(
+      "/api/v1/projects/" + projectId + "/domains/" + domainId + "/bind-worker",
+      { method: "POST", body: JSON.stringify(workerScriptName ? { worker_script_name: workerScriptName } : {}) },
+      0
+    );
+  }
+
+  async getWorkerMetrics(projectId: string, window: WorkerMetricsWindow = "24h"): Promise<WorkerMetricsResponse> {
+    if (this.demoMode) {
+      const proj = demoStore.projects.find((p) => p.id === projectId);
+      const workerName = (proj?.slug || "edge-commerce-api").toLowerCase().replace(/[^a-z0-9-]/g, "-");
+      const workerURL = "https://" + workerName + ".popdeploy.workers.dev";
+      const count = window === "1h" ? 12 : window === "7d" ? 14 : 24;
+      const stepMs = window === "1h" ? 5 * 60_000 : window === "7d" ? 12 * 3_600_000 : 3_600_000;
+      const baseReqs = window === "1h" ? 55 : window === "7d" ? 1450 : 210;
+      const now = Date.now();
+      const series = Array.from({ length: count }, (_, i) => {
+        const reqs = baseReqs + ((i * 31 + 19) % 85);
+        const errs = i % 5 === 0 ? 1 + (i % 2) : 0;
+        return {
+          timestamp: new Date(now - (count - 1 - i) * stepMs).toISOString(),
+          requests: reqs,
+          errors: errs,
+          subrequests: Math.floor(reqs / 3),
+          cpu_time_p50_ms: Number((1.1 + (i % 5) * 0.2).toFixed(2)),
+          cpu_time_p99_ms: Number((4.8 + (i % 4) * 0.9).toFixed(2)),
+          duration_p50_ms: Number((16 + (i % 7) * 2).toFixed(1)),
+          duration_p99_ms: Number((52 + (i % 6) * 5).toFixed(1)),
+        };
+      });
+      const requests = series.reduce((a, b) => a + b.requests, 0);
+      const errors = series.reduce((a, b) => a + b.errors, 0);
+      const subrequests = series.reduce((a, b) => a + b.subrequests, 0);
+      return {
+        project_id: projectId,
+        worker_name: workerName,
+        worker_url: workerURL,
+        window,
+        source: "stub",
+        totals: {
+          requests,
+          errors,
+          error_rate: requests > 0 ? Number(((errors / requests) * 100).toFixed(2)) : 0,
+          subrequests,
+          cpu_time_p50_ms: 1.5,
+          cpu_time_p99_ms: Math.max(...series.map((s) => s.cpu_time_p99_ms)),
+          duration_p50_ms: 22.0,
+          duration_p99_ms: Math.max(...series.map((s) => s.duration_p99_ms)),
+        },
+        series,
+        generated_at: new Date().toISOString(),
+      };
+    }
+    return this.request<WorkerMetricsResponse>(
+      "/api/v1/projects/" + projectId + "/workers/metrics?window=" + encodeURIComponent(window)
+    );
+  }
+
+  async listWorkerLogs(
+    projectId: string,
+    opts?: { level?: "all" | "info" | "warn" | "error"; q?: string; limit?: number }
+  ): Promise<WorkerRuntimeLogsResponse> {
+    if (this.demoMode) {
+      const proj = demoStore.projects.find((p) => p.id === projectId);
+      const workerName = (proj?.slug || "edge-commerce-api").toLowerCase().replace(/[^a-z0-9-]/g, "-");
+      const workerURL = "https://" + workerName + ".popdeploy.workers.dev";
+      if (!demoWorkerLogs.some((l) => l.project_id === projectId)) {
+        const now = Date.now();
+        demoWorkerLogs.push(
+          {
+            id: uid("wlog_seed"),
+            project_id: projectId,
+            org_id: proj?.org_id || "org_acme_01",
+            worker_name: workerName,
+            level: "info",
+            source: "deployment",
+            message: "Worker bundle deployed to production edge (global PoPs)",
+            method: "POST",
+            path: "/_deploy",
+            status_code: 200,
+            duration_ms: 142.3,
+            ray_id: "stub-seed01-DAR",
+            created_at: new Date(now - 120_000).toISOString(),
+          },
+          {
+            id: uid("wlog_seed"),
+            project_id: projectId,
+            org_id: proj?.org_id || "org_acme_01",
+            worker_name: workerName,
+            level: "warn",
+            source: "runtime",
+            message: "Cache miss on /api/catalog — fetched upstream Neon origin",
+            method: "GET",
+            path: "/api/catalog",
+            status_code: 200,
+            duration_ms: 88.4,
+            ray_id: "stub-seed02-DAR",
+            created_at: new Date(now - 60_000).toISOString(),
+          }
+        );
+      }
+      const lvl = opts?.level && opts.level !== "all" ? opts.level : "";
+      const q = (opts?.q || "").trim().toLowerCase();
+      const limit = opts?.limit || 50;
+      const filtered = demoWorkerLogs
+        .filter((l) => l.project_id === projectId)
+        .filter((l) => !lvl || l.level === lvl)
+        .filter((l) => !q || (l.message + " " + l.path + " " + l.ray_id + " " + l.source + " " + l.worker_name).toLowerCase().includes(q))
+        .slice(0, limit);
+      return {
+        logs: filtered,
+        total: filtered.length,
+        project_id: projectId,
+        worker_name: workerName,
+        worker_url: workerURL,
+        mode: "stub",
+        source: "stub",
+      };
+    }
+    const qs = new URLSearchParams();
+    if (opts?.level && opts.level !== "all") qs.set("level", opts.level);
+    if (opts?.q) qs.set("q", opts.q);
+    if (opts?.limit) qs.set("limit", String(opts.limit));
+    const suffix = qs.toString() ? "?" + qs.toString() : "";
+    return this.request<WorkerRuntimeLogsResponse>("/api/v1/projects/" + projectId + "/workers/logs" + suffix);
+  }
+
+  async probeWorker(projectId: string, path = "/"): Promise<WorkerProbeResponse> {
+    if (this.demoMode) {
+      await sleep(180);
+      assertDemoRole(this.activeRole, "developer");
+      const proj = demoStore.projects.find((p) => p.id === projectId);
+      const workerName = (proj?.slug || "edge-commerce-api").toLowerCase().replace(/[^a-z0-9-]/g, "-");
+      const workerURL = "https://" + workerName + ".popdeploy.workers.dev";
+      const cleanPath = path.startsWith("/") ? path : "/" + path;
+      const duration = Number((19.5 + Math.random() * 24).toFixed(1));
+      const log: WorkerRuntimeLog = {
+        id: uid("wlog_probe"),
+        project_id: projectId,
+        org_id: proj?.org_id || "org_acme_01",
+        worker_name: workerName,
+        level: "info",
+        source: "runtime",
+        message: "Simulated edge probe GET " + cleanPath + " -> 200 OK (" + duration + "ms)",
+        method: "GET",
+        path: cleanPath,
+        status_code: 200,
+        duration_ms: duration,
+        ray_id: "stub-" + Math.random().toString(16).slice(2, 10) + "-DAR",
+        created_at: new Date().toISOString(),
+      };
+      demoWorkerLogs.unshift(log);
+      return { log, worker_url: workerURL, target_url: workerURL + cleanPath, mode: "stub" };
+    }
+    return this.request<WorkerProbeResponse>(
+      "/api/v1/projects/" + projectId + "/workers/logs/probe",
+      { method: "POST", body: JSON.stringify({ path }) },
+      0
+    );
   }
 
 
@@ -3615,3 +3823,6 @@ const demoBillingState: Record<string, BillingProviderState> = {};
 // Milestone 4 demo-mode custom domains
 const demoCustomDomains: CustomDomain[] = [];
 const demoCustomDomainChecks = new Map<string, number>();
+
+// Upgrade 3 demo-mode worker runtime logs
+const demoWorkerLogs: WorkerRuntimeLog[] = [];

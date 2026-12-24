@@ -1399,6 +1399,11 @@ export interface CustomDomain {
   cloudflare_hostname_id: string;
   last_error: string;
   last_checked_at?: string | null;
+  worker_script_name?: string;
+  worker_route_status?: CustomDomainWorkerRouteStatus;
+  worker_domain_id?: string;
+  worker_routed_at?: string | null;
+  worker_route_error?: string;
   created_at: string;
   updated_at: string;
   txt_record: DNSRecord;
@@ -1430,4 +1435,84 @@ export interface CustomDomainVerifyResponse {
   message: string;
   txt_record: DNSRecord;
   cname_record: DNSRecord;
+}
+
+// ---------- Upgrade 3: Live Worker Logs, Metrics & Custom Domain Routing ----------
+export type CustomDomainWorkerRouteStatus = "pending" | "active" | "failed";
+
+export interface CustomDomainBindWorkerResponse {
+  domain: CustomDomain;
+  worker_routing_mode: "live" | "stub";
+}
+
+export type WorkerMetricsWindow = "1h" | "24h" | "7d";
+
+export interface WorkerMetricsBucket {
+  timestamp: string;
+  requests: number;
+  errors: number;
+  subrequests: number;
+  cpu_time_p50_ms: number;
+  cpu_time_p99_ms: number;
+  duration_p50_ms: number;
+  duration_p99_ms: number;
+}
+
+export interface WorkerMetricsTotals {
+  requests: number;
+  errors: number;
+  error_rate: number;
+  subrequests: number;
+  cpu_time_p50_ms: number;
+  cpu_time_p99_ms: number;
+  duration_p50_ms: number;
+  duration_p99_ms: number;
+}
+
+export interface WorkerMetricsResponse {
+  project_id: string;
+  worker_name: string;
+  worker_url: string;
+  window: WorkerMetricsWindow;
+  source: "cloudflare_live" | "stub";
+  warning?: string;
+  totals: WorkerMetricsTotals;
+  series: WorkerMetricsBucket[];
+  generated_at: string;
+}
+
+export type WorkerRuntimeLogLevel = "info" | "warn" | "error";
+export type WorkerRuntimeLogSource = "cloudflare_edge" | "deployment" | "webhook" | "routing" | "runtime";
+
+export interface WorkerRuntimeLog {
+  id: string;
+  project_id: string;
+  org_id: string;
+  worker_name: string;
+  level: WorkerRuntimeLogLevel;
+  source: WorkerRuntimeLogSource;
+  message: string;
+  method: string;
+  path: string;
+  status_code: number;
+  duration_ms: number;
+  ray_id: string;
+  created_at: string;
+}
+
+export interface WorkerRuntimeLogsResponse {
+  logs: WorkerRuntimeLog[];
+  total: number;
+  project_id: string;
+  worker_name: string;
+  worker_url: string;
+  mode: "live" | "stub";
+  source: "cloudflare_live" | "stub";
+}
+
+export interface WorkerProbeResponse {
+  log: WorkerRuntimeLog;
+  worker_url: string;
+  target_url: string;
+  mode: "live" | "stub";
 }

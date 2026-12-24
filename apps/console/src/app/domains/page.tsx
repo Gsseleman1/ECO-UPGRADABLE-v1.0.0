@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { BookOpen, Check, ChevronDown, ChevronRight, Copy, Globe, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { BookOpen, Check, ChevronDown, ChevronRight, Copy, Globe, Link2, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import type { CustomDomain, CustomDomainListResponse, CustomDomainTargetType, CustomDomainVerifyResponse } from "@eco/shared-types";
 import { apiClient, ApiClientError } from "@/lib/api";
 import { useConsole } from "@/components/ConsoleProvider";
@@ -197,6 +197,24 @@ export default function DomainsPage() {
     }
   };
 
+  const bindWorker = async (d: CustomDomain) => {
+    if (!activeProject) return;
+    setBusyId(d.id);
+    try {
+      const res = await apiClient.bindDomainToWorker(activeProject.id, d.id);
+      notify(
+        "Domain routed to Worker",
+        "success",
+        `${res.domain.hostname} -> ${res.domain.worker_script_name || "worker"} (${res.worker_routing_mode})`
+      );
+      await load();
+    } catch (err) {
+      handleError(err, "Could not bind domain to Worker");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const remove = async (d: CustomDomain) => {
     if (!activeProject) return;
     if (confirmDelete !== d.id) {
@@ -310,12 +328,45 @@ export default function DomainsPage() {
                     <div className="mt-2 flex flex-wrap gap-2">
                       <StatusBadge ok={d.dns_verified} okLabel="DNS Verified" pendingLabel="DNS Pending" />
                       <StatusBadge ok={d.ssl_status === "active"} failed={d.ssl_status === "failed"} okLabel="SSL Active" pendingLabel="SSL Pending" />
+                      {d.target_type === "worker" && (
+                        <span
+                          data-testid="worker-route-badge"
+                          className={
+                            "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium " +
+                            (d.worker_route_status === "active"
+                              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                              : d.worker_route_status === "failed"
+                              ? "border-red-500/30 bg-red-500/10 text-red-300"
+                              : "border-zinc-700 bg-zinc-900 text-zinc-400")
+                          }
+                        >
+                          <Link2 className="h-3 w-3" />
+                          {d.worker_route_status === "active"
+                            ? `Routed · ${d.worker_script_name || "worker"}`
+                            : d.worker_route_status === "failed"
+                            ? "Route Failed"
+                            : d.dns_verified
+                            ? "Ready to Route"
+                            : "Pending DNS"}
+                        </span>
+                      )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <ActionButton variant="secondary" onClick={() => void verify(d)} loading={busyId === d.id} disabled={!canWrite}>
                       <RefreshCw className="h-3.5 w-3.5" /> Verify DNS
                     </ActionButton>
+                    {d.target_type === "worker" && d.dns_verified && (
+                      <ActionButton
+                        variant={d.worker_route_status === "active" ? "secondary" : "primary"}
+                        onClick={() => void bindWorker(d)}
+                        loading={busyId === d.id}
+                        disabled={!canWrite}
+                        data-testid="bind-worker-btn"
+                      >
+                        <Link2 className="h-3.5 w-3.5" /> {d.worker_route_status === "active" ? "Re-bind Worker" : "Bind to Worker"}
+                      </ActionButton>
+                    )}
                     <ActionButton variant="danger" onClick={() => void remove(d)} disabled={!canWrite || busyId === d.id}>
                       <Trash2 className="h-3.5 w-3.5" /> {confirmDelete === d.id ? "Confirm delete" : "Delete"}
                     </ActionButton>

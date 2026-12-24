@@ -186,3 +186,69 @@ test.describe("PopDeploy Upgrade 2: GitHub Auto-Deploy & Branch Previews", () =>
     await expect(page.getByText("feat/new-ui").first()).toBeVisible();
   });
 });
+
+test.describe("PopDeploy Upgrade 3: Live Worker Logs, Metrics & Custom Domain Routing", () => {
+  test("14. /observability displays Worker KPIs, switches 1h/24h/7d windows, probes Worker, and filters logs", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/observability");
+    await expect(page.getByRole("heading", { name: /^Observability$/i })).toBeVisible();
+    await expect(page.getByTestId("worker-metrics-source")).toBeVisible();
+    await expect(page.getByTestId("kpi-total-requests")).toBeVisible();
+    await expect(page.getByTestId("kpi-error-rate")).toBeVisible();
+    await expect(page.getByTestId("kpi-cpu-p99")).toBeVisible();
+    await expect(page.getByTestId("kpi-active-worker")).toBeVisible();
+
+    // Switch time windows 1h -> 7d -> 24h
+    await page.getByTestId("window-btn-1h").click();
+    await expect(page.getByText(/Window: 1h/i)).toBeVisible();
+    await page.getByTestId("window-btn-7d").click();
+    await expect(page.getByText(/Window: 7d/i)).toBeVisible();
+    await page.getByTestId("window-btn-24h").click();
+    await expect(page.getByText(/Window: 24h/i)).toBeVisible();
+
+    // Probe Live Worker and verify new log entry appears
+    await page.getByRole("button", { name: /Probe Live Worker/i }).click();
+    await expect(page.getByTestId("worker-log-row").first()).toContainText(/probe GET \//i);
+
+    // Filter logs by Info + search query "probe"
+    await page.getByTestId("log-level-info").click();
+    await page.getByTestId("worker-logs-search").fill("probe");
+    await expect(page.getByTestId("worker-log-row").first()).toContainText(/probe GET \//i);
+
+    // Filter by Error (the 200 OK probe should not match error level)
+    await page.getByTestId("log-level-error").click();
+    await expect(page.getByText(/No Worker runtime logs match your filter/i)).toBeVisible();
+  });
+
+  test("15. /domains binds a verified custom domain to the project Worker and displays Routed badge", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/domains");
+    await expect(page.getByRole("heading", { name: /^Domains$/i }).first()).toBeVisible();
+
+    if (USE_DEMO_MODE) {
+      await page.getByLabel("Hostname").fill("route.example.com");
+      await page.getByRole("button", { name: /Add Domain/i }).click();
+      const card = page.getByTestId("custom-domain-card").first();
+      await expect(card.getByTestId("worker-route-badge")).toContainText("Pending DNS");
+
+      // Two Verify DNS clicks simulate propagation in demo mode
+      await card.getByRole("button", { name: /Verify DNS/i }).click();
+      await expect(page.getByTestId("verify-result")).toBeVisible();
+      await card.getByRole("button", { name: /Verify DNS/i }).click();
+      await expect(card.getByText("DNS Verified", { exact: true })).toBeVisible();
+
+      // Bind to Worker
+      await card.getByRole("button", { name: /Bind to Worker/i }).click();
+      await expect(card.getByTestId("worker-route-badge")).toContainText(/Routed ·/i);
+    } else {
+      // Live mode: bind any verified domain card (seeded in E2E) or assert Pending DNS badge on existing cards
+      const bindBtn = page.getByRole("button", { name: /Bind to Worker/i }).first();
+      if (await bindBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
+        await bindBtn.click();
+        await expect(page.getByTestId("worker-route-badge").filter({ hasText: /Routed ·/i }).first()).toBeVisible();
+      } else {
+        await expect(page.getByTestId("worker-route-badge").first()).toBeVisible();
+      }
+    }
+  });
+});

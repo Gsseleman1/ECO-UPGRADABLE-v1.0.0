@@ -79,6 +79,9 @@ type MemoryStore struct {
 
 	// Milestone 4: custom domains (domain ID -> domain)
 	customDomains map[string]domain.CustomDomain
+
+	// Upgrade 3: worker runtime logs
+	workerLogs []domain.WorkerRuntimeLog
 }
 
 type memberEntry struct {

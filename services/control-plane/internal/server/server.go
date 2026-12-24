@@ -30,6 +30,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/store"
 	"github.com/eco-upgradable/control-plane/internal/upgrades"
 	"github.com/eco-upgradable/control-plane/internal/webhooks"
+	"github.com/eco-upgradable/control-plane/internal/workers"
 )
 
 // NewHandler builds the HTTP handler with default dependencies (stub R2, no job bus).
@@ -55,6 +56,8 @@ type Deps struct {
 	DBProvisioner databases.Provisioner
 	// Milestone 4 (optional; built from config if nil)
 	CustomDomains *domains.Handler
+	// Upgrade 3 (optional; built from config if nil)
+	Workers *workers.Handler
 }
 
 // New builds the HTTP handler with explicit dependencies.
@@ -397,11 +400,12 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("GET /api/v1/orgs/{orgId}/audit-logs", guard.RequireOrgRole(domain.RoleViewer, auditH.OrgLogs))
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/audit-logs", guard.RequireProjectRole(domain.RoleViewer, auditH.ProjectLogs))
 
-	// Milestone 4: custom domains & branded URLs
+	// Milestone 4 + Upgrade 3: custom domains, branded URLs & Worker routing
 	domH := deps.CustomDomains
 	if domH == nil {
 		domH = domains.NewHandler(st, domains.Options{
-			Mode: cfg.CustomDomainMode, AppDomain: cfg.PopDeployAppDomain, WorkersSubdomain: cfg.CloudflareWorkersSubdomain,
+			Mode: cfg.CustomDomainMode, DeployMode: cfg.DeployMode, AppDomain: cfg.PopDeployAppDomain,
+			WorkersSubdomain: cfg.CloudflareWorkersSubdomain, AccountID: cfg.CFAccountID,
 			ZoneID: cfg.CloudflareZoneID, APIToken: cfg.CFAPIToken,
 		}, logger)
 	}
@@ -412,7 +416,23 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/domains", guard.RequireProjectRole(domain.RoleViewer, domH.List))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/domains", guard.RequireProjectRole(domain.RoleDeveloper, domH.Create))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/domains/{domainId}/verify", guard.RequireProjectRole(domain.RoleDeveloper, domH.Verify))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/domains/{domainId}/bind-worker", guard.RequireProjectRole(domain.RoleDeveloper, domH.BindWorker))
 	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/domains/{domainId}", guard.RequireProjectRole(domain.RoleDeveloper, domH.Delete))
+
+	// Upgrade 3: live Worker metrics, runtime logs & edge probes
+	workersH := deps.Workers
+	if workersH == nil {
+		workersH = workers.NewHandler(st, workers.Options{
+			DeployMode:       cfg.DeployMode,
+			AccountID:        cfg.CFAccountID,
+			APIToken:         cfg.CFAPIToken,
+			WorkersSubdomain: cfg.CloudflareWorkersSubdomain,
+			AppDomain:        cfg.PopDeployAppDomain,
+		}, logger)
+	}
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/workers/metrics", guard.RequireProjectRole(domain.RoleViewer, workersH.GetMetrics))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/workers/logs", guard.RequireProjectRole(domain.RoleViewer, workersH.ListLogs))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/workers/logs/probe", guard.RequireProjectRole(domain.RoleDeveloper, workersH.ProbeWorker))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)
