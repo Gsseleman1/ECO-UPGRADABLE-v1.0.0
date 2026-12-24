@@ -121,6 +121,9 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 		if deps.Jobs.Deployer == nil {
 			deps.Jobs.Deployer = deployAdapter
 		}
+		if deps.Jobs.EnvCipher == nil {
+			deps.Jobs.EnvCipher = ring
+		}
 	}
 	upgH := &upgrades.Handler{Store: st, Engine: engine, Subject: jobs.SubjectUpgrades}
 	if deps.Jobs != nil {

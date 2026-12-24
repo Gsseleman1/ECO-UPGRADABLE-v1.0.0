@@ -73,17 +73,14 @@ func (c *CloudflareR2Client) BuildRESTRequest(ctx context.Context, method, path 
 	return req, nil
 }
 
-// BuildS3Request constructs a SigV4 query-presigned S3 request against R2.
+// BuildS3Request constructs a SigV4 query-presigned S3 request against R2 with
+// all query parameters included in the SigV4 canonical query string.
 func (c *CloudflareR2Client) BuildS3Request(ctx context.Context, method, bucket, key string, query url.Values) (*http.Request, error) {
 	if !c.hasS3Creds() {
 		return nil, ErrR2CredentialsMissing
 	}
-	signed := c.signer.Presign(method, bucket, key, 5*time.Minute, time.Now())
-	target := signed.URL
-	if len(query) > 0 {
-		target += "&" + query.Encode()
-	}
-	return http.NewRequestWithContext(ctx, method, target, nil)
+	signed := c.signer.PresignWithQuery(method, bucket, key, query, 5*time.Minute, time.Now())
+	return http.NewRequestWithContext(ctx, method, signed.URL, nil)
 }
 
 func (c *CloudflareR2Client) doREST(ctx context.Context, method, path string, body any, jurisdiction string, out any) error {
@@ -373,7 +370,11 @@ func (c *CloudflareR2Client) DeleteObject(ctx context.Context, bucket, key strin
 	if err != nil {
 		return err
 	}
-	resp.Body.Close()
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotFound {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("abort multipart upload returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
 	return nil
 }
 
@@ -444,11 +445,17 @@ func (c *CloudflareR2Client) CompleteMultipartUpload(ctx context.Context, bucket
 		return ObjectHead{}, err
 	}
 	req.Body = io.NopCloser(bytes.NewReader(raw))
+	req.ContentLength = int64(len(raw))
+	req.Header.Set("Content-Type", "application/xml")
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
 		return ObjectHead{}, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return ObjectHead{}, fmt.Errorf("complete multipart upload returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
 	var res struct {
 		ETag string `xml:"ETag"`
 	}

@@ -65,7 +65,15 @@ func awsURIEncode(s string, encodeSlash bool) string {
 }
 
 // Presign returns a SigV4 presigned URL for method (GET or PUT).
+// Presign generates a SigV4 query-presigned URL without extra query parameters.
 func (s *SigV4Signer) Presign(method, bucket, key string, ttl time.Duration, now time.Time) PresignedRequest {
+	return s.PresignWithQuery(method, bucket, key, nil, ttl, now)
+}
+
+// PresignWithQuery generates a SigV4 query-presigned URL that includes extraQuery
+// (e.g. list-type=2, prefix=..., cors=, uploads=, uploadId=...) inside the signed
+// canonical query string so Cloudflare R2 / S3 accepts the signature.
+func (s *SigV4Signer) PresignWithQuery(method, bucket, key string, extraQuery url.Values, ttl time.Duration, now time.Time) PresignedRequest {
 	if ttl <= 0 {
 		ttl = 15 * time.Minute
 	}
@@ -93,14 +101,30 @@ func (s *SigV4Signer) Presign(method, bucket, key string, ttl time.Duration, now
 		"X-Amz-Expires":       fmt.Sprintf("%d", int(ttl.Seconds())),
 		"X-Amz-SignedHeaders": "host",
 	}
-	keys := make([]string, 0, len(params))
-	for k := range params {
-		keys = append(keys, k)
+	type kv struct{ k, v string }
+	pairs := make([]kv, 0, len(params)+len(extraQuery))
+	for k, v := range params {
+		pairs = append(pairs, kv{awsURIEncode(k, true), awsURIEncode(v, true)})
 	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(keys))
-	for _, k := range keys {
-		parts = append(parts, awsURIEncode(k, true)+"="+awsURIEncode(params[k], true))
+	for k, vals := range extraQuery {
+		ek := awsURIEncode(k, true)
+		if len(vals) == 0 {
+			pairs = append(pairs, kv{ek, ""})
+			continue
+		}
+		for _, v := range vals {
+			pairs = append(pairs, kv{ek, awsURIEncode(v, true)})
+		}
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		if pairs[i].k == pairs[j].k {
+			return pairs[i].v < pairs[j].v
+		}
+		return pairs[i].k < pairs[j].k
+	})
+	parts := make([]string, 0, len(pairs))
+	for _, p := range pairs {
+		parts = append(parts, p.k+"="+p.v)
 	}
 	canonicalQuery := strings.Join(parts, "&")
 

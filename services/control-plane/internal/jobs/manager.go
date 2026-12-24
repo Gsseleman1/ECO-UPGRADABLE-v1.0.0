@@ -30,6 +30,8 @@ type Manager struct {
 
 	// Batch 6: Cloudflare Workers/Pages deployment adapter used by deployment jobs.
 	Deployer deployments.DeployAdapter
+	// EnvCipher decrypts project environment variables for live Worker bindings.
+	EnvCipher EnvDecryptor
 	// Usage receives metering events (webhook.delivered is recorded by the dispatcher;
 	// deployment jobs record deployment.rolled_back through handlers).
 }
@@ -40,6 +42,11 @@ func (m *Manager) DeployAdapterMode() string {
 		return "none"
 	}
 	return m.Deployer.Mode()
+}
+
+// EnvDecryptor decrypts stored project environment variables (implemented by *envvars.KeyRing).
+type EnvDecryptor interface {
+	DecryptWithVersion(ciphertext, keyVersion string) (string, error)
 }
 
 // EventEmitter receives platform status-change events (implemented by webhooks.Dispatcher).
@@ -126,7 +133,7 @@ func (m *Manager) handle(ctx context.Context, d Delivery) {
 	if maxAttempts <= 0 {
 		maxAttempts = 3
 	}
-	permanent := errors.Is(err, store.ErrNotFound) || errors.Is(err, deployments.ErrDeployCredentialsMissing)
+	permanent := errors.Is(err, store.ErrNotFound) || errors.Is(err, deployments.ErrDeployCredentialsMissing) || errors.Is(err, deployments.ErrInvalidRepoURL) || errors.Is(err, deployments.ErrBuildFailed)
 	if permanent || attempt >= maxAttempts {
 		reason := err.Error()
 		if permanent {
@@ -164,6 +171,37 @@ func (m *Manager) handle(ctx context.Context, d Delivery) {
 	_ = d.Nak(delay)
 }
 
+func payloadString(payload map[string]any, key string) string {
+	if payload == nil {
+		return ""
+	}
+	v, _ := payload[key].(string)
+	return v
+}
+
+func (m *Manager) loadWorkerBindings(ctx context.Context, projectID, environment string) []deployments.WorkerBinding {
+	if m.EnvCipher == nil {
+		return nil
+	}
+	vars, err := m.Store.ListEnvVars(ctx, projectID, environment)
+	if err != nil || len(vars) == 0 {
+		return nil
+	}
+	bindings := make([]deployments.WorkerBinding, 0, len(vars))
+	for _, ev := range vars {
+		plain, derr := m.EnvCipher.DecryptWithVersion(ev.EncryptedValue, ev.KeyVersion)
+		if derr != nil {
+			continue
+		}
+		bindings = append(bindings, deployments.WorkerBinding{
+			Name:     ev.Key,
+			Value:    plain,
+			IsSecret: ev.IsSecret,
+		})
+	}
+	return bindings
+}
+
 func (m *Manager) runDeployment(ctx context.Context, env Envelope) error {
 	dep, err := m.Store.GetDeployment(ctx, env.ProjectID, env.ResourceID)
 	if err != nil {
@@ -181,19 +219,52 @@ func (m *Manager) runDeployment(ctx context.Context, env Envelope) error {
 		if p, perr := m.Store.GetProject(ctx, env.ProjectID); perr == nil && p.Slug != "" {
 			slug = p.Slug
 		}
+		repoURL := payloadString(env.Payload, "repo_url")
+		rootDir := payloadString(env.Payload, "root_dir")
+		entrypoint := payloadString(env.Payload, "entrypoint")
+		if repoURL == "" {
+			if gc, gerr := m.Store.GetGitConnection(ctx, env.ProjectID); gerr == nil {
+				repoURL = deployments.GitConnectionRepoURL(gc)
+			}
+		}
+		bindings := m.loadWorkerBindings(ctx, env.ProjectID, dep.Environment)
 		res, derr := m.Deployer.Deploy(ctx, deployments.DeployRequest{
 			ProjectID: env.ProjectID, ProjectSlug: slug, DeploymentID: dep.ID, Target: dep.Target,
 			Environment: dep.Environment, Branch: dep.Branch, CommitSHA: dep.CommitSHA, CommitMessage: dep.CommitMessage,
+			RepoURL: repoURL, RootDir: rootDir, Entrypoint: entrypoint, EnvBindings: bindings,
 		})
 		if derr != nil {
 			m.log(env.JobID, "error", "cloudflare deploy adapter ("+m.Deployer.Mode()+") failed: "+derr.Error())
+			if fresh, gerr := m.Store.GetDeployment(ctx, env.ProjectID, env.ResourceID); gerr == nil && fresh.Status != "rolled_back" {
+				now := time.Now().UTC()
+				fresh.Status = "failed"
+				fresh.FinishedAt = &now
+				_, _ = m.Store.UpdateDeployment(ctx, fresh)
+			}
+			m.Obs.Log("error", "deployments", env.ProjectID, "", "deployment "+dep.ID+" failed: "+derr.Error(), map[string]any{"deployment_id": dep.ID})
 			return derr
+		}
+		for _, line := range res.Logs {
+			m.log(env.JobID, "info", line)
+			m.Obs.Log("info", "deployments", env.ProjectID, "", line, map[string]any{"deployment_id": dep.ID})
 		}
 		m.log(env.JobID, "info", fmt.Sprintf("cloudflare %s adapter: %s deployed as %s -> %s (%d edge regions, bundle %d bytes)",
 			res.Mode, dep.Target, res.ExternalID, res.URL, len(res.EdgeRegions), res.Bundle.SizeBytes))
-		if res.URL != "" && res.URL != dep.PreviewURL {
-			if fresh, gerr := m.Store.GetDeployment(ctx, env.ProjectID, env.ResourceID); gerr == nil {
+		if fresh, gerr := m.Store.GetDeployment(ctx, env.ProjectID, env.ResourceID); gerr == nil {
+			changed := false
+			if res.URL != "" && res.URL != fresh.PreviewURL {
 				fresh.PreviewURL = res.URL
+				changed = true
+			}
+			if res.CommitSHA != "" && res.CommitSHA != fresh.CommitSHA {
+				fresh.CommitSHA = res.CommitSHA
+				changed = true
+			}
+			if res.CommitMessage != "" && res.CommitMessage != fresh.CommitMessage {
+				fresh.CommitMessage = res.CommitMessage
+				changed = true
+			}
+			if changed {
 				_, _ = m.Store.UpdateDeployment(ctx, fresh)
 			}
 		}

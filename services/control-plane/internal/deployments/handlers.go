@@ -2,13 +2,10 @@ package deployments
 
 import (
 	"context"
-
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/eco-upgradable/control-plane/internal/observability"
-	"github.com/eco-upgradable/control-plane/internal/regions"
 	"net/http"
 	"strings"
 	"time"
@@ -16,6 +13,8 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/domain"
 	"github.com/eco-upgradable/control-plane/internal/httputil"
 	"github.com/eco-upgradable/control-plane/internal/identity"
+	"github.com/eco-upgradable/control-plane/internal/observability"
+	"github.com/eco-upgradable/control-plane/internal/regions"
 	"github.com/eco-upgradable/control-plane/internal/store"
 )
 
@@ -68,12 +67,30 @@ type createDeploymentRequest struct {
 	Branch        string `json:"branch"`
 	CommitSHA     string `json:"commit_sha"`
 	CommitMessage string `json:"commit_message"`
+	RepoURL       string `json:"repo_url,omitempty"`
+	RootDir       string `json:"root_dir,omitempty"`
+	Entrypoint    string `json:"entrypoint,omitempty"`
 }
 
 func randomSHA() string {
 	b := make([]byte, 4)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)[:7]
+}
+
+// GitConnectionRepoURL turns a connected GitIntegration into an HTTPS clone URL.
+func GitConnectionRepoURL(gc domain.GitConnection) string {
+	owner := strings.Trim(strings.TrimSpace(gc.RepoOwner), "/")
+	name := strings.Trim(strings.TrimSpace(gc.RepoName), "/")
+	if owner == "" || name == "" {
+		return ""
+	}
+	host := "github.com"
+	switch strings.ToLower(strings.TrimSpace(gc.Provider)) {
+	case "gitlab":
+		host = "gitlab.com"
+	}
+	return fmt.Sprintf("https://%s/%s/%s.git", host, owner, name)
 }
 
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
@@ -96,33 +113,69 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	if env == "" {
 		env = "production"
 	}
+
+	repoURL := strings.TrimSpace(req.RepoURL)
 	branch := strings.TrimSpace(req.Branch)
+	if repoURL == "" || branch == "" {
+		if gc, gerr := h.Store.GetGitConnection(r.Context(), project.ID); gerr == nil {
+			if repoURL == "" {
+				repoURL = GitConnectionRepoURL(gc)
+			}
+			if branch == "" && strings.TrimSpace(gc.DefaultBranch) != "" {
+				branch = strings.TrimSpace(gc.DefaultBranch)
+			}
+		}
+	}
 	if branch == "" {
 		branch = "main"
 	}
+
+	if repoURL != "" {
+		var err error
+		if repoURL, err = ValidateRepoURL(repoURL, false); err != nil {
+			httputil.WriteError(w, r, http.StatusBadRequest, "invalid_repo_url", err.Error(), nil)
+			return
+		}
+	}
+	var err error
+	if branch, err = SanitizeBranch(branch); err != nil {
+		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_branch", err.Error(), nil)
+		return
+	}
+	rootDir, err := SanitizeRelPath(req.RootDir)
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_root_dir", err.Error(), nil)
+		return
+	}
+	entrypoint, err := SanitizeRelPath(req.Entrypoint)
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_entrypoint", err.Error(), nil)
+		return
+	}
+
 	sha := strings.TrimSpace(req.CommitSHA)
 	if sha == "" {
 		sha = randomSHA()
 	}
 	msg := strings.TrimSpace(req.CommitMessage)
 	if msg == "" {
-		msg = "Manual deployment triggered from ECO Console"
+		msg = "Manual deployment triggered from PopDeploy Console"
 	}
 
-	var previewURL string
+	var pURL string
 	if target == "cloudflare-pages" {
-		previewURL = fmt.Sprintf("https://%s.%s.pages.dev", strings.ReplaceAll(branch, "/", "-"), project.Slug)
+		pURL = fmt.Sprintf("https://%s.%s.pages.dev", strings.ReplaceAll(branch, "/", "-"), project.Slug)
 	} else if env == "production" {
-		previewURL = fmt.Sprintf("https://%s.eco.workers.dev", project.Slug)
+		pURL = fmt.Sprintf("https://%s.eco.workers.dev", project.Slug)
 	} else {
-		previewURL = fmt.Sprintf("https://%s-%s.eco.workers.dev", sha, project.Slug)
+		pURL = fmt.Sprintf("https://%s-%s.eco.workers.dev", sha, project.Slug)
 	}
 
 	now := time.Now().UTC()
 	decision, _ := regions.RecommendPlacement(r.Context(), h.Store, project, "workers", "")
 	dep, err := h.Store.CreateDeployment(r.Context(), domain.Deployment{
 		ProjectID: project.ID, Target: target, Environment: env, Branch: branch,
-		CommitSHA: sha, CommitMessage: msg, PreviewURL: previewURL, Status: "queued",
+		CommitSHA: sha, CommitMessage: msg, PreviewURL: pURL, Status: "queued",
 		CreatedBy: actor.ID, CreatedAt: now,
 		PlacedRegion: decision.SelectedRegion, PlacementReason: decision.Reason,
 	})
@@ -130,16 +183,33 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to create deployment", nil)
 		return
 	}
+	auditMeta := map[string]any{"target": target, "branch": branch, "commit_sha": sha}
+	if repoURL != "" {
+		auditMeta["repo_url"] = repoURL
+	}
+	if rootDir != "" {
+		auditMeta["root_dir"] = rootDir
+	}
 	_ = h.Store.AppendAuditLog(r.Context(), domain.AuditLog{
 		OrgID: project.OrgID, ActorID: actor.ID, Action: "deployment.created", ResourceType: "deployment", ResourceID: dep.ID,
-		Metadata: map[string]any{"target": target, "branch": branch, "commit_sha": sha},
+		Metadata: auditMeta,
 	})
 	h.Obs.Log("info", "deployments", project.ID, httputil.RequestID(r.Context()), "deployment "+dep.ID+" queued ("+dep.Target+", "+dep.Branch+")", map[string]any{"deployment_id": dep.ID})
 	if h.Events != nil {
 		h.Events.Emit(project.ID, "deployment.queued", deploymentData(dep))
 	}
 	if h.Jobs != nil {
-		jobID, _ := h.Jobs.Enqueue(r.Context(), project.ID, "eco.jobs.deployments", "deployment.build", dep.ID, map[string]any{"target": target, "branch": branch, "adapter_mode": h.adapterMode()})
+		jobPayload := map[string]any{"target": target, "branch": branch, "adapter_mode": h.adapterMode()}
+		if repoURL != "" {
+			jobPayload["repo_url"] = repoURL
+		}
+		if rootDir != "" {
+			jobPayload["root_dir"] = rootDir
+		}
+		if entrypoint != "" {
+			jobPayload["entrypoint"] = entrypoint
+		}
+		jobID, _ := h.Jobs.Enqueue(r.Context(), project.ID, "eco.jobs.deployments", "deployment.build", dep.ID, jobPayload)
 		httputil.WriteJSON(w, http.StatusAccepted, map[string]any{
 			"adapter_mode": h.adapterMode(),
 			"id":           dep.ID, "project_id": dep.ProjectID, "target": dep.Target, "environment": dep.Environment,

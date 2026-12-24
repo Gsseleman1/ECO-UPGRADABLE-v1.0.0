@@ -3,8 +3,8 @@
 import { PreviewEnvironmentsPanel } from "@/components/PreviewEnvironmentsPanel";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { ExternalLink, GitBranch, Package, Plus, Rocket, RotateCcw } from "lucide-react";
-import type { Deployment, DeploymentBundle } from "@eco/shared-types";
+import { ExternalLink, GitBranch, Package, Plus, RefreshCw, Rocket, RotateCcw, Sparkles, Terminal } from "lucide-react";
+import type { Deployment, DeploymentBundle, Job, JobLogEntry } from "@eco/shared-types";
 import { apiClient } from "@/lib/api";
 import { hasMinRole } from "@/lib/demo-data";
 import { useConsole } from "@/components/ConsoleProvider";
@@ -17,6 +17,9 @@ import {
   StatusPill,
 } from "@/components/ui";
 
+const STARTER_REPO_URL = "https://github.com/popdeployhq-sudo/POPDEPLOY";
+const STARTER_ROOT_DIR = "examples/hello-eco-worker";
+
 export default function DeploymentsPage() {
   const { activeProject, activeRole, notify, handleError } = useConsole();
   const [loading, setLoading] = useState(true);
@@ -28,11 +31,17 @@ export default function DeploymentsPage() {
   const [rollingBackId, setRollingBackId] = useState<string | null>(null);
   const [expandedBundleDepId, setExpandedBundleDepId] = useState<string | null>(null);
   const [bundleCache, setBundleCache] = useState<Record<string, DeploymentBundle>>({});
+  const [expandedLogsDepId, setExpandedLogsDepId] = useState<string | null>(null);
+  const [logsCache, setLogsCache] = useState<Record<string, JobLogEntry[]>>({});
+  const [loadingLogsId, setLoadingLogsId] = useState<string | null>(null);
 
   const [target, setTarget] = useState<"cloudflare-workers" | "cloudflare-pages">("cloudflare-workers");
   const [environment, setEnvironment] = useState<"production" | "preview">("production");
+  const [repoUrl, setRepoUrl] = useState("");
+  const [rootDir, setRootDir] = useState("");
   const [branch, setBranch] = useState("main");
   const [commitMessage, setCommitMessage] = useState("");
+  const [connectedGitRepo, setConnectedGitRepo] = useState<{ url: string; branch: string } | null>(null);
 
   const canDeploy = hasMinRole(activeRole, "developer");
 
@@ -41,7 +50,18 @@ export default function DeploymentsPage() {
     setLoading(true);
     setError(null);
     try {
-      setDeployments(await apiClient.listDeployments(activeProject.id));
+      const [deps, gitResp] = await Promise.all([
+        apiClient.listDeployments(activeProject.id),
+        apiClient.getGitConnection(activeProject.id).catch(() => null),
+      ]);
+      setDeployments(deps);
+      if (gitResp?.connected && gitResp.connection) {
+        const host = gitResp.connection.provider === "gitlab" ? "gitlab.com" : "github.com";
+        const url = "https://" + host + "/" + gitResp.connection.repo_owner + "/" + gitResp.connection.repo_name;
+        setConnectedGitRepo({ url, branch: gitResp.connection.default_branch || "main" });
+      } else {
+        setConnectedGitRepo(null);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to fetch deployments");
     } finally {
@@ -53,6 +73,22 @@ export default function DeploymentsPage() {
     load();
   }, [load]);
 
+  const openDeployModal = () => {
+    if (!repoUrl && connectedGitRepo) {
+      setRepoUrl(connectedGitRepo.url);
+      setBranch(connectedGitRepo.branch || "main");
+    }
+    setModalOpen(true);
+  };
+
+  const applyStarterWorker = () => {
+    setTarget("cloudflare-workers");
+    setRepoUrl(STARTER_REPO_URL);
+    setBranch("main");
+    setRootDir(STARTER_ROOT_DIR);
+    setCommitMessage("Deploy hello-eco-worker starter to Cloudflare Edge");
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeProject) return;
@@ -63,16 +99,51 @@ export default function DeploymentsPage() {
         environment,
         branch: branch.trim() || "main",
         commit_message: commitMessage.trim() || "Deploy from PopDeploy Console",
+        ...(repoUrl.trim() ? { repo_url: repoUrl.trim() } : {}),
+        ...(rootDir.trim() ? { root_dir: rootDir.trim() } : {}),
       });
       setDeployments((prev) => [created, ...prev]);
       setModalOpen(false);
       setCommitMessage("");
-      notify("Deployment ready", "success", created.preview_url);
+      notify("Deployment triggered", "success", created.preview_url);
+      // Auto-expand build logs for the newly created deployment
+      setExpandedLogsDepId(created.id);
+      setTimeout(() => {
+        loadDeploymentLogs(created.id);
+        load();
+      }, 1200);
     } catch (err) {
       handleError(err, "Deployment failed");
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const loadDeploymentLogs = async (depId: string) => {
+    if (!activeProject) return;
+    setLoadingLogsId(depId);
+    try {
+      const jobsResp = await apiClient.listProjectJobs(activeProject.id);
+      const matchingJob: Job | undefined = jobsResp.jobs.find((j) => j.resource_id === depId);
+      if (matchingJob && Array.isArray(matchingJob.logs)) {
+        setLogsCache((prev) => ({ ...prev, [depId]: matchingJob.logs }));
+      } else {
+        setLogsCache((prev) => ({ ...prev, [depId]: [] }));
+      }
+    } catch {
+      setLogsCache((prev) => ({ ...prev, [depId]: [] }));
+    } finally {
+      setLoadingLogsId(null);
+    }
+  };
+
+  const toggleLogs = async (dep: Deployment) => {
+    if (expandedLogsDepId === dep.id) {
+      setExpandedLogsDepId(null);
+      return;
+    }
+    setExpandedLogsDepId(dep.id);
+    await loadDeploymentLogs(dep.id);
   };
 
   const toggleBundlePreview = async (dep: Deployment) => {
@@ -111,11 +182,11 @@ export default function DeploymentsPage() {
         <div>
           <h1 className="text-xl font-semibold text-zinc-100">Deployments</h1>
           <p className="mt-1 text-xs text-zinc-400">
-            Edge deployments targeting Cloudflare Workers and Pages with instant rollback.
+            Git-to-Edge deployments targeting Cloudflare Workers and Pages with live build logs and instant rollback.
           </p>
         </div>
         <ActionButton
-          onClick={() => setModalOpen(true)}
+          onClick={openDeployModal}
           title={!canDeploy ? "Requires developer role or higher" : undefined}
         >
           <Plus className="h-3.5 w-3.5" />
@@ -148,7 +219,7 @@ export default function DeploymentsPage() {
           title="No deployments yet"
           description="Trigger your first Cloudflare Workers or Pages deployment for this project."
           action={
-            <ActionButton onClick={() => setModalOpen(true)}>
+            <ActionButton onClick={openDeployModal}>
               <Plus className="h-3.5 w-3.5" /> Trigger Deployment
             </ActionButton>
           }
@@ -160,7 +231,7 @@ export default function DeploymentsPage() {
               <tr>
                 <th className="px-5 py-3">Revision</th>
                 <th className="px-5 py-3">Target / Env</th>
-                <th className="px-5 py-3">Preview URL</th>
+                <th className="px-5 py-3">Live URL</th>
                 <th className="px-5 py-3">Status</th>
                 <th className="px-5 py-3 text-right">Actions</th>
               </tr>
@@ -204,28 +275,87 @@ export default function DeploymentsPage() {
                       href={dep.preview_url}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-mono text-sky-400 hover:underline"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-[#27272a] bg-zinc-950 px-2.5 py-1 font-mono text-[11px] text-zinc-100 transition hover:border-red-500/60 hover:text-red-300"
                     >
-                      {dep.preview_url.replace("https://", "")}
-                      <ExternalLink className="h-3 w-3" />
+                      <span className="max-w-[220px] truncate">{dep.preview_url.replace("https://", "")}</span>
+                      <ExternalLink className="h-3 w-3 shrink-0 text-red-400" />
                     </a>
                   </td>
                   <td className="px-5 py-4">
                     <StatusPill status={dep.status} />
                   </td>
                   <td className="px-5 py-4 text-right">
-                    <ActionButton
-                      size="sm"
-                      variant="secondary"
-                      disabled={dep.status === "rolled_back"}
-                      loading={rollingBackId === dep.id}
-                      onClick={() => handleRollback(dep)}
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      Rollback
-                    </ActionButton>
+                    <div className="inline-flex items-center gap-2">
+                      <ActionButton
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => toggleLogs(dep)}
+                      >
+                        <Terminal className="h-3 w-3" />
+                        Logs
+                      </ActionButton>
+                      <ActionButton
+                        size="sm"
+                        variant="secondary"
+                        disabled={dep.status === "rolled_back"}
+                        loading={rollingBackId === dep.id}
+                        onClick={() => handleRollback(dep)}
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Rollback
+                      </ActionButton>
+                    </div>
                   </td>
                 </tr>
+                {expandedLogsDepId === dep.id && (
+                  <tr className="bg-zinc-950/90">
+                    <td colSpan={5} className="px-5 py-3">
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono text-[11px] uppercase tracking-wider text-zinc-400">
+                            Build &amp; Edge Deploy Logs · <span className="text-zinc-200">{dep.id}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => loadDeploymentLogs(dep.id)}
+                            className="inline-flex items-center gap-1 rounded border border-[#27272a] bg-zinc-900 px-2 py-0.5 font-mono text-[10px] text-zinc-300 hover:border-red-500/50 hover:text-white"
+                          >
+                            <RefreshCw className={"h-2.5 w-2.5 " + (loadingLogsId === dep.id ? "animate-spin" : "")} />
+                            Refresh
+                          </button>
+                        </div>
+                        <div className="max-h-56 overflow-y-auto rounded-lg border border-[#27272a] bg-black p-3 font-mono text-[11px] leading-relaxed">
+                          {loadingLogsId === dep.id && !(logsCache[dep.id]?.length) ? (
+                            <p className="text-zinc-500">Loading build logs…</p>
+                          ) : (logsCache[dep.id] || []).length === 0 ? (
+                            <p className="text-zinc-500">No job log entries recorded for this deployment yet.</p>
+                          ) : (
+                            (logsCache[dep.id] || []).map((entry, idx) => (
+                              <div key={idx} className="flex gap-2.5 py-0.5">
+                                <span className="shrink-0 text-zinc-600">
+                                  {entry.at ? new Date(entry.at).toLocaleTimeString() : ""}
+                                </span>
+                                <span
+                                  className={
+                                    entry.level === "error"
+                                      ? "text-red-400"
+                                      : entry.level === "warn"
+                                      ? "text-amber-300"
+                                      : entry.message.startsWith("[live]")
+                                      ? "font-semibold text-white"
+                                      : "text-zinc-300"
+                                  }
+                                >
+                                  {entry.message}
+                                </span>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                )}
                 {expandedBundleDepId === dep.id && dep.bundle_id && (
                   <tr className="bg-zinc-950/70">
                     <td colSpan={5} className="px-5 py-3">
@@ -260,20 +390,27 @@ export default function DeploymentsPage() {
           </table>
         </div>
       )}
-
       </>
       )}
 
-      <Modal
-        open={modalOpen}
-        title="Trigger Edge Deployment"
-        description="Deploy a new Cloudflare Workers or Pages revision."
-        onClose={() => setModalOpen(false)}
-      >
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Trigger Edge Deployment">
         <form onSubmit={handleCreate} className="space-y-4 text-xs">
+          <div className="flex items-center justify-between rounded-lg border border-red-500/25 bg-red-500/5 px-3 py-2">
+            <div className="text-[11px] text-zinc-300">
+              Test a real Git-to-Edge Worker deploy in 1 click:
+            </div>
+            <button
+              type="button"
+              onClick={applyStarterWorker}
+              className="inline-flex items-center gap-1.5 rounded-md border border-red-500/40 bg-red-600/20 px-2.5 py-1 font-mono text-[11px] font-medium text-red-200 transition hover:bg-red-600/35 hover:text-white"
+            >
+              <Sparkles className="h-3 w-3" />
+              Use starter Worker (examples/hello-eco-worker)
+            </button>
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1.5 block font-medium text-zinc-300">Target Runtime</label>
+              <label className="mb-1.5 block font-medium text-zinc-300">Target</label>
               <select
                 value={target}
                 onChange={(e) => setTarget(e.target.value as "cloudflare-workers" | "cloudflare-pages")}
@@ -296,15 +433,41 @@ export default function DeploymentsPage() {
             </div>
           </div>
           <div>
-            <label className="mb-1.5 block font-medium text-zinc-300">Git Branch</label>
+            <label className="mb-1.5 block font-medium text-zinc-300">
+              Git Repo URL <span className="font-normal text-zinc-500">(optional — uses connected repo or starter Worker if blank)</span>
+            </label>
             <input
-              type="text"
-              required
-              value={branch}
-              onChange={(e) => setBranch(e.target.value)}
-              placeholder="main"
-              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-red-500 focus:outline-none"
+              type="url"
+              value={repoUrl}
+              onChange={(e) => setRepoUrl(e.target.value)}
+              placeholder="https://github.com/popdeployhq-sudo/POPDEPLOY"
+              className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 placeholder:text-zinc-600 focus:border-red-500 focus:outline-none"
             />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1.5 block font-medium text-zinc-300">Git Branch</label>
+              <input
+                type="text"
+                required
+                value={branch}
+                onChange={(e) => setBranch(e.target.value)}
+                placeholder="main"
+                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-red-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block font-medium text-zinc-300">
+                Root Directory <span className="font-normal text-zinc-500">(optional)</span>
+              </label>
+              <input
+                type="text"
+                value={rootDir}
+                onChange={(e) => setRootDir(e.target.value)}
+                placeholder="examples/hello-eco-worker"
+                className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 placeholder:text-zinc-600 focus:border-red-500 focus:outline-none"
+              />
+            </div>
           </div>
           <div>
             <label className="mb-1.5 block font-medium text-zinc-300">Commit / Release Note</label>
@@ -312,7 +475,7 @@ export default function DeploymentsPage() {
               type="text"
               value={commitMessage}
               onChange={(e) => setCommitMessage(e.target.value)}
-              placeholder="feat(edge): optimize cache headers"
+              placeholder="feat(edge): deploy live worker"
               className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-red-500 focus:outline-none"
             />
           </div>

@@ -12,6 +12,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -24,16 +25,29 @@ var ErrDeployCredentialsMissing = errors.New("cloudflare deployment credentials 
 // ErrExternalDeploymentNotFound is returned when an external Cloudflare deployment id is unknown.
 var ErrExternalDeploymentNotFound = errors.New("cloudflare deployment not found")
 
+// WorkerBinding represents a plaintext or secret environment variable attached to a Cloudflare Worker.
+type WorkerBinding struct {
+	Name     string
+	Value    string
+	IsSecret bool
+}
+
 // DeployRequest describes a Workers/Pages deployment to push to Cloudflare.
 type DeployRequest struct {
-	ProjectID     string `json:"project_id"`
-	ProjectSlug   string `json:"project_slug"`
-	DeploymentID  string `json:"deployment_id"`
-	Target        string `json:"target"` // cloudflare-workers | cloudflare-pages
-	Environment   string `json:"environment"`
-	Branch        string `json:"branch"`
-	CommitSHA     string `json:"commit_sha"`
-	CommitMessage string `json:"commit_message"`
+	ProjectID     string          `json:"project_id"`
+	ProjectSlug   string          `json:"project_slug"`
+	DeploymentID  string          `json:"deployment_id"`
+	Target        string          `json:"target"` // cloudflare-workers | cloudflare-pages
+	Environment   string          `json:"environment"`
+	Branch        string          `json:"branch"`
+	CommitSHA     string          `json:"commit_sha"`
+	CommitMessage string          `json:"commit_message"`
+	RepoURL       string          `json:"repo_url,omitempty"`
+	RootDir       string          `json:"root_dir,omitempty"`
+	Entrypoint    string          `json:"entrypoint,omitempty"`
+	EnvBindings   []WorkerBinding `json:"-"`
+	BundleBytes   []byte          `json:"-"`
+	MainModule    string          `json:"-"`
 }
 
 // RollbackRequest describes a rollback to a previous Cloudflare deployment.
@@ -55,15 +69,19 @@ type BundleMetadata struct {
 
 // DeployResult is returned by Deploy and Rollback.
 type DeployResult struct {
-	ExternalID  string         `json:"external_id"`
-	Target      string         `json:"target"`
-	Status      string         `json:"status"` // queued | building | success | failure | rolled_back
-	URL         string         `json:"url"`
-	Aliases     []string       `json:"aliases"`
-	EdgeRegions []string       `json:"edge_regions"`
-	Bundle      BundleMetadata `json:"bundle"`
-	Mode        string         `json:"mode"`
-	CreatedAt   time.Time      `json:"created_at"`
+	ExternalID    string         `json:"external_id"`
+	ScriptName    string         `json:"script_name,omitempty"`
+	Target        string         `json:"target"`
+	Status        string         `json:"status"` // queued | building | success | failure | rolled_back
+	URL           string         `json:"url"`
+	Aliases       []string       `json:"aliases"`
+	EdgeRegions   []string       `json:"edge_regions"`
+	Bundle        BundleMetadata `json:"bundle"`
+	Mode          string         `json:"mode"`
+	CommitSHA     string         `json:"commit_sha,omitempty"`
+	CommitMessage string         `json:"commit_message,omitempty"`
+	Logs          []string       `json:"logs,omitempty"`
+	CreatedAt     time.Time      `json:"created_at"`
 }
 
 // DeployStatus is returned by GetDeploymentStatus.
@@ -88,12 +106,50 @@ func deterministicHex(n int, parts ...string) string {
 	return hex.EncodeToString(sum[:])[:n]
 }
 
-func scriptName(slug string) string {
-	s := strings.ToLower(strings.TrimSpace(slug))
-	if s == "" {
-		s = "eco-worker"
+var (
+	nonWorkerCharRe = regexp.MustCompile(`[^a-z0-9-]+`)
+	multiDashRe     = regexp.MustCompile(`-{2,}`)
+)
+
+func sanitizeWorkerSlug(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.ReplaceAll(s, "_", "-")
+	s = strings.ReplaceAll(s, "/", "-")
+	s = nonWorkerCharRe.ReplaceAllString(s, "-")
+	s = multiDashRe.ReplaceAllString(s, "-")
+	s = strings.Trim(s, "-")
+	if len(s) > 63 {
+		s = strings.TrimRight(s[:63], "-")
 	}
-	return strings.ReplaceAll(s, "_", "-")
+	return s
+}
+
+func scriptName(slug string) string {
+	s := sanitizeWorkerSlug(slug)
+	if s == "" {
+		return "eco-worker"
+	}
+	return s
+}
+
+// WorkerScriptName derives a valid Cloudflare Worker script name ([a-z0-9-], max 63 chars).
+func WorkerScriptName(req DeployRequest) string {
+	base := scriptName(req.ProjectSlug)
+	if strings.EqualFold(strings.TrimSpace(req.Environment), "preview") {
+		suffix := sanitizeWorkerSlug(req.Branch)
+		if suffix == "" || suffix == "main" || suffix == "master" {
+			suffix = sanitizeWorkerSlug(req.CommitSHA)
+		}
+		if suffix == "" {
+			suffix = "preview"
+		}
+		combined := base + "-" + suffix
+		if len(combined) > 63 {
+			combined = strings.TrimRight(combined[:63], "-")
+		}
+		return combined
+	}
+	return base
 }
 
 func previewURL(req DeployRequest) string {
@@ -133,15 +189,23 @@ func (a *StubCloudflareDeployAdapter) Deploy(_ context.Context, req DeployReques
 	ext := kind + deterministicHex(24, req.Target, req.ProjectID, req.DeploymentID, req.CommitSHA)
 	u := previewURL(req)
 	bundleSize := int64(48*1024) + int64(len(req.CommitMessage)*37)
+	logs := []string{}
+	if req.RepoURL != "" {
+		logs = append(logs, fmt.Sprintf("[clone] Simulated clone %s (%s) @ %s", req.RepoURL, req.Branch, req.CommitSHA))
+	}
+	if len(req.EnvBindings) > 0 {
+		logs = append(logs, fmt.Sprintf("[env] Attached %d environment bindings (simulated)", len(req.EnvBindings)))
+	}
+	logs = append(logs, fmt.Sprintf("[live] %s (simulated)", u))
 	res := DeployResult{
-		ExternalID: ext, Target: req.Target, Status: "success", URL: u,
+		ExternalID: ext, ScriptName: WorkerScriptName(req), Target: req.Target, Status: "success", URL: u,
 		Aliases:     []string{u},
 		EdgeRegions: append([]string{}, stubEdgeRegions...),
 		Bundle: BundleMetadata{
 			SizeBytes: bundleSize, SHA256: deterministicHex(64, "bundle", req.DeploymentID, req.CommitSHA),
 			Modules: []string{"index.js"}, CompatibilityDate: "2026-12-01", MainModule: "index.js",
 		},
-		Mode: "stub", CreatedAt: time.Now().UTC(),
+		Mode: "stub", CommitSHA: req.CommitSHA, CommitMessage: req.CommitMessage, Logs: logs, CreatedAt: time.Now().UTC(),
 	}
 	a.mu.Lock()
 	a.records[ext] = DeployStatus{ExternalID: ext, Status: "success", URL: u, Mode: "stub"}
@@ -172,22 +236,28 @@ func (a *StubCloudflareDeployAdapter) Rollback(_ context.Context, req RollbackRe
 	return DeployResult{ExternalID: ext, Target: req.Target, Status: "rolled_back", URL: prev.URL, Aliases: []string{}, EdgeRegions: append([]string{}, stubEdgeRegions...), Mode: "stub", CreatedAt: time.Now().UTC()}, nil
 }
 
-// LiveCloudflareDeployAdapter builds real Cloudflare API requests:
-//   - Workers: PUT/GET /client/v4/accounts/{account_id}/workers/scripts/{script_name}
+// LiveCloudflareDeployAdapter builds and executes real Cloudflare API requests:
+//   - Workers: PUT /client/v4/accounts/{account_id}/workers/scripts/{script_name}
+//   - Workers Subdomain: POST .../workers/scripts/{script_name}/subdomain & GET .../workers/subdomain
 //   - Pages:   POST/GET /client/v4/accounts/{account_id}/pages/projects/{project_name}/deployments
 //
 // Without credentials every call fails fast with ErrDeployCredentialsMissing.
 type LiveCloudflareDeployAdapter struct {
-	AccountID  string
-	APIToken   string
-	APIBase    string
-	HTTPClient *http.Client
+	AccountID      string
+	APIToken       string
+	APIBase        string
+	HTTPClient     *http.Client
+	EsbuildPath    string
+	AllowLocalRepo bool // Only enabled in unit tests.
+
+	subdomainMu      sync.Mutex
+	workersSubdomain string
 }
 
 func NewLiveCloudflareDeployAdapter(accountID, apiToken string) *LiveCloudflareDeployAdapter {
 	return &LiveCloudflareDeployAdapter{
 		AccountID: strings.TrimSpace(accountID), APIToken: strings.TrimSpace(apiToken),
-		APIBase: "https://api.cloudflare.com/client/v4", HTTPClient: &http.Client{Timeout: 30 * time.Second},
+		APIBase: "https://api.cloudflare.com/client/v4", HTTPClient: &http.Client{Timeout: 60 * time.Second},
 	}
 }
 
@@ -204,8 +274,8 @@ func (a *LiveCloudflareDeployAdapter) BuildDeployRequest(ctx context.Context, re
 	if !a.hasCreds() {
 		return nil, ErrDeployCredentialsMissing
 	}
-	name := scriptName(req.ProjectSlug)
 	if req.Target == "cloudflare-pages" {
+		name := scriptName(req.ProjectSlug)
 		var buf bytes.Buffer
 		mw := multipart.NewWriter(&buf)
 		_ = mw.WriteField("branch", req.Branch)
@@ -221,18 +291,55 @@ func (a *LiveCloudflareDeployAdapter) BuildDeployRequest(ctx context.Context, re
 		hr.Header.Set("Content-Type", mw.FormDataContentType())
 		return hr, nil
 	}
-	metadata, _ := json.Marshal(map[string]any{
-		"main_module":        "index.js",
-		"compatibility_date": "2026-12-01",
+
+	name := WorkerScriptName(req)
+	mainModule := strings.TrimSpace(req.MainModule)
+	if mainModule == "" {
+		mainModule = "worker.mjs"
+	}
+	scriptBytes := req.BundleBytes
+	if len(scriptBytes) == 0 {
+		scriptBytes = DefaultStarterWorkerScript(req.ProjectSlug, req.Environment, req.Branch, req.CommitSHA)
+	}
+
+	metaMap := map[string]any{
+		"main_module":        mainModule,
+		"compatibility_date": "2026-01-01",
 		"annotations":        map[string]string{"workers/message": req.CommitMessage, "workers/tag": req.CommitSHA},
-	})
+	}
+	if len(req.EnvBindings) > 0 {
+		bindings := make([]map[string]string, 0, len(req.EnvBindings))
+		for _, b := range req.EnvBindings {
+			if strings.TrimSpace(b.Name) == "" {
+				continue
+			}
+			bType := "plain_text"
+			if b.IsSecret {
+				bType = "secret_text"
+			}
+			bindings = append(bindings, map[string]string{
+				"type": bType,
+				"name": b.Name,
+				"text": b.Value,
+			})
+		}
+		if len(bindings) > 0 {
+			metaMap["bindings"] = bindings
+		}
+	}
+
+	metadata, _ := json.Marshal(metaMap)
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	part, _ := mw.CreatePart(map[string][]string{"Content-Disposition": {`form-data; name="metadata"`}, "Content-Type": {"application/json"}})
 	_, _ = part.Write(metadata)
-	mod, _ := mw.CreatePart(map[string][]string{"Content-Disposition": {`form-data; name="index.js"; filename="index.js"`}, "Content-Type": {"application/javascript+module"}})
-	_, _ = mod.Write([]byte("export default { async fetch() { return new Response('PopDeploy placeholder bundle'); } };\n"))
+	mod, _ := mw.CreatePart(map[string][]string{
+		"Content-Disposition": {fmt.Sprintf(`form-data; name="%s"; filename="%s"`, mainModule, mainModule)},
+		"Content-Type":        {"application/javascript+module"},
+	})
+	_, _ = mod.Write(scriptBytes)
 	_ = mw.Close()
+
 	hr, err := http.NewRequestWithContext(ctx, http.MethodPut, a.accountPath()+"/workers/scripts/"+url.PathEscape(name), &buf)
 	if err != nil {
 		return nil, err
@@ -298,7 +405,111 @@ func (a *LiveCloudflareDeployAdapter) do(req *http.Request) (map[string]any, err
 	return env.Result, nil
 }
 
+func (a *LiveCloudflareDeployAdapter) enableWorkersSubdomain(ctx context.Context, workerName string) error {
+	payload := bytes.NewReader([]byte(`{"enabled":true}`))
+	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, a.accountPath()+"/workers/scripts/"+url.PathEscape(workerName)+"/subdomain", payload)
+	if err != nil {
+		return err
+	}
+	hr.Header.Set("Authorization", "Bearer "+a.APIToken)
+	hr.Header.Set("Content-Type", "application/json")
+	_, err = a.do(hr)
+	return err
+}
+
+func (a *LiveCloudflareDeployAdapter) resolveWorkersSubdomain(ctx context.Context) (string, error) {
+	a.subdomainMu.Lock()
+	cached := a.workersSubdomain
+	a.subdomainMu.Unlock()
+	if cached != "" {
+		return cached, nil
+	}
+	hr, err := http.NewRequestWithContext(ctx, http.MethodGet, a.accountPath()+"/workers/subdomain", nil)
+	if err != nil {
+		return "", err
+	}
+	hr.Header.Set("Authorization", "Bearer "+a.APIToken)
+	res, err := a.do(hr)
+	if err != nil {
+		return "", err
+	}
+	sub, _ := res["subdomain"].(string)
+	sub = strings.TrimSpace(sub)
+	if sub != "" {
+		a.subdomainMu.Lock()
+		a.workersSubdomain = sub
+		a.subdomainMu.Unlock()
+	}
+	return sub, nil
+}
+
 func (a *LiveCloudflareDeployAdapter) Deploy(ctx context.Context, req DeployRequest) (DeployResult, error) {
+	if !a.hasCreds() {
+		return DeployResult{}, ErrDeployCredentialsMissing
+	}
+
+	if req.Target == "cloudflare-pages" {
+		hr, err := a.BuildDeployRequest(ctx, req)
+		if err != nil {
+			return DeployResult{}, err
+		}
+		result, err := a.do(hr)
+		if err != nil {
+			return DeployResult{}, err
+		}
+		ext, _ := result["id"].(string)
+		u, _ := result["url"].(string)
+		if u == "" {
+			u = previewURL(req)
+		}
+		return DeployResult{
+			ExternalID: ext, Target: req.Target, Status: "success", URL: u,
+			Aliases: []string{u}, EdgeRegions: []string{"global-edge"}, Mode: "live",
+			CommitSHA: req.CommitSHA, CommitMessage: req.CommitMessage,
+			Logs:      []string{"[cloudflare] Deployed Cloudflare Pages project", "[live] " + u},
+			CreatedAt: time.Now().UTC(),
+		}, nil
+	}
+
+	// Cloudflare Workers real Git-to-Edge pipeline.
+	logs := []string{}
+	if len(req.BundleBytes) == 0 {
+		if strings.TrimSpace(req.RepoURL) != "" {
+			built, err := BuildWorkerFromGit(ctx, BuildInput{
+				RepoURL:        req.RepoURL,
+				Branch:         req.Branch,
+				RootDir:        req.RootDir,
+				Entrypoint:     req.Entrypoint,
+				EsbuildPath:    a.EsbuildPath,
+				AllowLocalRepo: a.AllowLocalRepo,
+			})
+			if err != nil {
+				return DeployResult{}, err
+			}
+			req.BundleBytes = built.ScriptBytes
+			req.MainModule = built.ModuleName
+			if built.CommitSHA != "" {
+				req.CommitSHA = built.CommitSHA
+			}
+			if built.CommitMessage != "" && (strings.TrimSpace(req.CommitMessage) == "" || strings.HasPrefix(req.CommitMessage, "Manual deployment") || strings.HasPrefix(req.CommitMessage, "Deploy from")) {
+				req.CommitMessage = built.CommitMessage
+			}
+			logs = append(logs, built.Logs...)
+		} else {
+			req.BundleBytes = DefaultStarterWorkerScript(req.ProjectSlug, req.Environment, req.Branch, req.CommitSHA)
+			req.MainModule = "worker.mjs"
+			logs = append(logs, fmt.Sprintf("[bundle] Generated PopDeploy starter Worker (%.1f KB)", float64(len(req.BundleBytes))/1024.0))
+		}
+	}
+	if req.MainModule == "" {
+		req.MainModule = "worker.mjs"
+	}
+
+	if len(req.EnvBindings) > 0 {
+		logs = append(logs, fmt.Sprintf("[env] Attached %d environment bindings", len(req.EnvBindings)))
+	}
+
+	workerName := WorkerScriptName(req)
 	hr, err := a.BuildDeployRequest(ctx, req)
 	if err != nil {
 		return DeployResult{}, err
@@ -307,12 +518,48 @@ func (a *LiveCloudflareDeployAdapter) Deploy(ctx context.Context, req DeployRequ
 	if err != nil {
 		return DeployResult{}, err
 	}
-	ext, _ := result["id"].(string)
-	u, _ := result["url"].(string)
-	if u == "" {
-		u = previewURL(req)
+	logs = append(logs, fmt.Sprintf("[cloudflare] Uploaded Worker script %s", workerName))
+
+	if err := a.enableWorkersSubdomain(ctx, workerName); err != nil {
+		return DeployResult{}, fmt.Errorf("failed to enable workers.dev route for %s: %w", workerName, err)
 	}
-	return DeployResult{ExternalID: ext, Target: req.Target, Status: "success", URL: u, Aliases: []string{}, EdgeRegions: []string{}, Mode: "live", CreatedAt: time.Now().UTC()}, nil
+	logs = append(logs, "[cloudflare] Enabled workers.dev route")
+
+	liveURL, _ := result["url"].(string)
+	if sub, serr := a.resolveWorkersSubdomain(ctx); serr == nil && sub != "" {
+		liveURL = fmt.Sprintf("https://%s.%s.workers.dev", workerName, sub)
+	}
+	if liveURL == "" {
+		liveURL = previewURL(req)
+	}
+	logs = append(logs, "[live] "+liveURL)
+
+	ext, _ := result["id"].(string)
+	if ext == "" {
+		ext = workerName
+	}
+	sum := sha256.Sum256(req.BundleBytes)
+	return DeployResult{
+		ExternalID:  ext,
+		ScriptName:  workerName,
+		Target:      req.Target,
+		Status:      "success",
+		URL:         liveURL,
+		Aliases:     []string{liveURL},
+		EdgeRegions: []string{"global-edge"},
+		Bundle: BundleMetadata{
+			SizeBytes:         int64(len(req.BundleBytes)),
+			SHA256:            hex.EncodeToString(sum[:]),
+			Modules:           []string{req.MainModule},
+			CompatibilityDate: "2026-01-01",
+			MainModule:        req.MainModule,
+		},
+		Mode:          "live",
+		CommitSHA:     req.CommitSHA,
+		CommitMessage: req.CommitMessage,
+		Logs:          logs,
+		CreatedAt:     time.Now().UTC(),
+	}, nil
 }
 
 func (a *LiveCloudflareDeployAdapter) GetDeploymentStatus(ctx context.Context, externalID string) (DeployStatus, error) {

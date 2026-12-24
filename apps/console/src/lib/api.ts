@@ -994,7 +994,7 @@ class EcoApiClient {
     return res.deployments;
   }
 
-  async createDeployment(projectId: string, input: { target: "cloudflare-workers" | "cloudflare-pages"; environment: "production" | "preview"; branch: string; commit_message: string }): Promise<Deployment> {
+  async createDeployment(projectId: string, input: { target: "cloudflare-workers" | "cloudflare-pages"; environment: "production" | "preview"; branch: string; commit_message: string; repo_url?: string; root_dir?: string; entrypoint?: string }): Promise<Deployment> {
     if (this.demoMode) {
       await sleep(220);
       assertDemoRole(this.activeRole, "developer");
