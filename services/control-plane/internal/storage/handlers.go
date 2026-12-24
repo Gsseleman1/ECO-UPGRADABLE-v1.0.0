@@ -31,6 +31,7 @@ func (h *Handler) ListBuckets(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to list R2 buckets", nil)
 		return
 	}
+	buckets = h.syncLiveBuckets(r.Context(), project.ID, buckets)
 	for i := range buckets {
 		buckets[i] = h.hydrateBucket(r.Context(), buckets[i])
 	}
@@ -96,8 +97,12 @@ func (h *Handler) CreateBucket(w http.ResponseWriter, r *http.Request) {
 		PublicAccess: bucket.PublicAccess, R2DevEnabled: bucket.PublicAccess, CustomDomain: bucket.CustomDomain,
 	})
 	if _, err := h.client().CreateBucket(r.Context(), BucketSpec{Name: bucket.Name, Jurisdiction: bucket.Jurisdiction, StorageClass: "Standard"}); err != nil && !errors.Is(err, ErrR2CredentialsMissing) {
-		// stub never fails here; live mode surfaces errors on subsequent calls
-		_ = err
+		// A bucket that already exists in Cloudflare (e.g. created in the dashboard) is fine to adopt.
+		if _, gerr := h.client().GetBucket(r.Context(), bucket.Name); h.liveMode() && gerr != nil && !errors.Is(gerr, ErrR2CredentialsMissing) {
+			_ = h.Store.DeleteBucket(r.Context(), project.ID, bucket.ID)
+			writeR2Err(w, r, err)
+			return
+		}
 	}
 	bucket = h.hydrateBucket(r.Context(), bucket)
 	_ = h.Store.AppendAuditLog(r.Context(), domain.AuditLog{
@@ -110,7 +115,23 @@ func (h *Handler) CreateBucket(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) DeleteBucket(w http.ResponseWriter, r *http.Request) {
 	project, _ := identity.CurrentProject(r.Context())
 	actor, _ := identity.CurrentUser(r.Context())
-	bucketID := r.PathValue("bucketId")
+	found, err := h.resolveBucket(r.Context(), project.ID, r.PathValue("bucketId"))
+	bucketID := found.ID
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			httputil.WriteError(w, r, http.StatusNotFound, "bucket_not_found", "R2 bucket not found", nil)
+			return
+		}
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to load R2 bucket", nil)
+		return
+	}
+	if h.liveMode() {
+		// Remove from Cloudflare too so live bucket sync does not re-import it.
+		if derr := h.client().DeleteBucket(r.Context(), found.Name); derr != nil && !errors.Is(derr, ErrR2BucketNotFound) && !errors.Is(derr, ErrR2CredentialsMissing) {
+			writeR2Err(w, r, derr)
+			return
+		}
+	}
 
 	_ = h.Store.DeleteR2BucketConfig(r.Context(), bucketID) // Postgres also cascades via FK
 	if err := h.Store.DeleteBucket(r.Context(), project.ID, bucketID); err != nil {
@@ -129,7 +150,7 @@ func (h *Handler) DeleteBucket(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) ListObjects(w http.ResponseWriter, r *http.Request) {
 	project, _ := identity.CurrentProject(r.Context())
-	bucket, err := h.Store.GetBucket(r.Context(), project.ID, r.PathValue("bucketId"))
+	bucket, err := h.resolveBucket(r.Context(), project.ID, r.PathValue("bucketId"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			httputil.WriteError(w, r, http.StatusNotFound, "bucket_not_found", "R2 bucket not found", nil)
@@ -138,6 +159,7 @@ func (h *Handler) ListObjects(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to load R2 bucket", nil)
 		return
 	}
+	h.syncLiveObjects(r.Context(), bucket)
 	objects, err := h.Store.ListObjects(r.Context(), bucket.ID)
 	if err != nil {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to list objects", nil)
@@ -155,7 +177,7 @@ type presignRequest struct {
 func (h *Handler) PresignObject(w http.ResponseWriter, r *http.Request) {
 	project, _ := identity.CurrentProject(r.Context())
 	actor, _ := identity.CurrentUser(r.Context())
-	bucket, err := h.Store.GetBucket(r.Context(), project.ID, r.PathValue("bucketId"))
+	bucket, err := h.resolveBucket(r.Context(), project.ID, r.PathValue("bucketId"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			httputil.WriteError(w, r, http.StatusNotFound, "bucket_not_found", "R2 bucket not found", nil)
@@ -202,8 +224,9 @@ func (h *Handler) PresignObject(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) DeleteObject(w http.ResponseWriter, r *http.Request) {
 	project, _ := identity.CurrentProject(r.Context())
-	bucketID := r.PathValue("bucketId")
-	if _, err := h.Store.GetBucket(r.Context(), project.ID, bucketID); err != nil {
+	bucket, err := h.resolveBucket(r.Context(), project.ID, r.PathValue("bucketId"))
+	bucketID := bucket.ID
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			httputil.WriteError(w, r, http.StatusNotFound, "bucket_not_found", "R2 bucket not found", nil)
 			return
@@ -249,7 +272,7 @@ func writeR2Err(w http.ResponseWriter, r *http.Request, err error) {
 
 func (h *Handler) bucketFromPath(w http.ResponseWriter, r *http.Request) (domain.R2Bucket, bool) {
 	project, _ := identity.CurrentProject(r.Context())
-	bucket, err := h.Store.GetBucket(r.Context(), project.ID, r.PathValue("bucketId"))
+	bucket, err := h.resolveBucket(r.Context(), project.ID, r.PathValue("bucketId"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			httputil.WriteError(w, r, http.StatusNotFound, "bucket_not_found", "R2 bucket not found", nil)
@@ -285,7 +308,21 @@ func (h *Handler) GetCORS(w http.ResponseWriter, r *http.Request) {
 	cfg := h.loadConfig(r.Context(), bucket)
 	h.syncClientFromConfig(r.Context(), bucket, cfg)
 	rules := fromDomainRules(cfg.CORSRules)
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{"bucket_id": bucket.ID, "bucket": bucket.Name, "rules": rules, "r2_mode": h.client().Mode(), "persisted": true})
+	source := "store"
+	if h.liveMode() {
+		// Cloudflare is authoritative for live buckets. A bucket without a CORS
+		// policy yields an empty rule list, never an error.
+		if live, err := h.client().GetBucketCORS(r.Context(), bucket.Name); err == nil {
+			rules = live
+			source = "cloudflare"
+			cfg.CORSRules = toDomainRules(live)
+			_, _ = h.Store.UpsertR2BucketConfig(r.Context(), cfg)
+		}
+	}
+	if rules == nil {
+		rules = []CORSRule{}
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"bucket_id": bucket.ID, "bucket": bucket.Name, "rules": rules, "r2_mode": h.client().Mode(), "persisted": true, "source": source})
 }
 
 type corsRequest struct {
@@ -348,9 +385,22 @@ func (h *Handler) GetUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	usage, err := h.client().GetBucketUsage(r.Context(), bucket.Name)
+	remoteMissing := false
 	if err != nil {
-		writeR2Err(w, r, err)
-		return
+		if errors.Is(err, ErrR2CredentialsMissing) || !h.liveMode() {
+			writeR2Err(w, r, err)
+			return
+		}
+		// Seeded or Postgres-only buckets may not exist in Cloudflare R2 yet, and
+		// usage lookups can fail transiently. Serve the stored usage instead of
+		// failing the console's usage panel.
+		usage = BucketUsage{BucketName: bucket.Name, StorageClass: "Standard", MeasuredAt: time.Now().UTC()}
+		if exists, known := h.remoteBucketState(r.Context(), bucket.Name); known && !exists {
+			remoteMissing = true
+		}
+	}
+	if !remoteMissing {
+		h.syncLiveObjects(r.Context(), bucket)
 	}
 	// The control-plane store is the source of truth for object metadata.
 	objs, _ := h.Store.ListObjects(r.Context(), bucket.ID)
@@ -362,9 +412,16 @@ func (h *Handler) GetUsage(w http.ResponseWriter, r *http.Request) {
 	usage.ObjectCount = int64(len(objs))
 	usage.PayloadBytes = payload
 	usage.MetadataBytes = meta
-	pub, _ := h.client().GetBucketPublicAccess(r.Context(), bucket.Name)
+	var pub PublicAccessConfig
+	if !remoteMissing {
+		pub, _ = h.client().GetBucketPublicAccess(r.Context(), bucket.Name)
+	}
+	if pub.CustomDomains == nil {
+		pub.CustomDomains = []string{}
+	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"bucket_id": bucket.ID, "usage": usage, "public_access": pub, "jurisdiction": bucket.Jurisdiction, "r2_mode": h.client().Mode(),
+		"remote_missing": remoteMissing,
 	})
 }
 

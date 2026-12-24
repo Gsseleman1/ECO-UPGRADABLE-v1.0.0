@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -184,25 +185,73 @@ type corsXML struct {
 }
 
 func (c *CloudflareR2Client) GetBucketCORS(ctx context.Context, name string) ([]CORSRule, error) {
-	req, err := c.BuildS3Request(ctx, http.MethodGet, name, "", url.Values{"cors": {""}})
-	if err != nil {
-		return nil, err
+	// Prefer the S3-compatible endpoint when R2 S3 keys are configured. R2 answers
+	// 404 both for "no CORS policy" (NoSuchCORSConfiguration) and "no bucket"
+	// (NoSuchBucket); only the latter is an error.
+	if c.hasS3Creds() {
+		req, err := c.BuildS3Request(ctx, http.MethodGet, name, "", url.Values{"cors": {""}})
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.HTTPClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode == http.StatusNotFound {
+			if strings.Contains(string(raw), "NoSuchBucket") {
+				return nil, ErrR2BucketNotFound
+			}
+			return []CORSRule{}, nil
+		}
+		if resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("get bucket cors returned %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		}
+		var doc corsXML
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if err := xml.Unmarshal(raw, &doc); err != nil {
+				return nil, err
+			}
+		}
+		rules := []CORSRule{}
+		for _, r := range doc.Rules {
+			rules = append(rules, CORSRule{ID: r.ID, AllowedOrigins: r.AllowedOrigins, AllowedMethods: r.AllowedMethods, AllowedHeaders: r.AllowedHeaders, ExposeHeaders: r.ExposeHeaders, MaxAgeSeconds: r.MaxAgeSeconds})
+		}
+		return rules, nil
 	}
-	resp, err := c.HTTPClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return []CORSRule{}, nil
-	}
-	var doc corsXML
-	if err := xml.NewDecoder(resp.Body).Decode(&doc); err != nil {
+	// Fall back to the Cloudflare REST API (works with only CLOUDFLARE_API_TOKEN).
+	return c.getBucketCORSREST(ctx, name)
+}
+
+type cfCORSPolicy struct {
+	Rules []struct {
+		ID      string `json:"id"`
+		Allowed struct {
+			Origins []string `json:"origins"`
+			Methods []string `json:"methods"`
+			Headers []string `json:"headers"`
+		} `json:"allowed"`
+		ExposeHeaders []string `json:"exposeHeaders"`
+		MaxAgeSeconds int      `json:"maxAgeSeconds"`
+	} `json:"rules"`
+}
+
+func (c *CloudflareR2Client) getBucketCORSREST(ctx context.Context, name string) ([]CORSRule, error) {
+	var policy cfCORSPolicy
+	if err := c.doREST(ctx, http.MethodGet, "/"+url.PathEscape(name)+"/cors", nil, "", &policy); err != nil {
+		if errors.Is(err, ErrR2BucketNotFound) {
+			// 404: either the bucket is missing or it simply has no CORS policy.
+			if _, gerr := c.GetBucket(ctx, name); gerr != nil {
+				return nil, gerr
+			}
+			return []CORSRule{}, nil
+		}
 		return nil, err
 	}
 	rules := []CORSRule{}
-	for _, r := range doc.Rules {
-		rules = append(rules, CORSRule{ID: r.ID, AllowedOrigins: r.AllowedOrigins, AllowedMethods: r.AllowedMethods, AllowedHeaders: r.AllowedHeaders, ExposeHeaders: r.ExposeHeaders, MaxAgeSeconds: r.MaxAgeSeconds})
+	for _, r := range policy.Rules {
+		rules = append(rules, CORSRule{ID: r.ID, AllowedOrigins: r.Allowed.Origins, AllowedMethods: r.Allowed.Methods, AllowedHeaders: r.Allowed.Headers, ExposeHeaders: r.ExposeHeaders, MaxAgeSeconds: r.MaxAgeSeconds})
 	}
 	return rules, nil
 }
@@ -280,7 +329,27 @@ func (c *CloudflareR2Client) GetBucketUsage(ctx context.Context, name string) (B
 		MetadataSize string `json:"metadataSize"`
 		ObjectCount  string `json:"objectCount"`
 	}
-	if err := c.doREST(ctx, http.MethodGet, "/"+url.PathEscape(name)+"/usage", nil, "", &out); err != nil {
+	err := c.doREST(ctx, http.MethodGet, "/"+url.PathEscape(name)+"/usage", nil, "", &out)
+	if err != nil && !errors.Is(err, ErrR2CredentialsMissing) {
+		// The per-bucket /usage route is undocumented and may answer 404 even for a
+		// bucket that exists. Only report "not found" when the bucket itself is
+		// missing; otherwise derive usage by listing the bucket's objects.
+		if _, gerr := c.GetBucket(ctx, name); gerr != nil {
+			if errors.Is(gerr, ErrR2BucketNotFound) {
+				return BucketUsage{}, ErrR2BucketNotFound
+			}
+			return BucketUsage{}, err
+		}
+		if usage, lerr := c.usageFromListing(ctx, name); lerr == nil {
+			return usage, nil
+		}
+		if errors.Is(err, ErrR2BucketNotFound) {
+			// Bucket exists but usage is unavailable (and no S3 keys to list objects).
+			return BucketUsage{BucketName: name, StorageClass: "Standard", MeasuredAt: time.Now().UTC()}, nil
+		}
+		return BucketUsage{}, err
+	}
+	if err != nil {
 		return BucketUsage{}, err
 	}
 	var payload, meta, count int64
@@ -288,6 +357,31 @@ func (c *CloudflareR2Client) GetBucketUsage(ctx context.Context, name string) (B
 	fmt.Sscan(out.MetadataSize, &meta)
 	fmt.Sscan(out.ObjectCount, &count)
 	return BucketUsage{BucketName: name, ObjectCount: count, PayloadBytes: payload, MetadataBytes: meta, StorageClass: "Standard", MeasuredAt: time.Now().UTC()}, nil
+}
+
+// usageFromListing sums object sizes via S3 ListObjectsV2 (bounded to 50 pages).
+func (c *CloudflareR2Client) usageFromListing(ctx context.Context, name string) (BucketUsage, error) {
+	if !c.hasS3Creds() {
+		return BucketUsage{}, ErrR2CredentialsMissing
+	}
+	usage := BucketUsage{BucketName: name, StorageClass: "Standard", MeasuredAt: time.Now().UTC()}
+	token := ""
+	for page := 0; page < 50; page++ {
+		out, err := c.ListObjectsV2(ctx, name, ListObjectsInput{ContinuationToken: token, MaxKeys: 1000})
+		if err != nil {
+			return BucketUsage{}, err
+		}
+		for _, o := range out.Contents {
+			usage.ObjectCount++
+			usage.PayloadBytes += o.Size
+			usage.MetadataBytes += int64(len(o.Key)) + 64
+		}
+		if !out.IsTruncated || out.NextContinuationToken == "" {
+			break
+		}
+		token = out.NextContinuationToken
+	}
+	return usage, nil
 }
 
 type listXML struct {
