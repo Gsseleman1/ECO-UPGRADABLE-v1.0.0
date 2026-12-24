@@ -131,12 +131,15 @@ type Store interface {
 	CreateDatabaseBackup(ctx context.Context, b domain.DatabaseBackup) (domain.DatabaseBackup, error)
 	UpdateDatabaseBackup(ctx context.Context, b domain.DatabaseBackup) (domain.DatabaseBackup, error)
 
-	// Batch 7: Git integration & preview environments
+	// Batch 7 & Upgrade 2: Git integration, webhook deliveries & preview environments
 	GetGitConnection(ctx context.Context, projectID string) (domain.GitConnection, error)
 	UpsertGitConnection(ctx context.Context, gc domain.GitConnection) (domain.GitConnection, error)
 	DeleteGitConnection(ctx context.Context, projectID string) error
 	ListPreviewDeployments(ctx context.Context, projectID string) ([]domain.Deployment, error)
 	ArchivePRPreviews(ctx context.Context, projectID string, prNumber int) (int, error)
+	CreateGitHubWebhookDelivery(ctx context.Context, d domain.GitHubWebhookDelivery) (domain.GitHubWebhookDelivery, error)
+	GetGitHubWebhookDeliveryByDeliveryID(ctx context.Context, projectID, deliveryID string) (domain.GitHubWebhookDelivery, error)
+	ListGitHubWebhookDeliveries(ctx context.Context, projectID string, limit int) ([]domain.GitHubWebhookDelivery, error)
 
 	// Batch 8: Billing plans, subscriptions, invoices & multi-region readiness
 	ListBillingPlans(ctx context.Context, publicOnly bool) ([]domain.BillingPlan, error)

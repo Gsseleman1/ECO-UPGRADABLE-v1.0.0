@@ -95,6 +95,9 @@ type Config struct {
 	// Upgrade 1: free-tier quota guardrails
 	QuotaEnforcementEnabled    bool // QUOTA_ENFORCEMENT_ENABLED (default true): enforce per-plan resource limits
 	QuotaEnforcementEnabledSet bool // true when QUOTA_ENFORCEMENT_ENABLED was provided explicitly (zero-value Config keeps the default true)
+
+	// Upgrade 2: GitHub auto-deploy & branch previews
+	APIPublicURL string // API_PUBLIC_URL (optional; e.g. https://api.popdeploy.dev)
 }
 
 func Load() Config {
@@ -165,6 +168,7 @@ func Load() Config {
 		PopDeployAppDomain:         NormalizeAppDomain(os.Getenv("POPDEPLOY_APP_DOMAIN")),
 		QuotaEnforcementEnabled:    getEnvBool("QUOTA_ENFORCEMENT_ENABLED", true),
 		QuotaEnforcementEnabledSet: strings.TrimSpace(os.Getenv("QUOTA_ENFORCEMENT_ENABLED")) != "",
+		APIPublicURL:               strings.TrimRight(strings.TrimSpace(os.Getenv("API_PUBLIC_URL")), "/"),
 	}
 }
 

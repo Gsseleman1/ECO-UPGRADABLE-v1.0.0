@@ -224,47 +224,76 @@ func (s *PostgresStore) UpdateDatabaseBackup(ctx context.Context, b domain.Datab
 func (s *PostgresStore) GetGitConnection(ctx context.Context, projectID string) (domain.GitConnection, error) {
 	var gc domain.GitConnection
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, project_id, provider, repo_owner, repo_name, default_branch, webhook_secret, auto_deploy, pr_previews, last_sync_at, created_at, updated_at
-		FROM git_connections WHERE project_id=$1`, projectID).
-		Scan(&gc.ID, &gc.ProjectID, &gc.Provider, &gc.RepoOwner, &gc.RepoName, &gc.DefaultBranch, &gc.WebhookSecret, &gc.AutoDeploy, &gc.PRPreviews, &gc.LastSyncAt, &gc.CreatedAt, &gc.UpdatedAt)
+		SELECT id, project_id, org_id, provider, repo_owner, repo_name, production_branch,
+		       auto_deploy_enabled, preview_deploys_enabled, webhook_secret_ciphertext, webhook_secret_prefix,
+		       last_delivery_id, last_delivery_status, last_commit_sha, last_commit_message, last_branch, last_pushed_at,
+		       created_at, updated_at
+		FROM project_git_connections WHERE project_id=$1`, projectID).
+		Scan(&gc.ID, &gc.ProjectID, &gc.OrgID, &gc.Provider, &gc.RepoOwner, &gc.RepoName, &gc.ProductionBranch,
+			&gc.AutoDeployEnabled, &gc.PreviewDeploysEnabled, &gc.WebhookSecret, &gc.WebhookSecretPrefix,
+			&gc.LastDeliveryID, &gc.LastDeliveryStatus, &gc.LastCommitSHA, &gc.LastCommitMessage, &gc.LastBranch, &gc.LastPushedAt,
+			&gc.CreatedAt, &gc.UpdatedAt)
 	if err != nil {
 		return gc, mapPGError(err)
 	}
-	gc.WebhookSecretPrefix = maskGitSecretPrefix(gc.WebhookSecret)
-	return gc, nil
+	return normalizeGitConnection(gc), nil
 }
 
 func (s *PostgresStore) UpsertGitConnection(ctx context.Context, gc domain.GitConnection) (domain.GitConnection, error) {
 	if gc.ID == "" {
 		gc.ID = NewID("git")
 	}
+	if gc.OrgID == "" {
+		if p, err := s.GetProject(ctx, gc.ProjectID); err == nil {
+			gc.OrgID = p.OrgID
+		}
+	}
+	gc = normalizeGitConnection(gc)
 	now := time.Now().UTC()
 	var out domain.GitConnection
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO git_connections (id, project_id, provider, repo_owner, repo_name, default_branch, webhook_secret, auto_deploy, pr_previews, last_sync_at, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
+		INSERT INTO project_git_connections (
+			project_id, id, org_id, provider, repo_owner, repo_name, production_branch,
+			auto_deploy_enabled, preview_deploys_enabled, webhook_secret_ciphertext, webhook_secret_prefix,
+			last_delivery_id, last_delivery_status, last_commit_sha, last_commit_message, last_branch, last_pushed_at,
+			created_at, updated_at
+		)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$18)
 		ON CONFLICT (project_id) DO UPDATE SET
 			provider = EXCLUDED.provider,
 			repo_owner = EXCLUDED.repo_owner,
 			repo_name = EXCLUDED.repo_name,
-			default_branch = EXCLUDED.default_branch,
-			webhook_secret = CASE WHEN EXCLUDED.webhook_secret <> '' THEN EXCLUDED.webhook_secret ELSE git_connections.webhook_secret END,
-			auto_deploy = EXCLUDED.auto_deploy,
-			pr_previews = EXCLUDED.pr_previews,
-			last_sync_at = COALESCE(EXCLUDED.last_sync_at, git_connections.last_sync_at),
+			production_branch = EXCLUDED.production_branch,
+			auto_deploy_enabled = EXCLUDED.auto_deploy_enabled,
+			preview_deploys_enabled = EXCLUDED.preview_deploys_enabled,
+			webhook_secret_ciphertext = CASE WHEN EXCLUDED.webhook_secret_ciphertext <> '' THEN EXCLUDED.webhook_secret_ciphertext ELSE project_git_connections.webhook_secret_ciphertext END,
+			webhook_secret_prefix = CASE WHEN EXCLUDED.webhook_secret_prefix <> '' THEN EXCLUDED.webhook_secret_prefix ELSE project_git_connections.webhook_secret_prefix END,
+			last_delivery_id = CASE WHEN EXCLUDED.last_delivery_id <> '' THEN EXCLUDED.last_delivery_id ELSE project_git_connections.last_delivery_id END,
+			last_delivery_status = CASE WHEN EXCLUDED.last_delivery_status <> '' THEN EXCLUDED.last_delivery_status ELSE project_git_connections.last_delivery_status END,
+			last_commit_sha = CASE WHEN EXCLUDED.last_commit_sha <> '' THEN EXCLUDED.last_commit_sha ELSE project_git_connections.last_commit_sha END,
+			last_commit_message = CASE WHEN EXCLUDED.last_commit_message <> '' THEN EXCLUDED.last_commit_message ELSE project_git_connections.last_commit_message END,
+			last_branch = CASE WHEN EXCLUDED.last_branch <> '' THEN EXCLUDED.last_branch ELSE project_git_connections.last_branch END,
+			last_pushed_at = COALESCE(EXCLUDED.last_pushed_at, project_git_connections.last_pushed_at),
 			updated_at = NOW()
-		RETURNING id, project_id, provider, repo_owner, repo_name, default_branch, webhook_secret, auto_deploy, pr_previews, last_sync_at, created_at, updated_at`,
-		gc.ID, gc.ProjectID, gc.Provider, gc.RepoOwner, gc.RepoName, gc.DefaultBranch, gc.WebhookSecret, gc.AutoDeploy, gc.PRPreviews, gc.LastSyncAt, now,
-	).Scan(&out.ID, &out.ProjectID, &out.Provider, &out.RepoOwner, &out.RepoName, &out.DefaultBranch, &out.WebhookSecret, &out.AutoDeploy, &out.PRPreviews, &out.LastSyncAt, &out.CreatedAt, &out.UpdatedAt)
+		RETURNING id, project_id, org_id, provider, repo_owner, repo_name, production_branch,
+		          auto_deploy_enabled, preview_deploys_enabled, webhook_secret_ciphertext, webhook_secret_prefix,
+		          last_delivery_id, last_delivery_status, last_commit_sha, last_commit_message, last_branch, last_pushed_at,
+		          created_at, updated_at`,
+		gc.ProjectID, gc.ID, gc.OrgID, gc.Provider, gc.RepoOwner, gc.RepoName, gc.ProductionBranch,
+		gc.AutoDeployEnabled, gc.PreviewDeploysEnabled, gc.WebhookSecret, gc.WebhookSecretPrefix,
+		gc.LastDeliveryID, gc.LastDeliveryStatus, gc.LastCommitSHA, gc.LastCommitMessage, gc.LastBranch, gc.LastPushedAt, now,
+	).Scan(&out.ID, &out.ProjectID, &out.OrgID, &out.Provider, &out.RepoOwner, &out.RepoName, &out.ProductionBranch,
+		&out.AutoDeployEnabled, &out.PreviewDeploysEnabled, &out.WebhookSecret, &out.WebhookSecretPrefix,
+		&out.LastDeliveryID, &out.LastDeliveryStatus, &out.LastCommitSHA, &out.LastCommitMessage, &out.LastBranch, &out.LastPushedAt,
+		&out.CreatedAt, &out.UpdatedAt)
 	if err != nil {
 		return out, mapPGError(err)
 	}
-	out.WebhookSecretPrefix = maskGitSecretPrefix(out.WebhookSecret)
-	return out, nil
+	return normalizeGitConnection(out), nil
 }
 
 func (s *PostgresStore) DeleteGitConnection(ctx context.Context, projectID string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM git_connections WHERE project_id=$1`, projectID)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM project_git_connections WHERE project_id=$1`, projectID)
 	if err != nil {
 		return mapPGError(err)
 	}
@@ -274,9 +303,62 @@ func (s *PostgresStore) DeleteGitConnection(ctx context.Context, projectID strin
 	return nil
 }
 
+func (s *PostgresStore) CreateGitHubWebhookDelivery(ctx context.Context, d domain.GitHubWebhookDelivery) (domain.GitHubWebhookDelivery, error) {
+	if d.ID == "" {
+		d.ID = NewID("gwd")
+	}
+	if d.CreatedAt.IsZero() {
+		d.CreatedAt = time.Now().UTC()
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO github_webhook_deliveries (
+			id, project_id, org_id, delivery_id, event_type, branch, commit_sha, commit_message,
+			pusher, status, deployment_id, preview_url, error_message, created_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		d.ID, d.ProjectID, d.OrgID, d.DeliveryID, d.EventType, d.Branch, d.CommitSHA, d.CommitMessage,
+		d.Pusher, d.Status, d.DeploymentID, d.PreviewURL, d.ErrorMessage, d.CreatedAt)
+	return d, mapPGError(err)
+}
+
+func (s *PostgresStore) GetGitHubWebhookDeliveryByDeliveryID(ctx context.Context, projectID, deliveryID string) (domain.GitHubWebhookDelivery, error) {
+	var d domain.GitHubWebhookDelivery
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, project_id, org_id, delivery_id, event_type, branch, commit_sha, commit_message,
+		       pusher, status, deployment_id, preview_url, error_message, created_at
+		FROM github_webhook_deliveries WHERE project_id=$1 AND delivery_id=$2`, projectID, deliveryID).
+		Scan(&d.ID, &d.ProjectID, &d.OrgID, &d.DeliveryID, &d.EventType, &d.Branch, &d.CommitSHA, &d.CommitMessage,
+			&d.Pusher, &d.Status, &d.DeploymentID, &d.PreviewURL, &d.ErrorMessage, &d.CreatedAt)
+	return d, mapPGError(err)
+}
+
+func (s *PostgresStore) ListGitHubWebhookDeliveries(ctx context.Context, projectID string, limit int) ([]domain.GitHubWebhookDelivery, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 25
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, project_id, org_id, delivery_id, event_type, branch, commit_sha, commit_message,
+		       pusher, status, deployment_id, preview_url, error_message, created_at
+		FROM github_webhook_deliveries WHERE project_id=$1 ORDER BY created_at DESC LIMIT $2`, projectID, limit)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	defer rows.Close()
+	out := make([]domain.GitHubWebhookDelivery, 0)
+	for rows.Next() {
+		var d domain.GitHubWebhookDelivery
+		if err := rows.Scan(&d.ID, &d.ProjectID, &d.OrgID, &d.DeliveryID, &d.EventType, &d.Branch, &d.CommitSHA, &d.CommitMessage,
+			&d.Pusher, &d.Status, &d.DeploymentID, &d.PreviewURL, &d.ErrorMessage, &d.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
 func (s *PostgresStore) ListPreviewDeployments(ctx context.Context, projectID string) ([]domain.Deployment, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, project_id, target, environment, branch, commit_sha, commit_message, preview_url, status, created_by, created_at, finished_at, pr_number, is_preview, archived_at
+		SELECT id, project_id, target, environment, branch, commit_sha, commit_message, preview_url, status, created_by, created_at, finished_at, pr_number, is_preview, archived_at,
+		       COALESCE(git_branch, ''), COALESCE(git_commit_sha, ''), COALESCE(git_commit_message, ''), COALESCE(trigger_source, 'manual')
 		FROM deployments WHERE project_id=$1 AND is_preview = TRUE ORDER BY created_at DESC`, projectID)
 	if err != nil {
 		return nil, mapPGError(err)
@@ -285,7 +367,8 @@ func (s *PostgresStore) ListPreviewDeployments(ctx context.Context, projectID st
 	out := make([]domain.Deployment, 0)
 	for rows.Next() {
 		var d domain.Deployment
-		if err := rows.Scan(&d.ID, &d.ProjectID, &d.Target, &d.Environment, &d.Branch, &d.CommitSHA, &d.CommitMessage, &d.PreviewURL, &d.Status, &d.CreatedBy, &d.CreatedAt, &d.FinishedAt, &d.PRNumber, &d.IsPreview, &d.ArchivedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.ProjectID, &d.Target, &d.Environment, &d.Branch, &d.CommitSHA, &d.CommitMessage, &d.PreviewURL, &d.Status, &d.CreatedBy, &d.CreatedAt, &d.FinishedAt, &d.PRNumber, &d.IsPreview, &d.ArchivedAt,
+			&d.GitBranch, &d.GitCommitSHA, &d.GitCommitMessage, &d.TriggerSource); err != nil {
 			return nil, err
 		}
 		out = append(out, d)

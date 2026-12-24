@@ -318,13 +318,28 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/env-vars/rotate", guard.RequireProjectRole(domain.RoleAdmin, envH.Rotate))
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/env-vars/key-status", guard.RequireProjectRole(domain.RoleAdmin, envH.KeyStatus))
 
-	// Git integration & preview environments (Batch 7)
+	// Git integration, GitHub auto-deploy webhooks & preview environments (Batch 7 + Upgrade 2)
 	meterRec := metering.NewRecorder(st, logger)
-	gitH := &gitint.Handler{Store: st, Obs: obs, Webhooks: dispatcher, Metering: meterRec}
+	gitH := &gitint.Handler{
+		Store:            st,
+		Obs:              obs,
+		Webhooks:         dispatcher,
+		Metering:         meterRec,
+		Cipher:           ring,
+		Quotas:           quotaGuard,
+		Jobs:             deps.Jobs,
+		APIPublicURL:     cfg.APIPublicURL,
+		WorkersSubdomain: cfg.CloudflareWorkersSubdomain,
+		DeployMode:       cfg.DeployMode,
+	}
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/git", guard.RequireProjectRole(domain.RoleViewer, gitH.Get))
-	mux.HandleFunc("PUT /api/v1/projects/{projectId}/git", guard.RequireProjectRole(domain.RoleAdmin, gitH.Upsert))
-	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/git", guard.RequireProjectRole(domain.RoleAdmin, gitH.Delete))
+	mux.HandleFunc("PUT /api/v1/projects/{projectId}/git", guard.RequireProjectRole(domain.RoleDeveloper, gitH.Upsert))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/git", guard.RequireProjectRole(domain.RoleDeveloper, gitH.Delete))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/git/rotate-secret", guard.RequireProjectRole(domain.RoleDeveloper, gitH.RotateSecret))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/git/deliveries", guard.RequireProjectRole(domain.RoleViewer, gitH.ListDeliveries))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/git/test-webhook", guard.RequireProjectRole(domain.RoleDeveloper, gitH.TestWebhook))
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/previews", guard.RequireProjectRole(domain.RoleViewer, gitH.ListPreviews))
+	mux.HandleFunc("POST /api/v1/webhooks/github/{projectId}", gitH.GitHubWebhook)
 	mux.HandleFunc("POST /api/v1/webhooks/git/{projectId}", gitH.Webhook)
 
 	// Billing & pricing foundation (Batch 8)

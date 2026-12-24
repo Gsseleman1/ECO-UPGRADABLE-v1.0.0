@@ -93,6 +93,11 @@ export interface Deployment {
   bundle_id?: string;
   manifest_json?: Record<string, unknown>;
   bundle_sha256?: string;
+  // Upgrade 2: GitHub auto-deploy & branch previews
+  git_branch?: string;
+  git_commit_sha?: string;
+  git_commit_message?: string;
+  trigger_source?: "manual" | "github_push" | "github_preview" | "github_pr" | string;
 }
 
 export type R2Jurisdiction = "auto" | "eu" | "fedramp";
@@ -795,13 +800,24 @@ export type GitProvider = "github" | "gitlab" | "origin";
 export interface GitConnection {
   id: string;
   project_id: string;
+  org_id?: string;
   provider: GitProvider;
   repo_owner: string;
   repo_name: string;
   default_branch: string;
+  production_branch?: string;
   webhook_secret_prefix?: string;
+  webhook_secret_masked?: string;
   auto_deploy: boolean;
+  auto_deploy_enabled?: boolean;
   pr_previews: boolean;
+  preview_deploys_enabled?: boolean;
+  last_delivery_id?: string;
+  last_delivery_status?: string;
+  last_commit_sha?: string;
+  last_commit_message?: string;
+  last_branch?: string;
+  last_pushed_at?: string;
   last_sync_at?: string;
   created_at: string;
   updated_at: string;
@@ -812,6 +828,39 @@ export interface GitConnectionResponse {
   connection: GitConnection | null;
   webhook_url: string;
   webhook_secret?: string;
+}
+
+export type GitHubWebhookDeliveryStatus = "processed" | "ignored" | "quota_exceeded" | "failed" | "ping";
+
+export interface GitHubWebhookDelivery {
+  id: string;
+  project_id: string;
+  org_id: string;
+  delivery_id: string;
+  event_type: string;
+  branch?: string;
+  commit_sha?: string;
+  commit_message?: string;
+  pusher?: string;
+  status: GitHubWebhookDeliveryStatus;
+  deployment_id?: string;
+  preview_url?: string;
+  error_message?: string;
+  created_at: string;
+}
+
+export interface GitHubWebhookDeliveriesResponse {
+  deliveries: GitHubWebhookDelivery[];
+  count: number;
+}
+
+export interface TestGitWebhookResponse {
+  ok: boolean;
+  status: string;
+  reason?: string;
+  delivery?: GitHubWebhookDelivery;
+  deployment?: Deployment;
+  job_id?: string;
 }
 
 export interface PreviewsResponse {

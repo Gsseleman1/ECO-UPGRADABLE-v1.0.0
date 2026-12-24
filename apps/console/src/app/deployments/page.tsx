@@ -1,6 +1,7 @@
 "use client";
 
 import { PreviewEnvironmentsPanel } from "@/components/PreviewEnvironmentsPanel";
+import { GitAutoDeployPanel } from "@/components/GitAutoDeployPanel";
 
 import React, { useCallback, useEffect, useState } from "react";
 import { ExternalLink, GitBranch, Package, Plus, RefreshCw, Rocket, RotateCcw, Sparkles, Terminal } from "lucide-react";
@@ -27,7 +28,7 @@ export default function DeploymentsPage() {
   const [deployments, setDeployments] = useState<Deployment[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [tab, setTab] = useState<"deployments" | "previews">("deployments");
+  const [tab, setTab] = useState<"deployments" | "previews" | "git">("deployments");
   const [rollingBackId, setRollingBackId] = useState<string | null>(null);
   const [expandedBundleDepId, setExpandedBundleDepId] = useState<string | null>(null);
   const [bundleCache, setBundleCache] = useState<Record<string, DeploymentBundle>>({});
@@ -200,12 +201,21 @@ export default function DeploymentsPage() {
         </div>
       )}
 
-      <div className="flex items-center gap-2 border-b border-[#27272a] pb-2 text-xs">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#27272a] pb-2 text-xs">
         <button type="button" onClick={() => setTab("deployments")} className={"rounded-lg px-3 py-1.5 font-medium transition-colors " + (tab === "deployments" ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:text-zinc-200")}>All Deployments</button>
         <button type="button" onClick={() => setTab("previews")} className={"rounded-lg px-3 py-1.5 font-medium transition-colors " + (tab === "previews" ? "bg-zinc-800 text-red-300" : "text-zinc-400 hover:text-zinc-200")}>Preview Environments</button>
+        <button type="button" onClick={() => setTab("git")} data-testid="tab-git-autodeploy" className={"rounded-lg px-3 py-1.5 font-medium transition-colors " + (tab === "git" ? "bg-red-600/20 text-red-300 border border-red-500/30" : "text-zinc-400 hover:text-zinc-200")}>Git Auto-Deploy</button>
       </div>
 
-      {tab === "previews" && activeProject ? (
+      {tab === "git" && activeProject ? (
+        <GitAutoDeployPanel
+          projectId={activeProject.id}
+          canDeploy={canDeploy}
+          onDeploymentCreated={() => {
+            void load();
+          }}
+        />
+      ) : tab === "previews" && activeProject ? (
         <PreviewEnvironmentsPanel projectId={activeProject.id} />
       ) : (
       <>
@@ -241,10 +251,28 @@ export default function DeploymentsPage() {
                 <React.Fragment key={dep.id}>
                 <tr className="transition hover:bg-zinc-900/40">
                   <td className="px-5 py-4">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <GitBranch className="h-3.5 w-3.5 text-zinc-500" />
-                      <span className="font-mono font-medium text-zinc-100">{dep.branch}</span>
-                      <span className="font-mono text-zinc-500">@{dep.commit_sha}</span>
+                      <span className="font-mono font-medium text-zinc-100">{dep.git_branch || dep.branch}</span>
+                      <span className="font-mono text-zinc-500">@{(dep.git_commit_sha || dep.commit_sha).slice(0, 7)}</span>
+                      {dep.is_preview && (
+                        <span
+                          data-testid="deployment-preview-badge"
+                          className="inline-flex items-center rounded border border-red-500/30 bg-red-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-red-300"
+                        >
+                          Preview
+                        </span>
+                      )}
+                      {dep.trigger_source === "github_push" && (
+                        <span className="inline-flex items-center rounded border border-[#27272a] bg-black px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                          Git Push
+                        </span>
+                      )}
+                      {dep.trigger_source === "github_preview" && (
+                        <span className="inline-flex items-center rounded border border-[#27272a] bg-black px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                          Branch Preview
+                        </span>
+                      )}
                     </div>
                     <p className="mt-1 max-w-xs truncate text-zinc-400">{dep.commit_message}</p>
                     {dep.bundle_id && (

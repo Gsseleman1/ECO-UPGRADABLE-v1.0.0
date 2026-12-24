@@ -181,3 +181,11 @@
 - **`/login?tab=signup`** opens the Create Account tab (`?mode=signup` still works).
 - **Plan Quotas & Guardrails card** on `/usage` and the new `/billing` alias: progress bars for Projects, Postgres Databases, R2 Buckets, Custom Domains and Daily Deploys, with **Nearing limit** (≥ 80%) and **Limit reached** badges. Demo mode computes the same shape locally.
 - **Tests:** `internal/server/quotas_test.go` (limits table, demo-org counts, free-plan 429s + audit, pro-plan headroom, enforcement disabled). Playwright adds tests 9–12 (`/welcome`, `/login?tab=signup`, `/billing` quotas card, signed-in `/` overview).
+
+## Upgrade 2: GitHub Auto-Deploy on `git push` & Branch Previews (Complete)
+- **Migration `023_github_autodeploy.sql`:** adds `project_git_connections` (encrypted webhook secrets via `ECO_ENCRYPTION_KEY` / `ECO_ENCRYPTION_KEYS`), `github_webhook_deliveries` (idempotent per `(project_id, delivery_id)`), and Git metadata columns on `deployments` (`git_branch`, `git_commit_sha`, `git_commit_message`, `trigger_source`).
+- **Control Plane API:**
+  - `GET/PUT/DELETE /api/v1/projects/{projectId}/git` (Viewer read, Developer+ write), `POST /api/v1/projects/{projectId}/git/rotate-secret`, `GET /api/v1/projects/{projectId}/git/deliveries`, and `POST /api/v1/projects/{projectId}/git/test-webhook`.
+  - Public HMAC-SHA256 verified receiver `POST /api/v1/webhooks/github/{projectId}` supporting `ping`, `push` to production branch, branch preview deploys (`<slug>-pr-<branch>.<subdomain>.workers.dev`), delivery deduplication, tag/deletion ignore, and free-plan quota enforcement (`429 quota_exceeded`).
+- **Console UI (`/deployments`):** integrated **Git Auto-Deploy** tab with repo connect/disconnect, one-click Webhook URL & secret copy/rotate, **Simulate Git Push** tester, Recent Webhook Deliveries feed, and Git branch/commit/preview badges on the Deployments table.
+- **Verification:** `gofmt`, `go vet`, `ECO_INTEGRATION=1 go test -race -count=1 ./...`, `pnpm --filter @eco/console build`, and Playwright E2E **13/13** passing in both demo mode and live mode.

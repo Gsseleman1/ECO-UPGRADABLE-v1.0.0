@@ -73,7 +73,7 @@ export function PreviewEnvironmentsPanel({ projectId }: { projectId: string }) {
                 <div className="flex items-center gap-2">
                   <span className="inline-flex items-center gap-1 rounded-md border border-red-500/30 bg-red-500/10 px-2 py-0.5 font-mono text-xs font-medium text-red-300">
                     <GitPullRequest className="h-3 w-3" />
-                    PR #{p.pr_number ?? "—"}
+                    {p.pr_number ? "PR #" + p.pr_number : "Branch Preview"}
                   </span>
                   <span className="font-mono text-xs text-zinc-200">{p.branch}</span>
                   <StatusPill status={isArchived ? "paused" : p.status} />

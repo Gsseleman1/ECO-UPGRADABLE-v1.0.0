@@ -42,7 +42,8 @@ type MemoryStore struct {
 	// Batch 7
 	apiTokens      map[string]domain.APIToken
 	dbBackups      map[string]domain.DatabaseBackup
-	gitConnections map[string]domain.GitConnection // projectID -> connection
+	gitConnections map[string]domain.GitConnection           // projectID -> connection
+	gitDeliveries  map[string][]domain.GitHubWebhookDelivery // projectID -> deliveries
 
 	// Batch 8
 	billingPlans  map[string]domain.BillingPlan
@@ -109,6 +110,7 @@ func NewMemoryStore() *MemoryStore {
 		orgSSOConfigs:        make(map[string]domain.OrgSSOConfig),
 		dbBackups:            make(map[string]domain.DatabaseBackup),
 		gitConnections:       make(map[string]domain.GitConnection),
+		gitDeliveries:        make(map[string][]domain.GitHubWebhookDelivery),
 		billingPlans:         make(map[string]domain.BillingPlan),
 		subscriptions:        make(map[string]domain.OrgSubscription),
 		invoices:             make(map[string]domain.Invoice),

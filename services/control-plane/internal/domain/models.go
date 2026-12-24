@@ -134,6 +134,11 @@ type Deployment struct {
 	// Phase 2 Batch 2: Regional workload placement
 	PlacedRegion    string `json:"placed_region,omitempty"`
 	PlacementReason string `json:"placement_reason,omitempty"`
+	// Upgrade 2: GitHub auto-deploy & branch preview metadata
+	GitBranch        string `json:"git_branch,omitempty"`
+	GitCommitSHA     string `json:"git_commit_sha,omitempty"`
+	GitCommitMessage string `json:"git_commit_message,omitempty"`
+	TriggerSource    string `json:"trigger_source,omitempty"` // manual | github_push | github_preview | github_pr
 }
 
 type R2Bucket struct {
@@ -499,21 +504,50 @@ type DatabaseBackup struct {
 	RetentionDays int    `json:"retention_days,omitempty"` // default 30
 }
 
-// GitConnection links a project to a Git repository for auto-deploy and PR previews.
+// GitConnection links a project to a Git repository for auto-deploy and branch/PR previews.
 type GitConnection struct {
-	ID                  string     `json:"id"`
-	ProjectID           string     `json:"project_id"`
-	Provider            string     `json:"provider"` // github | gitlab | origin
-	RepoOwner           string     `json:"repo_owner"`
-	RepoName            string     `json:"repo_name"`
-	DefaultBranch       string     `json:"default_branch"`
-	WebhookSecret       string     `json:"-"`
-	WebhookSecretPrefix string     `json:"webhook_secret_prefix,omitempty"`
-	AutoDeploy          bool       `json:"auto_deploy"`
-	PRPreviews          bool       `json:"pr_previews"`
-	LastSyncAt          *time.Time `json:"last_sync_at,omitempty"`
-	CreatedAt           time.Time  `json:"created_at"`
-	UpdatedAt           time.Time  `json:"updated_at"`
+	ID                    string     `json:"id"`
+	ProjectID             string     `json:"project_id"`
+	OrgID                 string     `json:"org_id,omitempty"`
+	Provider              string     `json:"provider"` // github | gitlab | origin
+	RepoOwner             string     `json:"repo_owner"`
+	RepoName              string     `json:"repo_name"`
+	DefaultBranch         string     `json:"default_branch"`
+	ProductionBranch      string     `json:"production_branch"`
+	WebhookSecret         string     `json:"-"` // encrypted ciphertext (or legacy plaintext)
+	WebhookSecretPrefix   string     `json:"webhook_secret_prefix,omitempty"`
+	WebhookSecretMasked   string     `json:"webhook_secret_masked,omitempty"`
+	AutoDeploy            bool       `json:"auto_deploy"`
+	AutoDeployEnabled     bool       `json:"auto_deploy_enabled"`
+	PRPreviews            bool       `json:"pr_previews"`
+	PreviewDeploysEnabled bool       `json:"preview_deploys_enabled"`
+	LastDeliveryID        string     `json:"last_delivery_id,omitempty"`
+	LastDeliveryStatus    string     `json:"last_delivery_status,omitempty"`
+	LastCommitSHA         string     `json:"last_commit_sha,omitempty"`
+	LastCommitMessage     string     `json:"last_commit_message,omitempty"`
+	LastBranch            string     `json:"last_branch,omitempty"`
+	LastPushedAt          *time.Time `json:"last_pushed_at,omitempty"`
+	LastSyncAt            *time.Time `json:"last_sync_at,omitempty"`
+	CreatedAt             time.Time  `json:"created_at"`
+	UpdatedAt             time.Time  `json:"updated_at"`
+}
+
+// GitHubWebhookDelivery records an inbound GitHub webhook event and its outcome.
+type GitHubWebhookDelivery struct {
+	ID            string    `json:"id"`
+	ProjectID     string    `json:"project_id"`
+	OrgID         string    `json:"org_id"`
+	DeliveryID    string    `json:"delivery_id"`
+	EventType     string    `json:"event_type"`
+	Branch        string    `json:"branch,omitempty"`
+	CommitSHA     string    `json:"commit_sha,omitempty"`
+	CommitMessage string    `json:"commit_message,omitempty"`
+	Pusher        string    `json:"pusher,omitempty"`
+	Status        string    `json:"status"` // processed | ignored | quota_exceeded | failed | ping
+	DeploymentID  string    `json:"deployment_id,omitempty"`
+	PreviewURL    string    `json:"preview_url,omitempty"`
+	ErrorMessage  string    `json:"error_message,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 // ---------- Batch 8: billing, invoices & multi-region readiness ----------

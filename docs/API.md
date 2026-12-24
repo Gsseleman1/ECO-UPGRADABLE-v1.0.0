@@ -331,3 +331,14 @@ Each denial writes a `quota.exceeded` audit event. Example:
 ```
 
 Configuration: `QUOTA_ENFORCEMENT_ENABLED` (default `true`).
+
+## GitHub Auto-Deploy & Branch Previews (Upgrade 2)
+| Method | Path | Auth / Role | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/projects/{projectId}/git` | Viewer+ | Get project GitHub connection (masked webhook secret only) and ready-to-paste `webhook_url`. |
+| `PUT` | `/api/v1/projects/{projectId}/git` | Developer+ | Connect or update GitHub repo (`repo_owner`, `repo_name`, `production_branch`, `auto_deploy_enabled`, `preview_deploys_enabled`). Returns generated `webhook_secret` once on initial connect. |
+| `DELETE` | `/api/v1/projects/{projectId}/git` | Developer+ | Disconnect GitHub repository from project. |
+| `POST` | `/api/v1/projects/{projectId}/git/rotate-secret` | Developer+ | Rotate encrypted webhook secret and return the new plaintext secret once. |
+| `GET` | `/api/v1/projects/{projectId}/git/deliveries` | Viewer+ | List recent GitHub webhook deliveries newest-first (`?limit=25`). |
+| `POST` | `/api/v1/projects/{projectId}/git/test-webhook` | Developer+ | Simulate a GitHub `push` event (`{ branch, commit_message, commit_sha }`) through the live auto-deploy/preview pipeline. |
+| `POST` | `/api/v1/webhooks/github/{projectId}` | Public (HMAC-SHA256) | GitHub webhook receiver verified via `X-Hub-Signature-256`. Handles `ping` and `push` (production deploys, branch previews, delivery deduplication, and daily deployment quota enforcement). |

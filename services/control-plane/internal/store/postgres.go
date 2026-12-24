@@ -292,7 +292,7 @@ func (s *PostgresStore) DeleteProject(ctx context.Context, projectID string) err
 }
 
 func (s *PostgresStore) ListDeployments(ctx context.Context, projectID string) ([]domain.Deployment, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, project_id, target, environment, branch, commit_sha, commit_message, preview_url, status, created_by, created_at, finished_at, pr_number, is_preview, archived_at, COALESCE(bundle_id, ''), manifest_json, COALESCE(bundle_sha256, ''), COALESCE(placed_region, ''), COALESCE(placement_reason, '') FROM deployments WHERE project_id=$1 ORDER BY created_at DESC`, projectID)
+	rows, err := s.pool.Query(ctx, `SELECT id, project_id, target, environment, branch, commit_sha, commit_message, preview_url, status, created_by, created_at, finished_at, pr_number, is_preview, archived_at, COALESCE(bundle_id, ''), manifest_json, COALESCE(bundle_sha256, ''), COALESCE(placed_region, ''), COALESCE(placement_reason, ''), COALESCE(git_branch, ''), COALESCE(git_commit_sha, ''), COALESCE(git_commit_message, ''), COALESCE(trigger_source, 'manual') FROM deployments WHERE project_id=$1 ORDER BY created_at DESC`, projectID)
 	if err != nil {
 		return nil, mapPGError(err)
 	}
@@ -301,7 +301,7 @@ func (s *PostgresStore) ListDeployments(ctx context.Context, projectID string) (
 	for rows.Next() {
 		var d domain.Deployment
 		var manifestRaw []byte
-		if err := rows.Scan(&d.ID, &d.ProjectID, &d.Target, &d.Environment, &d.Branch, &d.CommitSHA, &d.CommitMessage, &d.PreviewURL, &d.Status, &d.CreatedBy, &d.CreatedAt, &d.FinishedAt, &d.PRNumber, &d.IsPreview, &d.ArchivedAt, &d.BundleID, &manifestRaw, &d.BundleSHA256, &d.PlacedRegion, &d.PlacementReason); err != nil {
+		if err := rows.Scan(&d.ID, &d.ProjectID, &d.Target, &d.Environment, &d.Branch, &d.CommitSHA, &d.CommitMessage, &d.PreviewURL, &d.Status, &d.CreatedBy, &d.CreatedAt, &d.FinishedAt, &d.PRNumber, &d.IsPreview, &d.ArchivedAt, &d.BundleID, &manifestRaw, &d.BundleSHA256, &d.PlacedRegion, &d.PlacementReason, &d.GitBranch, &d.GitCommitSHA, &d.GitCommitMessage, &d.TriggerSource); err != nil {
 			return nil, err
 		}
 		if len(manifestRaw) > 0 && string(manifestRaw) != "null" {
@@ -315,8 +315,8 @@ func (s *PostgresStore) ListDeployments(ctx context.Context, projectID string) (
 func (s *PostgresStore) GetDeployment(ctx context.Context, projectID, deploymentID string) (domain.Deployment, error) {
 	var d domain.Deployment
 	var manifestRaw []byte
-	err := s.pool.QueryRow(ctx, `SELECT id, project_id, target, environment, branch, commit_sha, commit_message, preview_url, status, created_by, created_at, finished_at, pr_number, is_preview, archived_at, COALESCE(bundle_id, ''), manifest_json, COALESCE(bundle_sha256, ''), COALESCE(placed_region, ''), COALESCE(placement_reason, '') FROM deployments WHERE project_id=$1 AND id=$2`, projectID, deploymentID).
-		Scan(&d.ID, &d.ProjectID, &d.Target, &d.Environment, &d.Branch, &d.CommitSHA, &d.CommitMessage, &d.PreviewURL, &d.Status, &d.CreatedBy, &d.CreatedAt, &d.FinishedAt, &d.PRNumber, &d.IsPreview, &d.ArchivedAt, &d.BundleID, &manifestRaw, &d.BundleSHA256, &d.PlacedRegion, &d.PlacementReason)
+	err := s.pool.QueryRow(ctx, `SELECT id, project_id, target, environment, branch, commit_sha, commit_message, preview_url, status, created_by, created_at, finished_at, pr_number, is_preview, archived_at, COALESCE(bundle_id, ''), manifest_json, COALESCE(bundle_sha256, ''), COALESCE(placed_region, ''), COALESCE(placement_reason, ''), COALESCE(git_branch, ''), COALESCE(git_commit_sha, ''), COALESCE(git_commit_message, ''), COALESCE(trigger_source, 'manual') FROM deployments WHERE project_id=$1 AND id=$2`, projectID, deploymentID).
+		Scan(&d.ID, &d.ProjectID, &d.Target, &d.Environment, &d.Branch, &d.CommitSHA, &d.CommitMessage, &d.PreviewURL, &d.Status, &d.CreatedBy, &d.CreatedAt, &d.FinishedAt, &d.PRNumber, &d.IsPreview, &d.ArchivedAt, &d.BundleID, &manifestRaw, &d.BundleSHA256, &d.PlacedRegion, &d.PlacementReason, &d.GitBranch, &d.GitCommitSHA, &d.GitCommitMessage, &d.TriggerSource)
 	if err == nil && len(manifestRaw) > 0 && string(manifestRaw) != "null" {
 		_ = json.Unmarshal(manifestRaw, &d.ManifestJSON)
 	}
@@ -344,8 +344,11 @@ func (s *PostgresStore) CreateDeployment(ctx context.Context, d domain.Deploymen
 	if len(d.ManifestJSON) > 0 {
 		manifestBytes, _ = json.Marshal(d.ManifestJSON)
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO deployments (id, project_id, target, environment, branch, commit_sha, commit_message, preview_url, status, created_by, created_at, finished_at, pr_number, is_preview, archived_at, bundle_id, manifest_json, bundle_sha256, placed_region, placement_reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
-		d.ID, d.ProjectID, d.Target, d.Environment, d.Branch, d.CommitSHA, d.CommitMessage, d.PreviewURL, d.Status, d.CreatedBy, d.CreatedAt, d.FinishedAt, d.PRNumber, d.IsPreview, d.ArchivedAt, bundleID, manifestBytes, bundleSHA, d.PlacedRegion, d.PlacementReason)
+	if d.TriggerSource == "" {
+		d.TriggerSource = "manual"
+	}
+	_, err := s.pool.Exec(ctx, `INSERT INTO deployments (id, project_id, target, environment, branch, commit_sha, commit_message, preview_url, status, created_by, created_at, finished_at, pr_number, is_preview, archived_at, bundle_id, manifest_json, bundle_sha256, placed_region, placement_reason, git_branch, git_commit_sha, git_commit_message, trigger_source) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
+		d.ID, d.ProjectID, d.Target, d.Environment, d.Branch, d.CommitSHA, d.CommitMessage, d.PreviewURL, d.Status, d.CreatedBy, d.CreatedAt, d.FinishedAt, d.PRNumber, d.IsPreview, d.ArchivedAt, bundleID, manifestBytes, bundleSHA, d.PlacedRegion, d.PlacementReason, d.GitBranch, d.GitCommitSHA, d.GitCommitMessage, d.TriggerSource)
 	return d, mapPGError(err)
 }
 

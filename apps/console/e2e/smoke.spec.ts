@@ -149,3 +149,40 @@ test.describe("PopDeploy Upgrade 1: Landing page & plan quotas", () => {
     await expect(page.getByText(/Getting Started/i).first()).toBeVisible();
   });
 });
+
+test.describe("PopDeploy Upgrade 2: GitHub Auto-Deploy & Branch Previews", () => {
+  test("13. /deployments Git Auto-Deploy connects repo, reveals secret, simulates main & branch preview pushes", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/deployments");
+    await page.getByTestId("tab-git-autodeploy").click();
+    const panel = page.getByTestId("git-autodeploy-panel");
+    await expect(panel).toBeVisible();
+
+    // Connect / update GitHub repo
+    await page.getByTestId("git-repo-input").fill("popdeployhq/edge-shop");
+    await page.getByRole("button", { name: /Connect GitHub Repo|Save Git Settings/i }).click();
+
+    await expect(page.getByTestId("git-webhook-url")).toContainText("/api/v1/webhooks/github/");
+
+    // Rotate secret to ensure plaintext whsec_ secret is revealed once
+    await page.getByRole("button", { name: /Rotate Secret/i }).click();
+    await expect(page.getByTestId("git-webhook-secret")).toContainText("whsec_");
+
+    // Simulate production push to main
+    await page.getByTestId("git-sim-branch").fill("main");
+    await page.getByTestId("git-sim-msg").fill("feat: production auto-deploy");
+    await page.getByRole("button", { name: /Simulate Git Push/i }).click();
+    await expect(page.getByTestId("git-delivery-row").first()).toContainText("processed");
+
+    // Simulate feature branch preview push
+    await page.getByTestId("git-sim-branch").fill("feat/new-ui");
+    await page.getByTestId("git-sim-msg").fill("feat: branch preview UI");
+    await page.getByRole("button", { name: /Simulate Git Push/i }).click();
+    await expect(page.getByTestId("git-delivery-row").first()).toContainText("feat/new-ui");
+
+    // Switch back to All Deployments and verify Preview badge & branch
+    await page.getByRole("button", { name: /^All Deployments$/i }).click();
+    await expect(page.getByTestId("deployment-preview-badge").first()).toBeVisible();
+    await expect(page.getByText("feat/new-ui").first()).toBeVisible();
+  });
+});

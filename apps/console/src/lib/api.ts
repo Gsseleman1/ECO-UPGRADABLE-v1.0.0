@@ -69,6 +69,9 @@ import type {
   DatabaseBackupsResponse,
   GitConnection,
   GitConnectionResponse,
+  GitHubWebhookDelivery,
+  GitHubWebhookDeliveriesResponse,
+  TestGitWebhookResponse,
   GitProvider,
   BillingPlan,
   OrgSubscriptionResponse,
@@ -798,6 +801,26 @@ const demoBackups: Record<string, DatabaseBackup[]> = {
       created_by: "usr_owner_01",
       created_at: new Date(Date.now() - 3600_000 * 6).toISOString(),
       completed_at: new Date(Date.now() - 3600_000 * 6 + 4000).toISOString(),
+    },
+  ],
+};
+
+const demoGitDeliveries: Record<string, GitHubWebhookDelivery[]> = {
+  prj_edge_01: [
+    {
+      id: "gwd_demo_01",
+      project_id: "prj_edge_01",
+      org_id: "org_acme_01",
+      delivery_id: "ghd_9a8b7c6d",
+      event_type: "push",
+      branch: "main",
+      commit_sha: "a1b2c3d4e5f67890",
+      commit_message: "feat(edge): optimize checkout worker latency",
+      pusher: "gidion@acmecloud.dev",
+      status: "processed",
+      deployment_id: "dep_edge_01",
+      preview_url: "https://edge-commerce-api.popdeployhq.workers.dev",
+      created_at: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
     },
   ],
 };
@@ -2424,14 +2447,22 @@ class EcoApiClient {
     );
   }
 
-  // ---------- Batch 7: Git Integration & PR Preview Environments ----------
+  // ---------- Batch 7 & Upgrade 2: Git Auto-Deploy, Webhooks & Branch/PR Previews ----------
   async getGitConnection(projectId: string): Promise<GitConnectionResponse> {
     if (this.demoMode) {
       const entry = demoGitConns[projectId];
       return {
         connected: !!entry,
-        connection: entry ? entry.conn : null,
-        webhook_url: "/api/v1/webhooks/git/" + projectId,
+        connection: entry
+          ? {
+              ...entry.conn,
+              production_branch: entry.conn.production_branch || entry.conn.default_branch || "main",
+              auto_deploy_enabled: entry.conn.auto_deploy_enabled ?? entry.conn.auto_deploy,
+              preview_deploys_enabled: entry.conn.preview_deploys_enabled ?? entry.conn.pr_previews,
+              webhook_secret_masked: entry.conn.webhook_secret_masked || entry.conn.webhook_secret_prefix || "whsec_git_••••••••",
+            }
+          : null,
+        webhook_url: "https://api.popdeploy.dev/api/v1/webhooks/github/" + projectId,
       };
     }
     return this.request<GitConnectionResponse>("/api/v1/projects/" + projectId + "/git");
@@ -2439,24 +2470,50 @@ class EcoApiClient {
 
   async saveGitConnection(
     projectId: string,
-    input: { provider: GitProvider; repo_owner: string; repo_name: string; default_branch: string; auto_deploy: boolean; pr_previews: boolean; webhook_secret?: string }
+    input: {
+      provider?: GitProvider;
+      repo_owner: string;
+      repo_name: string;
+      default_branch?: string;
+      production_branch?: string;
+      auto_deploy?: boolean;
+      auto_deploy_enabled?: boolean;
+      pr_previews?: boolean;
+      preview_deploys_enabled?: boolean;
+      webhook_secret?: string;
+    }
   ): Promise<GitConnectionResponse> {
+    const branch = (input.production_branch || input.default_branch || "main").trim() || "main";
+    const autoDeploy = input.auto_deploy_enabled ?? input.auto_deploy ?? true;
+    const previewDeploys = input.preview_deploys_enabled ?? input.pr_previews ?? true;
+    const provider: GitProvider = input.provider || "github";
     if (this.demoMode) {
-      assertDemoRole(this.activeRole, "admin");
+      assertDemoRole(this.activeRole, "developer");
       const now = new Date().toISOString();
       const existing = demoGitConns[projectId];
-      const secret = input.webhook_secret?.trim() || existing?.secret || "whsec_git_" + Math.random().toString(16).slice(2, 18);
+      const secret = input.webhook_secret?.trim() || existing?.secret || "whsec_git_" + Math.random().toString(16).slice(2) + Math.random().toString(16).slice(2);
+      const prefix = secret.slice(0, 12);
       const conn: GitConnection = {
         id: existing?.conn.id || uid("git"),
         project_id: projectId,
-        provider: input.provider,
+        provider,
         repo_owner: input.repo_owner.trim(),
         repo_name: input.repo_name.trim(),
-        default_branch: input.default_branch.trim() || "main",
-        webhook_secret_prefix: secret.slice(0, 12) + "…",
-        auto_deploy: input.auto_deploy,
-        pr_previews: input.pr_previews,
+        default_branch: branch,
+        production_branch: branch,
+        webhook_secret_prefix: prefix,
+        webhook_secret_masked: prefix + "••••••••",
+        auto_deploy: autoDeploy,
+        auto_deploy_enabled: autoDeploy,
+        pr_previews: previewDeploys,
+        preview_deploys_enabled: previewDeploys,
         last_sync_at: existing?.conn.last_sync_at,
+        last_pushed_at: existing?.conn.last_pushed_at,
+        last_delivery_id: existing?.conn.last_delivery_id,
+        last_delivery_status: existing?.conn.last_delivery_status,
+        last_commit_sha: existing?.conn.last_commit_sha,
+        last_commit_message: existing?.conn.last_commit_message,
+        last_branch: existing?.conn.last_branch,
         created_at: existing?.conn.created_at || now,
         updated_at: now,
       };
@@ -2464,20 +2521,174 @@ class EcoApiClient {
       return {
         connected: true,
         connection: conn,
-        webhook_url: "/api/v1/webhooks/git/" + projectId,
+        webhook_url: "https://api.popdeploy.dev/api/v1/webhooks/github/" + projectId,
         webhook_secret: !existing || input.webhook_secret ? secret : undefined,
       };
     }
-    return this.request<GitConnectionResponse>("/api/v1/projects/" + projectId + "/git", { method: "PUT", body: JSON.stringify(input) }, 0);
+    return this.request<GitConnectionResponse>(
+      "/api/v1/projects/" + projectId + "/git",
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          provider,
+          repo_owner: input.repo_owner.trim(),
+          repo_name: input.repo_name.trim(),
+          default_branch: branch,
+          production_branch: branch,
+          auto_deploy: autoDeploy,
+          auto_deploy_enabled: autoDeploy,
+          pr_previews: previewDeploys,
+          preview_deploys_enabled: previewDeploys,
+          webhook_secret: input.webhook_secret,
+        }),
+      },
+      0
+    );
+  }
+
+  async rotateGitWebhookSecret(projectId: string): Promise<GitConnectionResponse> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "developer");
+      const existing = demoGitConns[projectId];
+      if (!existing) throw new ApiClientError(404, "git_not_connected", "No git repository connected");
+      const newSecret = "whsec_git_" + Math.random().toString(16).slice(2) + Math.random().toString(16).slice(2);
+      const prefix = newSecret.slice(0, 12);
+      const updated: GitConnection = {
+        ...existing.conn,
+        webhook_secret_prefix: prefix,
+        webhook_secret_masked: prefix + "••••••••",
+        updated_at: new Date().toISOString(),
+      };
+      demoGitConns[projectId] = { conn: updated, secret: newSecret };
+      return {
+        connected: true,
+        connection: updated,
+        webhook_url: "https://api.popdeploy.dev/api/v1/webhooks/github/" + projectId,
+        webhook_secret: newSecret,
+      };
+    }
+    return this.request<GitConnectionResponse>("/api/v1/projects/" + projectId + "/git/rotate-secret", { method: "POST" }, 0);
   }
 
   async deleteGitConnection(projectId: string): Promise<void> {
     if (this.demoMode) {
-      assertDemoRole(this.activeRole, "admin");
+      assertDemoRole(this.activeRole, "developer");
       delete demoGitConns[projectId];
       return;
     }
     await this.request("/api/v1/projects/" + projectId + "/git", { method: "DELETE" }, 0);
+  }
+
+  async listGitWebhookDeliveries(projectId: string, limit = 25): Promise<GitHubWebhookDeliveriesResponse> {
+    if (this.demoMode) {
+      const list = (demoGitDeliveries[projectId] || []).slice(0, limit);
+      return { deliveries: list, count: list.length };
+    }
+    return this.request<GitHubWebhookDeliveriesResponse>("/api/v1/projects/" + projectId + "/git/deliveries?limit=" + limit);
+  }
+
+  async testGitWebhook(
+    projectId: string,
+    input: { branch?: string; commit_message?: string; commit_sha?: string } = {}
+  ): Promise<TestGitWebhookResponse> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "developer");
+      const entry = demoGitConns[projectId];
+      if (!entry) throw new ApiClientError(404, "git_not_connected", "Connect a GitHub repository first");
+      const prodBranch = entry.conn.production_branch || entry.conn.default_branch || "main";
+      const branch = (input.branch || prodBranch).trim() || prodBranch;
+      const sha = (input.commit_sha || Math.random().toString(16).slice(2, 10) + Math.random().toString(16).slice(2, 10)).slice(0, 40);
+      const msg = (input.commit_message || "Simulated git push to " + branch).trim();
+      const now = new Date().toISOString();
+      const isProd = branch === prodBranch;
+      const project = demoStore.projects.find((p) => p.id === projectId);
+      const slug = project?.slug || "edge-commerce-api";
+      const branchSlug = branch.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "preview";
+      const autoDeploy = entry.conn.auto_deploy_enabled ?? entry.conn.auto_deploy;
+      const previewDeploys = entry.conn.preview_deploys_enabled ?? entry.conn.pr_previews;
+      const deliveryId = "sim_" + Math.random().toString(16).slice(2, 10);
+
+      if (!autoDeploy || (!isProd && !previewDeploys)) {
+        const reason = !autoDeploy ? "auto_deploy_enabled is false" : "preview_deploys_enabled is false";
+        const delivery: GitHubWebhookDelivery = {
+          id: uid("gwd"),
+          project_id: projectId,
+          org_id: project?.org_id || "org_acme_01",
+          delivery_id: deliveryId,
+          event_type: "push",
+          branch,
+          commit_sha: sha,
+          commit_message: msg,
+          pusher: "gidion@acmecloud.dev",
+          status: "ignored",
+          error_message: reason,
+          created_at: now,
+        };
+        demoGitDeliveries[projectId] = [delivery, ...(demoGitDeliveries[projectId] || [])];
+        return { ok: true, status: "ignored", reason, delivery };
+      }
+
+      const previewUrl = isProd
+        ? "https://" + slug + ".popdeployhq.workers.dev"
+        : "https://" + slug + "-pr-" + branchSlug + ".popdeployhq.workers.dev";
+      const triggerSource = isProd ? "github_push" : "github_preview";
+      const dep: Deployment = {
+        id: uid("dep"),
+        project_id: projectId,
+        target: "cloudflare-workers",
+        environment: isProd ? "production" : "preview",
+        branch,
+        commit_sha: sha,
+        commit_message: msg,
+        git_branch: branch,
+        git_commit_sha: sha,
+        git_commit_message: msg,
+        trigger_source: triggerSource,
+        preview_url: previewUrl,
+        status: "ready",
+        created_by: "git:github",
+        created_at: now,
+        finished_at: now,
+        is_preview: !isProd,
+      };
+      demoStore.deployments.unshift(dep);
+      if (!isProd) {
+        demoPreviews.unshift(dep);
+      }
+      const delivery: GitHubWebhookDelivery = {
+        id: uid("gwd"),
+        project_id: projectId,
+        org_id: project?.org_id || "org_acme_01",
+        delivery_id: deliveryId,
+        event_type: "push",
+        branch,
+        commit_sha: sha,
+        commit_message: msg,
+        pusher: "gidion@acmecloud.dev",
+        status: "processed",
+        deployment_id: dep.id,
+        preview_url: previewUrl,
+        created_at: now,
+      };
+      demoGitDeliveries[projectId] = [delivery, ...(demoGitDeliveries[projectId] || [])];
+      entry.conn = {
+        ...entry.conn,
+        last_delivery_id: deliveryId,
+        last_delivery_status: "processed",
+        last_commit_sha: sha,
+        last_commit_message: msg,
+        last_branch: branch,
+        last_pushed_at: now,
+        last_sync_at: now,
+        updated_at: now,
+      };
+      return { ok: true, status: "processed", delivery, deployment: dep };
+    }
+    return this.request<TestGitWebhookResponse>(
+      "/api/v1/projects/" + projectId + "/git/test-webhook",
+      { method: "POST", body: JSON.stringify(input) },
+      0
+    );
   }
 
   async listPreviews(projectId: string): Promise<PreviewsResponse> {
