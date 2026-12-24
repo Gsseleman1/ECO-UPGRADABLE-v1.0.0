@@ -434,3 +434,17 @@ func (h *Handler) userPrimaryOrgIDNoReq(ctx context.Context, userID string) stri
 	}
 	return ""
 }
+
+// AuthConfig handles GET /api/v1/auth/config (public, no auth required).
+// Used by the Console /login page to dynamically show or hide Demo Sign-In.
+func (h *Handler) AuthConfig(w http.ResponseWriter, _ *http.Request) {
+	mode := "log"
+	if h.Mailer != nil && !h.Mailer.DevPreview() {
+		mode = "resend_live"
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"demo_login_enabled":  h.AllowDemoLogin,
+		"signup_enabled":      true,
+		"email_delivery_mode": mode,
+	})
+}

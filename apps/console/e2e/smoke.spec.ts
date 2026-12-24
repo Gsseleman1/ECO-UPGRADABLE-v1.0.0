@@ -252,3 +252,29 @@ test.describe("PopDeploy Upgrade 3: Live Worker Logs, Metrics & Custom Domain Ro
     }
   });
 });
+
+test.describe("PopDeploy Upgrade 4: Production Hardening & Security Alerts", () => {
+  test("16. /settings renders Production Hardening score, checklist, saves policy, sends test alert, and acknowledges it", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/settings");
+    const card = page.getByTestId("production-hardening-card");
+    await expect(card).toBeVisible();
+    await expect(card.getByTestId("security-readiness-score")).toContainText(/Grade [A-F]/);
+    await expect(card.getByTestId("rate-limit-pills")).toContainText(/Auth:/);
+    await expect(card.getByTestId("security-check-demo_login")).toBeVisible();
+
+    // Update alerting policy and save
+    await card.getByTestId("security-alert-email").fill("security@popdeploy.dev");
+    await card.getByRole("button", { name: /^Save Policy$/i }).click();
+    await expect(card.getByTestId("security-alert-email")).toHaveValue("security@popdeploy.dev");
+
+    // Trigger a test security alert
+    await card.getByRole("button", { name: /Send Test Alert/i }).click();
+    const firstAlert = card.getByTestId("security-alert-row").first();
+    await expect(firstAlert).toContainText("Test Security Alert");
+
+    // Acknowledge the alert
+    await firstAlert.getByRole("button", { name: /^Acknowledge$/i }).click();
+    await expect(firstAlert.getByTestId("alert-acked-badge")).toBeVisible();
+  });
+});

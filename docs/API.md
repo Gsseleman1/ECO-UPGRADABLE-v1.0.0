@@ -363,3 +363,32 @@ Configuration: `QUOTA_ENFORCEMENT_ENABLED` (default `true`).
 - **Precondition:** Custom domain must have `dns_verified: true` (otherwise `400 domain_not_verified`).
 - **Body (optional):** `{ "worker_script_name": "edge-commerce-api" }` (defaults to project Worker script name)
 - **Response (200):** `{ domain: CustomDomain, worker_routing_mode: "live" | "stub" }`
+
+---
+
+## Upgrade 4: Production Hardening, Auth Config & Security Alerts
+
+### `GET /api/v1/auth/config`
+- **Auth:** Public (no token required)
+- **Response (200):** `{ demo_login_enabled: boolean, signup_enabled: true, email_delivery_mode: "resend_live" | "log" }`
+
+### `GET /api/v1/orgs/{orgId}/security/overview`
+- **RBAC:** Viewer+
+- **Response (200):** `{ score: 0..100, grade: "A".."F", posture: { demo_login_enabled, quota_enforcement_enabled, rate_limit_enabled, rate_limits: { auth_per_min, api_per_min, webhook_per_min }, encryption_configured, jwt_secret_strong, cors_restricted, email_delivery_mode }, checks: SecurityCheck[], policy: OrgSecurityPolicy, unacknowledged_alerts: number }`
+
+### `GET /api/v1/orgs/{orgId}/security/policy` & `PUT /api/v1/orgs/{orgId}/security/policy`
+- **RBAC:** Viewer+ (`GET`), Admin/Owner (`PUT`)
+- **PUT Body:** `{ alert_email, alert_webhook_url, notify_on_rate_limit, notify_on_auth_failures, notify_on_quota_exceeded, require_verified_email }`
+- **Audit:** Writes `security.policy_updated`.
+
+### `GET /api/v1/orgs/{orgId}/security/alerts`
+- **RBAC:** Viewer+
+- **Response (200):** `{ alerts: SecurityAlert[], unacknowledged_count: number }` (newest first, up to 50)
+
+### `POST /api/v1/orgs/{orgId}/security/alerts/test`
+- **RBAC:** Admin/Owner
+- **Response (201):** `{ alert: SecurityAlert, dispatched: { email: boolean, webhook: boolean } }`
+
+### `POST /api/v1/orgs/{orgId}/security/alerts/{alertId}/ack`
+- **RBAC:** Admin/Owner
+- **Response (200):** Updated `SecurityAlert` with `acknowledged_at` and `acknowledged_by`.

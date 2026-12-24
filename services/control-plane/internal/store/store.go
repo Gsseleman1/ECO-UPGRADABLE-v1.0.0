@@ -222,4 +222,11 @@ type Store interface {
 	// Upgrade 3: worker runtime logs
 	InsertWorkerRuntimeLog(ctx context.Context, entry domain.WorkerRuntimeLog) (domain.WorkerRuntimeLog, error)
 	ListWorkerRuntimeLogs(ctx context.Context, filter domain.WorkerRuntimeLogFilter) ([]domain.WorkerRuntimeLog, error)
+
+	// Upgrade 4: production hardening — security alerts & policies
+	GetOrgSecurityPolicy(ctx context.Context, orgID string) (domain.OrgSecurityPolicy, bool, error)
+	UpsertOrgSecurityPolicy(ctx context.Context, policy domain.OrgSecurityPolicy) (domain.OrgSecurityPolicy, error)
+	CreateSecurityAlert(ctx context.Context, alert domain.SecurityAlert) (domain.SecurityAlert, error)
+	ListSecurityAlerts(ctx context.Context, orgID string, limit int) ([]domain.SecurityAlert, error)
+	AcknowledgeSecurityAlert(ctx context.Context, orgID, alertID, actorID string, ackAt time.Time) (domain.SecurityAlert, error)
 }

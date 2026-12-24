@@ -39,6 +39,26 @@ export default function LoginPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [demoLoginAllowed, setDemoLoginAllowed] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (demoMode || !apiOnline) {
+      setDemoLoginAllowed(true);
+      return;
+    }
+    let cancelled = false;
+    apiClient
+      .getAuthConfig()
+      .then((cfg) => {
+        if (!cancelled) setDemoLoginAllowed(cfg.demo_login_enabled !== false);
+      })
+      .catch(() => {
+        if (!cancelled) setDemoLoginAllowed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiOnline, demoMode]);
 
   // Sign-up fields
   const [suName, setSuName] = useState("");
@@ -368,7 +388,7 @@ export default function LoginPage() {
               Sign in
               <ArrowRight className="h-4 w-4" />
             </button>
-            {!password && (
+            {!password && demoLoginAllowed && (
               <button
                 type="button"
                 disabled={busy !== null}
@@ -520,7 +540,7 @@ export default function LoginPage() {
           </form>
         )}
 
-        {view === "signin" && (
+        {view === "signin" && demoLoginAllowed && (
           <>
             <div className="my-5 flex items-center gap-3 text-[10px] uppercase tracking-wider text-zinc-600">
               <span className="h-px flex-1 bg-[#27272a]" />

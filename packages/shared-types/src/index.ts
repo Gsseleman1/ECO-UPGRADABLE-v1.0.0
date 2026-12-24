@@ -1516,3 +1516,85 @@ export interface WorkerProbeResponse {
   target_url: string;
   mode: "live" | "stub";
 }
+
+// ---------- Upgrade 4: Production hardening, auth config & security alerts ----------
+
+export interface AuthConfig {
+  demo_login_enabled: boolean;
+  signup_enabled: boolean;
+  email_delivery_mode: "resend_live" | "log";
+}
+
+export interface SecurityRateLimits {
+  auth_per_min: number;
+  api_per_min: number;
+  webhook_per_min: number;
+}
+
+export interface SecurityPosture {
+  demo_login_enabled: boolean;
+  quota_enforcement_enabled: boolean;
+  rate_limit_enabled: boolean;
+  rate_limits: SecurityRateLimits;
+  encryption_configured: boolean;
+  jwt_secret_strong: boolean;
+  cors_restricted: boolean;
+  email_delivery_mode: "resend_live" | "log" | string;
+}
+
+export interface SecurityCheck {
+  key: string;
+  label: string;
+  status: "pass" | "warn" | "fail";
+  detail: string;
+  remediation: string;
+}
+
+export interface OrgSecurityPolicy {
+  org_id: string;
+  alert_email: string;
+  alert_webhook_url: string;
+  notify_on_rate_limit: boolean;
+  notify_on_auth_failures: boolean;
+  notify_on_quota_exceeded: boolean;
+  require_verified_email: boolean;
+  updated_at?: string;
+}
+
+export type SecurityAlertSeverity = "info" | "warning" | "critical";
+export type SecurityAlertCategory = "rate_limit" | "auth_lockout" | "quota" | "webhook_auth" | "config" | "test";
+
+export interface SecurityAlert {
+  id: string;
+  org_id: string;
+  severity: SecurityAlertSeverity;
+  category: SecurityAlertCategory;
+  title: string;
+  message: string;
+  metadata?: Record<string, unknown>;
+  acknowledged_at?: string;
+  acknowledged_by?: string;
+  created_at: string;
+}
+
+export interface SecurityOverview {
+  score: number;
+  grade: string;
+  posture: SecurityPosture;
+  checks: SecurityCheck[];
+  policy: OrgSecurityPolicy;
+  unacknowledged_alerts: number;
+}
+
+export interface SecurityAlertsListResponse {
+  alerts: SecurityAlert[];
+  unacknowledged_count: number;
+}
+
+export interface SendTestAlertResponse {
+  alert: SecurityAlert;
+  dispatched: {
+    email: boolean;
+    webhook: boolean;
+  };
+}

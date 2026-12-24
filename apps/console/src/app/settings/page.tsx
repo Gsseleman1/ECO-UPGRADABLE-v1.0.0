@@ -22,6 +22,7 @@ import { useConsole } from "@/components/ConsoleProvider";
 import { PollingControls } from "@/components/PollingControls";
 import { PersonalTokensCard } from "@/components/PersonalTokensCard";
 import { SecurityMfaSsoCard } from "@/components/SecurityMfaSsoCard";
+import { ProductionHardeningCard } from "@/components/ProductionHardeningCard";
 import { GitIntegrationCard } from "@/components/GitIntegrationCard";
 import { RegionPolicyCard } from "@/components/RegionPolicyCard";
 import { CloudflareAdapterCard } from "@/components/CloudflareAdapterCard";
@@ -717,6 +718,8 @@ export default function SettingsPage() {
       {activeProject && <GitIntegrationCard projectId={activeProject.id} canAdmin={canAdmin} />}
 
       <PersonalTokensCard />
+
+      {activeOrg && <ProductionHardeningCard orgId={activeOrg.id} canAdmin={canAdmin} />}
 
       {activeOrg && <SecurityMfaSsoCard orgId={activeOrg.id} />}
 

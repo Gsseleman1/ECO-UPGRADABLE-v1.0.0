@@ -111,6 +111,12 @@ import type {
   WorkerRuntimeLog,
   WorkerRuntimeLogsResponse,
   WorkerProbeResponse,
+  AuthConfig,
+  OrgSecurityPolicy,
+  SecurityAlert,
+  SecurityOverview,
+  SecurityAlertsListResponse,
+  SendTestAlertResponse,
 } from "@eco/shared-types";
 import { DEMO_USERS, hasMinRole, INITIAL_DEMO_STATE } from "./demo-data";
 
@@ -3776,6 +3782,205 @@ class EcoApiClient {
     }
     return this.request<OrgQuotasResponse>("/api/v1/orgs/" + orgId + "/quotas");
   }
+
+  // ---------- Upgrade 4: Production hardening, auth config & security alerts ----------
+
+  async getAuthConfig(): Promise<AuthConfig> {
+    if (this.demoMode) {
+      return { demo_login_enabled: true, signup_enabled: true, email_delivery_mode: "log" };
+    }
+    return this.request<AuthConfig>("/api/v1/auth/config");
+  }
+
+  async getSecurityOverview(orgId: string): Promise<SecurityOverview> {
+    if (this.demoMode) {
+      const policy = demoSecurityPolicies.get(orgId) || {
+        org_id: orgId,
+        alert_email: "",
+        alert_webhook_url: "",
+        notify_on_rate_limit: true,
+        notify_on_auth_failures: true,
+        notify_on_quota_exceeded: true,
+        require_verified_email: false,
+        updated_at: stamp(),
+      };
+      const alerts = demoSecurityAlerts.get(orgId) || [];
+      const unack = alerts.filter((a) => !a.acknowledged_at).length;
+      return {
+        score: 76,
+        grade: "C",
+        posture: {
+          demo_login_enabled: true,
+          quota_enforcement_enabled: true,
+          rate_limit_enabled: true,
+          rate_limits: { auth_per_min: 30, api_per_min: 300, webhook_per_min: 120 },
+          encryption_configured: true,
+          jwt_secret_strong: true,
+          cors_restricted: false,
+          email_delivery_mode: "log",
+        },
+        checks: [
+          {
+            key: "demo_login",
+            label: "Demo Login Disabled",
+            status: "warn",
+            detail: "Passwordless demo login is currently enabled (recommended for local dev only).",
+            remediation: "Set AUTH_ALLOW_DEMO_LOGIN=false on Railway to lock down production sign-in.",
+          },
+          {
+            key: "rate_limiting",
+            label: "Per-Route Rate Limiting",
+            status: "pass",
+            detail: "Active limits: Auth 30/min, API 300/min, Webhooks 120/min.",
+            remediation: "Tune RATE_LIMIT_AUTH_PER_MIN, RATE_LIMIT_API_PER_MIN, RATE_LIMIT_WEBHOOK_PER_MIN as needed.",
+          },
+          {
+            key: "quota_enforcement",
+            label: "Plan Quota Guardrails",
+            status: "pass",
+            detail: "Free-tier resource caps are enforced across projects, databases, buckets, domains, and daily deploys.",
+            remediation: "Keep QUOTA_ENFORCEMENT_ENABLED=true.",
+          },
+          {
+            key: "encryption_keys",
+            label: "Secret Encryption Key Ring",
+            status: "pass",
+            detail: "AES-256-GCM encryption key is configured for env vars, webhook secrets, and DB credentials.",
+            remediation: "Rotate via ECO_ENCRYPTION_KEYS when needed.",
+          },
+          {
+            key: "jwt_secret",
+            label: "Strong JWT Signing Secret",
+            status: "pass",
+            detail: "Custom 32+ character HMAC signing secret is configured.",
+            remediation: "Rotate JWT_SECRET periodically with planned session expiry.",
+          },
+          {
+            key: "cors_origins",
+            label: "Restricted CORS Origins",
+            status: "warn",
+            detail: "CORS allows localhost origins in demo mode.",
+            remediation: "Set CORS_ALLOWED_ORIGINS=https://popdeploy.dev on Railway.",
+          },
+          {
+            key: "email_delivery",
+            label: "Transactional Email (Resend)",
+            status: "warn",
+            detail: "Emails are currently logged to stdout (dev log mode).",
+            remediation: "Set RESEND_API_KEY and EMAIL_FROM on Railway for live delivery.",
+          },
+        ],
+        policy,
+        unacknowledged_alerts: unack,
+      };
+    }
+    return this.request<SecurityOverview>("/api/v1/orgs/" + orgId + "/security/overview");
+  }
+
+  async getSecurityPolicy(orgId: string): Promise<OrgSecurityPolicy> {
+    if (this.demoMode) {
+      return (
+        demoSecurityPolicies.get(orgId) || {
+          org_id: orgId,
+          alert_email: "",
+          alert_webhook_url: "",
+          notify_on_rate_limit: true,
+          notify_on_auth_failures: true,
+          notify_on_quota_exceeded: true,
+          require_verified_email: false,
+          updated_at: stamp(),
+        }
+      );
+    }
+    return this.request<OrgSecurityPolicy>("/api/v1/orgs/" + orgId + "/security/policy");
+  }
+
+  async updateSecurityPolicy(
+    orgId: string,
+    input: Partial<Omit<OrgSecurityPolicy, "org_id" | "updated_at">>
+  ): Promise<OrgSecurityPolicy> {
+    if (this.demoMode) {
+      await sleep(120);
+      const cur = await this.getSecurityPolicy(orgId);
+      const next: OrgSecurityPolicy = {
+        ...cur,
+        ...input,
+        org_id: orgId,
+        updated_at: stamp(),
+      };
+      demoSecurityPolicies.set(orgId, next);
+      return next;
+    }
+    return this.request<OrgSecurityPolicy>(
+      "/api/v1/orgs/" + orgId + "/security/policy",
+      { method: "PUT", body: JSON.stringify(input) },
+      0
+    );
+  }
+
+  async listSecurityAlerts(orgId: string): Promise<SecurityAlertsListResponse> {
+    if (this.demoMode) {
+      const alerts = [...(demoSecurityAlerts.get(orgId) || [])].sort((a, b) =>
+        b.created_at.localeCompare(a.created_at)
+      );
+      return { alerts, unacknowledged_count: alerts.filter((a) => !a.acknowledged_at).length };
+    }
+    return this.request<SecurityAlertsListResponse>("/api/v1/orgs/" + orgId + "/security/alerts");
+  }
+
+  async sendTestSecurityAlert(orgId: string): Promise<SendTestAlertResponse> {
+    if (this.demoMode) {
+      await sleep(140);
+      const pol = await this.getSecurityPolicy(orgId);
+      const alert: SecurityAlert = {
+        id: "salert_demo_" + Math.random().toString(16).slice(2, 10),
+        org_id: orgId,
+        severity: "info",
+        category: "test",
+        title: "Test Security Alert",
+        message: "Synthetic security alert triggered to verify alert routing.",
+        metadata: { test: true, demo: true },
+        created_at: stamp(),
+      };
+      const cur = demoSecurityAlerts.get(orgId) || [];
+      demoSecurityAlerts.set(orgId, [alert, ...cur]);
+      return {
+        alert,
+        dispatched: {
+          email: Boolean(pol.alert_email),
+          webhook: Boolean(pol.alert_webhook_url),
+        },
+      };
+    }
+    return this.request<SendTestAlertResponse>(
+      "/api/v1/orgs/" + orgId + "/security/alerts/test",
+      { method: "POST" },
+      0
+    );
+  }
+
+  async acknowledgeSecurityAlert(orgId: string, alertId: string): Promise<SecurityAlert> {
+    if (this.demoMode) {
+      await sleep(100);
+      const cur = demoSecurityAlerts.get(orgId) || [];
+      const idx = cur.findIndex((a) => a.id === alertId);
+      if (idx < 0) throw new ApiClientError(404, "alert_not_found", "Security alert not found");
+      const updated: SecurityAlert = {
+        ...cur[idx],
+        acknowledged_at: stamp(),
+        acknowledged_by: "gidion@acmecloud.dev",
+      };
+      cur[idx] = updated;
+      demoSecurityAlerts.set(orgId, [...cur]);
+      return updated;
+    }
+    return this.request<SecurityAlert>(
+      "/api/v1/orgs/" + orgId + "/security/alerts/" + alertId + "/ack",
+      { method: "POST" },
+      0
+    );
+  }
+
 }
 
 
@@ -3826,3 +4031,7 @@ const demoCustomDomainChecks = new Map<string, number>();
 
 // Upgrade 3 demo-mode worker runtime logs
 const demoWorkerLogs: WorkerRuntimeLog[] = [];
+
+// Upgrade 4 demo-mode security state
+const demoSecurityPolicies = new Map<string, OrgSecurityPolicy>();
+const demoSecurityAlerts = new Map<string, SecurityAlert[]>();

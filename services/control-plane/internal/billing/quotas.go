@@ -277,6 +277,17 @@ func (g *QuotaGuard) check(w http.ResponseWriter, r *http.Request, orgID, resour
 			"method": r.Method, "path": r.URL.Path,
 		},
 	})
+	// Best-effort security alert when org policy enables quota notifications
+	if pol, ok, pErr := g.Store.GetOrgSecurityPolicy(r.Context(), orgID); pErr == nil && (!ok || pol.NotifyOnQuotaExceeded) {
+		_, _ = g.Store.CreateSecurityAlert(r.Context(), domain.SecurityAlert{
+			OrgID: orgID, Severity: "warning", Category: "quota",
+			Title:   fmt.Sprintf("%s quota exceeded (%s plan)", label, plan),
+			Message: fmt.Sprintf("%s reached %d/%d on %s %s.", label, u, limit, r.Method, r.URL.Path),
+			Metadata: map[string]any{
+				"resource": resource, "used": u, "limit": limit, "plan": plan,
+			},
+		})
+	}
 	httputil.WriteError(w, r, http.StatusTooManyRequests, "quota_exceeded",
 		fmt.Sprintf("%s limit reached for the %s plan (%d of %d used). Upgrade your plan to add more.", label, plan, u, limit),
 		map[string]any{"resource": resource, "used": u, "limit": limit, "plan": plan, "upgrade_path": "/billing"})

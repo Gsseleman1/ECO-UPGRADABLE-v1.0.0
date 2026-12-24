@@ -26,6 +26,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/payments"
 	"github.com/eco-upgradable/control-plane/internal/projects"
 	"github.com/eco-upgradable/control-plane/internal/regions"
+	"github.com/eco-upgradable/control-plane/internal/security"
 	"github.com/eco-upgradable/control-plane/internal/storage"
 	"github.com/eco-upgradable/control-plane/internal/store"
 	"github.com/eco-upgradable/control-plane/internal/upgrades"
@@ -79,8 +80,9 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 			ring = kr
 		}
 	}
+	mailer := identity.NewMailer(cfg.ResendAPIKey, cfg.EmailFrom, logger)
 	idH := &identity.Handler{Store: st, Signer: signer, Cipher: ring}
-	idH.SetAuthOptions(identity.NewMailer(cfg.ResendAPIKey, cfg.EmailFrom, logger), cfg.DemoLoginAllowed(), cfg.ConsolePublicURL, logger)
+	idH.SetAuthOptions(mailer, cfg.DemoLoginAllowed(), cfg.ConsolePublicURL, logger)
 	orgH := &orgs.Handler{Store: st}
 	// Upgrade 1: per-plan free-tier quota guardrails (QUOTA_ENFORCEMENT_ENABLED, default true)
 	quotaGuard := billing.NewQuotaGuard(st, cfg.QuotaEnforcement())
@@ -163,6 +165,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	})
 
 	// Auth & Identity
+	mux.HandleFunc("GET /api/v1/auth/config", idH.AuthConfig)
 	mux.HandleFunc("POST /api/v1/auth/register", idH.Register)
 	mux.HandleFunc("POST /api/v1/auth/login", idH.Login)
 	mux.HandleFunc("POST /api/v1/auth/signup", idH.Signup)
@@ -434,6 +437,15 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/workers/logs", guard.RequireProjectRole(domain.RoleViewer, workersH.ListLogs))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/workers/logs/probe", guard.RequireProjectRole(domain.RoleDeveloper, workersH.ProbeWorker))
 
+	// Upgrade 4: production hardening — security posture, alerting policy & alerts
+	secH := security.NewHandler(st, cfg, mailer, logger)
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/security/overview", guard.RequireOrgRole(domain.RoleViewer, secH.Overview))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/security/policy", guard.RequireOrgRole(domain.RoleViewer, secH.GetPolicy))
+	mux.HandleFunc("PUT /api/v1/orgs/{orgId}/security/policy", guard.RequireOrgRole(domain.RoleAdmin, secH.UpdatePolicy))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/security/alerts", guard.RequireOrgRole(domain.RoleViewer, secH.ListAlerts))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/security/alerts/{alertId}/ack", guard.RequireOrgRole(domain.RoleAdmin, secH.AcknowledgeAlert))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/security/alerts/test", guard.RequireOrgRole(domain.RoleAdmin, secH.SendTestAlert))
+
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)
 	})
@@ -441,7 +453,14 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	var h http.Handler = mux
 	h = meterRec.Middleware(st)(h)
 	h = obs.Middleware(h)
-	h = middleware.NewAPIRateLimiter(cfg.APIRateLimit, cfg.APIRateWindow, cfg.RedisURL).Middleware(h)
+	h = middleware.NewRouteRateLimiter(middleware.RouteLimits{
+		Enabled:       cfg.RateLimitEffective(),
+		AuthPerMin:    cfg.EffectiveRateLimitAuth(),
+		APIPerMin:     cfg.EffectiveRateLimitAPI(),
+		WebhookPerMin: cfg.EffectiveRateLimitWebhook(),
+		Window:        cfg.APIRateWindow,
+		RedisURL:      cfg.RedisURL,
+	}).Middleware(h)
 	h = middleware.Logger(logger)(h)
 	h = middleware.Recover(logger)(h)
 	h = middleware.SecurityHeaders(h)

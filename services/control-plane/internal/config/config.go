@@ -98,6 +98,13 @@ type Config struct {
 
 	// Upgrade 2: GitHub auto-deploy & branch previews
 	APIPublicURL string // API_PUBLIC_URL (optional; e.g. https://api.popdeploy.dev)
+
+	// Upgrade 4: production hardening — per-route rate limits
+	RateLimitEnabled       bool // RATE_LIMIT_ENABLED (default true)
+	RateLimitEnabledSet    bool // true when RATE_LIMIT_ENABLED was explicitly provided
+	RateLimitAuthPerMin    int  // RATE_LIMIT_AUTH_PER_MIN (default 30)
+	RateLimitAPIPerMin     int  // RATE_LIMIT_API_PER_MIN (default 300)
+	RateLimitWebhookPerMin int  // RATE_LIMIT_WEBHOOK_PER_MIN (default 120)
 }
 
 func Load() Config {
@@ -169,6 +176,11 @@ func Load() Config {
 		QuotaEnforcementEnabled:    getEnvBool("QUOTA_ENFORCEMENT_ENABLED", true),
 		QuotaEnforcementEnabledSet: strings.TrimSpace(os.Getenv("QUOTA_ENFORCEMENT_ENABLED")) != "",
 		APIPublicURL:               strings.TrimRight(strings.TrimSpace(os.Getenv("API_PUBLIC_URL")), "/"),
+		RateLimitEnabled:           getEnvBool("RATE_LIMIT_ENABLED", true),
+		RateLimitEnabledSet:        strings.TrimSpace(os.Getenv("RATE_LIMIT_ENABLED")) != "",
+		RateLimitAuthPerMin:        getEnvInt("RATE_LIMIT_AUTH_PER_MIN", 30),
+		RateLimitAPIPerMin:         getEnvInt("RATE_LIMIT_API_PER_MIN", 0),
+		RateLimitWebhookPerMin:     getEnvInt("RATE_LIMIT_WEBHOOK_PER_MIN", 120),
 	}
 }
 
@@ -253,4 +265,40 @@ func (c Config) QuotaEnforcement() bool {
 		return true
 	}
 	return c.QuotaEnforcementEnabled
+}
+
+// RateLimitEffective reports whether per-route rate limiting is enabled.
+// Defaults to true unless RATE_LIMIT_ENABLED was explicitly set to false.
+func (c Config) RateLimitEffective() bool {
+	if !c.RateLimitEnabledSet && !c.RateLimitEnabled {
+		return true
+	}
+	return c.RateLimitEnabled
+}
+
+// EffectiveRateLimitAuth returns the auth route-class requests/minute limit (default 30).
+func (c Config) EffectiveRateLimitAuth() int {
+	if c.RateLimitAuthPerMin > 0 {
+		return c.RateLimitAuthPerMin
+	}
+	return 30
+}
+
+// EffectiveRateLimitAPI returns the general API route-class requests/minute limit (default 300).
+func (c Config) EffectiveRateLimitAPI() int {
+	if c.RateLimitAPIPerMin > 0 {
+		return c.RateLimitAPIPerMin
+	}
+	if c.APIRateLimit > 0 {
+		return c.APIRateLimit
+	}
+	return 300
+}
+
+// EffectiveRateLimitWebhook returns the webhook route-class requests/minute limit (default 120).
+func (c Config) EffectiveRateLimitWebhook() int {
+	if c.RateLimitWebhookPerMin > 0 {
+		return c.RateLimitWebhookPerMin
+	}
+	return 120
 }

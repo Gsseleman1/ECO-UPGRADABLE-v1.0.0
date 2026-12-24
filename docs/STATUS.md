@@ -198,3 +198,20 @@
 - **Custom Domain Worker Routing (`POST /api/v1/projects/{projectId}/domains/{domainId}/bind-worker`):** Developer+. Binds verified custom domains to the project's Cloudflare Worker script via Cloudflare Workers Custom Domains API (`PUT /accounts/{account_id}/workers/domains`, with automatic zone lookup fallback when `CLOUDFLARE_ZONE_ID` is unset), records a `routing` log entry and `domain.worker_bound` audit event, and cleans up the Cloudflare Workers Domain binding best-effort on domain deletion.
 - **Console UI (`/observability` & `/domains`):** New dedicated Black/Red/White `/observability` page with time window switcher (`1h`/`24h`/`7d`), source pill (`Cloudflare Live` vs `Simulated`), 4 KPI cards, invocation volume chart, and live Worker logs console with level filters, search, Auto-Refresh (5s), and **Probe Live Worker**. `/domains` adds Worker Routing status badges (`Routed · <worker>`, `Ready to Route`, `Pending DNS`) and one-click **Bind to Worker** / **Re-bind Worker** actions.
 - **Verification:** Go `-race` + Postgres integration tests, Next.js 15 production build, and 15/15 Playwright E2E tests in both demo mode and live mode all pass.
+
+## Upgrade 4 — Production Hardening (Auth/Demo-Login Controls, Per-Route Rate Limits & Security Alerts) (December 25, 2026)
+
+- **Migration `025_production_hardening.sql`** (idempotent): creates `security_alerts` (indexed on `(org_id, created_at DESC)`) and `org_security_policies` for per-organization alert routing and auth hardening preferences.
+- **HTTP Security Headers & Per-Route Rate Limiter:**
+  - All API responses carry `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Permissions-Policy: camera=(), microphone=(), geolocation=()`.
+  - Per-client-IP + route-class (`auth`, `webhook`, `api`) fixed-window limiter with periodic stale-bucket cleanup, `X-RateLimit-Limit` / `X-RateLimit-Remaining` / `X-RateLimit-Reset` headers, `429 rate_limit_exceeded` + `Retry-After`, and exemptions for `/healthz`, `/readyz`, `/metrics`, and `OPTIONS`.
+  - Configured via `RATE_LIMIT_ENABLED` (default `true`), `RATE_LIMIT_AUTH_PER_MIN` (default `30`), `RATE_LIMIT_API_PER_MIN` (default `300`), and `RATE_LIMIT_WEBHOOK_PER_MIN` (default `120`).
+- **Control Plane API:**
+  - `GET /api/v1/auth/config` (public): returns `{ demo_login_enabled, signup_enabled, email_delivery_mode }` so setting `AUTH_ALLOW_DEMO_LOGIN=false` on Railway immediately hides Demo Sign-In on `/login`.
+  - `GET /api/v1/orgs/{orgId}/security/overview` (Viewer+): returns production readiness `score` (0–100), `grade` (`A`–`F`), `posture`, 7 scored `checks` with exact Railway env remediation hints, org `policy`, and `unacknowledged_alerts` count.
+  - `GET/PUT /api/v1/orgs/{orgId}/security/policy` (Viewer read, Admin/Owner write), `GET /api/v1/orgs/{orgId}/security/alerts` (Viewer+), `POST /api/v1/orgs/{orgId}/security/alerts/{alertId}/ack` (Admin/Owner), and `POST /api/v1/orgs/{orgId}/security/alerts/test` (Admin/Owner, with best-effort email/webhook dispatch).
+  - Quota exceeded events (`429 quota_exceeded`) best-effort record a `warning` / `quota` security alert when enabled by org policy.
+- **Console UI:**
+  - `/login` queries `GET /api/v1/auth/config` in live mode and hides Demo Login personas & buttons when `demo_login_enabled === false`.
+  - `/settings` adds the Black/Red/White **Production Hardening & Security Alerts** panel (`ProductionHardeningCard`) with Readiness Score/Grade, Rate-Limit Guardrails pills, 7-item Checklist, Alerting & Security Policy form, and Security Alerts Feed with **Send Test Alert** and **Acknowledge**.
+- **Verification:** `gofmt -l .`, `go vet ./...`, `ECO_INTEGRATION=1 go test -race -count=1 ./...`, `pnpm --filter @eco/console build`, and Playwright E2E **16/16** passing in both demo mode and live mode.

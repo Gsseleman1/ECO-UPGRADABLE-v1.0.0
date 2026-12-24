@@ -82,6 +82,10 @@ type MemoryStore struct {
 
 	// Upgrade 3: worker runtime logs
 	workerLogs []domain.WorkerRuntimeLog
+
+	// Upgrade 4: security alerts & policies
+	securityAlerts   map[string][]domain.SecurityAlert   // orgID -> alerts
+	securityPolicies map[string]domain.OrgSecurityPolicy // orgID -> policy
 }
 
 type memberEntry struct {
@@ -122,6 +126,8 @@ func NewMemoryStore() *MemoryStore {
 		paymentWebhookEvents: make(map[string]domain.PaymentWebhookEvent),
 		obsRetentionPolicies: make(map[string]domain.ObservabilityRetentionPolicy),
 		authTokens:           make(map[string]domain.AuthToken),
+		securityAlerts:       make(map[string][]domain.SecurityAlert),
+		securityPolicies:     make(map[string]domain.OrgSecurityPolicy),
 	}
 	s.seedDemoData()
 	return s
