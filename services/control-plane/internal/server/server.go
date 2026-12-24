@@ -87,9 +87,12 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	}
 	deployAdapter := deps.DeployAdapter
 	if deployAdapter == nil {
-		deployAdapter = deployments.NewDeployAdapter(cfg.DeployMode, cfg.CFAccountID, cfg.CFAPIToken)
+		deployAdapter = deployments.NewDeployAdapterWithSubdomain(cfg.DeployMode, cfg.CFAccountID, cfg.CFAPIToken, cfg.CloudflareWorkersSubdomain)
 	}
-	depH := &deployments.Handler{Store: st, Obs: obs, Events: dispatcher, Adapter: deployAdapter}
+	if live, ok := deployAdapter.(*deployments.LiveCloudflareDeployAdapter); ok && live.ConfiguredWorkersSubdomain() == "" && cfg.CloudflareWorkersSubdomain != "" {
+		live.SetWorkersSubdomain(cfg.CloudflareWorkersSubdomain)
+	}
+	depH := &deployments.Handler{Store: st, Obs: obs, Events: dispatcher, Adapter: deployAdapter, WorkersSubdomain: cfg.CloudflareWorkersSubdomain}
 	bundleH := &bundles.Handler{Store: st, Obs: obs, Events: dispatcher, Adapter: deployAdapter, BundleDir: cfg.BundleDir}
 	cfSvc := deps.CloudflareService
 	if cfSvc == nil {

@@ -30,6 +30,16 @@ type Handler struct {
 	Events EventEmitter
 	// Batch 6: Cloudflare Workers/Pages adapter (stub by default).
 	Adapter DeployAdapter
+	// WorkersSubdomain is the optional CLOUDFLARE_WORKERS_SUBDOMAIN override used
+	// for the initial queued preview_url (falls back to the adapter's override).
+	WorkersSubdomain string
+}
+
+func (h *Handler) workersSubdomain() string {
+	if sub := NormalizeWorkersSubdomain(h.WorkersSubdomain); sub != "" {
+		return sub
+	}
+	return AdapterWorkersSubdomain(h.Adapter)
 }
 
 func (h *Handler) adapterMode() string {
@@ -169,6 +179,10 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		pURL = fmt.Sprintf("https://%s.eco.workers.dev", project.Slug)
 	} else {
 		pURL = fmt.Sprintf("https://%s-%s.eco.workers.dev", sha, project.Slug)
+	}
+	if sub := h.workersSubdomain(); sub != "" && target == "cloudflare-workers" {
+		workerName := WorkerScriptName(DeployRequest{ProjectSlug: project.Slug, Environment: env, Branch: branch, CommitSHA: sha})
+		pURL = fmt.Sprintf("https://%s.%s.workers.dev", workerName, sub)
 	}
 
 	now := time.Now().UTC()

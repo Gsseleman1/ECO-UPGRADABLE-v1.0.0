@@ -249,6 +249,9 @@ type LiveCloudflareDeployAdapter struct {
 	HTTPClient     *http.Client
 	EsbuildPath    string
 	AllowLocalRepo bool // Only enabled in unit tests.
+	// WorkersSubdomain optionally overrides the account *.workers.dev subdomain
+	// (from CLOUDFLARE_WORKERS_SUBDOMAIN). When set, /workers/subdomain is not queried.
+	WorkersSubdomain string
 
 	subdomainMu      sync.Mutex
 	workersSubdomain string
@@ -417,8 +420,39 @@ func (a *LiveCloudflareDeployAdapter) enableWorkersSubdomain(ctx context.Context
 	return err
 }
 
+// SetWorkersSubdomain configures an explicit *.workers.dev subdomain override and
+// pre-populates the cached subdomain so Cloudflare's /workers/subdomain is not queried.
+func (a *LiveCloudflareDeployAdapter) SetWorkersSubdomain(sub string) {
+	sub = NormalizeWorkersSubdomain(sub)
+	a.WorkersSubdomain = sub
+	a.subdomainMu.Lock()
+	a.workersSubdomain = sub
+	a.subdomainMu.Unlock()
+}
+
+// ConfiguredWorkersSubdomain returns the explicit override (normalized) or "".
+func (a *LiveCloudflareDeployAdapter) ConfiguredWorkersSubdomain() string {
+	if a == nil {
+		return ""
+	}
+	return NormalizeWorkersSubdomain(a.WorkersSubdomain)
+}
+
+// NormalizeWorkersSubdomain accepts "popdeployhq", "PopDeployHQ.workers.dev" or
+// "https://popdeployhq.workers.dev/" and returns the bare subdomain label.
+func NormalizeWorkersSubdomain(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	v = strings.TrimPrefix(strings.TrimPrefix(v, "https://"), "http://")
+	v = strings.Trim(v, "/.")
+	v = strings.TrimSuffix(v, ".workers.dev")
+	return strings.Trim(v, "/.")
+}
+
 func (a *LiveCloudflareDeployAdapter) resolveWorkersSubdomain(ctx context.Context) (string, error) {
 	a.subdomainMu.Lock()
+	if a.workersSubdomain == "" {
+		a.workersSubdomain = NormalizeWorkersSubdomain(a.WorkersSubdomain)
+	}
 	cached := a.workersSubdomain
 	a.subdomainMu.Unlock()
 	if cached != "" {
@@ -526,7 +560,13 @@ func (a *LiveCloudflareDeployAdapter) Deploy(ctx context.Context, req DeployRequ
 	logs = append(logs, "[cloudflare] Enabled workers.dev route")
 
 	liveURL, _ := result["url"].(string)
-	if sub, serr := a.resolveWorkersSubdomain(ctx); serr == nil && sub != "" {
+	sub, serr := a.resolveWorkersSubdomain(ctx)
+	switch {
+	case serr != nil:
+		logs = append(logs, "[cloudflare] subdomain lookup failed (set CLOUDFLARE_WORKERS_SUBDOMAIN): "+serr.Error())
+	case sub == "":
+		logs = append(logs, "[cloudflare] subdomain lookup returned no workers.dev subdomain (set CLOUDFLARE_WORKERS_SUBDOMAIN)")
+	default:
 		liveURL = fmt.Sprintf("https://%s.%s.workers.dev", workerName, sub)
 	}
 	if liveURL == "" {
@@ -601,4 +641,23 @@ func NewDeployAdapter(mode, accountID, apiToken string) DeployAdapter {
 		return NewLiveCloudflareDeployAdapter(accountID, apiToken)
 	}
 	return NewStubCloudflareDeployAdapter()
+}
+
+// NewDeployAdapterWithSubdomain is NewDeployAdapter plus an optional
+// CLOUDFLARE_WORKERS_SUBDOMAIN override applied to the live adapter.
+func NewDeployAdapterWithSubdomain(mode, accountID, apiToken, workersSubdomain string) DeployAdapter {
+	a := NewDeployAdapter(mode, accountID, apiToken)
+	if live, ok := a.(*LiveCloudflareDeployAdapter); ok && NormalizeWorkersSubdomain(workersSubdomain) != "" {
+		live.SetWorkersSubdomain(workersSubdomain)
+	}
+	return a
+}
+
+// AdapterWorkersSubdomain returns the configured workers.dev subdomain override
+// when the adapter is a live Cloudflare adapter with one set, otherwise "".
+func AdapterWorkersSubdomain(a DeployAdapter) string {
+	if live, ok := a.(*LiveCloudflareDeployAdapter); ok {
+		return live.ConfiguredWorkersSubdomain()
+	}
+	return ""
 }

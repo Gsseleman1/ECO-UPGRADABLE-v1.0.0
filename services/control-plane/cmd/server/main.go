@@ -86,7 +86,7 @@ func main() {
 	}
 
 	r2 := storage.NewR2Client(cfg.R2Mode, cfg.R2Endpoint, cfg.CFAccountID, cfg.CFAPIToken, cfg.R2AccessKeyID, cfg.R2SecretKey)
-	deployAdapter := deployments.NewDeployAdapter(cfg.DeployMode, cfg.CFAccountID, cfg.CFAPIToken)
+	deployAdapter := deployments.NewDeployAdapterWithSubdomain(cfg.DeployMode, cfg.CFAccountID, cfg.CFAPIToken, cfg.CloudflareWorkersSubdomain)
 	manager.Deployer = deployAdapter
 	cfSvc := cloudflare.NewService(cfg)
 	cfStatus := cfSvc.Status()

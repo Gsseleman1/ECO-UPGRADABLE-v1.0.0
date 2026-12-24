@@ -323,3 +323,94 @@ func TestLiveCloudflareDeployAdapterEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected call counts: puts=%d subPosts=%d subGets=%d", putCount.Load(), subdomainPosts.Load(), subdomainGets.Load())
 	}
 }
+
+func TestLiveCloudflareWorkersSubdomainOverride(t *testing.T) {
+	for _, override := range []string{"popdeployhq", "popdeployhq.workers.dev", " POPDEPLOYHQ.workers.dev "} {
+		t.Run(override, func(t *testing.T) {
+			var subdomainGets atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/client/v4/accounts/acct_999/workers/scripts/"):
+					_, _ = w.Write([]byte(`{"success":true,"result":{"id":"edge-api"}}`))
+				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/subdomain"):
+					_, _ = w.Write([]byte(`{"success":true,"result":{"enabled":true}}`))
+				case r.Method == http.MethodGet && r.URL.Path == "/client/v4/accounts/acct_999/workers/subdomain":
+					subdomainGets.Add(1)
+					// Simulate a token that cannot read the account subdomain.
+					http.Error(w, `{"success":false,"errors":[{"code":10000,"message":"Authentication error"}]}`, http.StatusForbidden)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+
+			adapter, ok := NewDeployAdapterWithSubdomain("live", "acct_999", "cf-live-token", override).(*LiveCloudflareDeployAdapter)
+			if !ok {
+				t.Fatalf("expected live adapter")
+			}
+			adapter.APIBase = srv.URL + "/client/v4"
+
+			res, err := adapter.Deploy(context.Background(), DeployRequest{
+				ProjectID: "prj_1", ProjectSlug: "edge-commerce-api", Target: "cloudflare-workers",
+				Environment: "production", Branch: "main",
+			})
+			if err != nil {
+				t.Fatalf("deploy failed: %v", err)
+			}
+			if res.URL != "https://edge-commerce-api.popdeployhq.workers.dev" {
+				t.Fatalf("override %q: URL = %q, want https://edge-commerce-api.popdeployhq.workers.dev", override, res.URL)
+			}
+			if subdomainGets.Load() != 0 {
+				t.Fatalf("override %q: /workers/subdomain was queried %d times", override, subdomainGets.Load())
+			}
+			for _, l := range res.Logs {
+				if strings.Contains(l, "subdomain lookup failed") {
+					t.Fatalf("unexpected lookup warning: %q", l)
+				}
+			}
+			if AdapterWorkersSubdomain(adapter) != "popdeployhq" {
+				t.Fatalf("AdapterWorkersSubdomain = %q", AdapterWorkersSubdomain(adapter))
+			}
+		})
+	}
+}
+
+func TestLiveCloudflareWorkersSubdomainLookupFailureWarns(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/client/v4/accounts/acct_999/workers/scripts/"):
+			_, _ = w.Write([]byte(`{"success":true,"result":{"id":"edge-api"}}`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/subdomain"):
+			_, _ = w.Write([]byte(`{"success":true,"result":{"enabled":true}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/client/v4/accounts/acct_999/workers/subdomain":
+			http.Error(w, `{"success":false,"errors":[{"code":10000,"message":"Authentication error"}]}`, http.StatusForbidden)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	adapter := NewLiveCloudflareDeployAdapter("acct_999", "cf-live-token")
+	adapter.APIBase = srv.URL + "/client/v4"
+	res, err := adapter.Deploy(context.Background(), DeployRequest{
+		ProjectID: "prj_1", ProjectSlug: "edge-commerce-api", Target: "cloudflare-workers",
+		Environment: "production", Branch: "main",
+	})
+	if err != nil {
+		t.Fatalf("deploy failed: %v", err)
+	}
+	found := false
+	for _, l := range res.Logs {
+		if strings.HasPrefix(l, "[cloudflare] subdomain lookup failed (set CLOUDFLARE_WORKERS_SUBDOMAIN): ") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected subdomain lookup warning in logs, got %v", res.Logs)
+	}
+	if AdapterWorkersSubdomain(adapter) != "" || AdapterWorkersSubdomain(NewStubCloudflareDeployAdapter()) != "" {
+		t.Fatalf("unexpected configured subdomain")
+	}
+}
