@@ -17,6 +17,7 @@ import {
   HardDrive,
   KeyRound,
   Layers,
+  LayoutTemplate,
   LogIn,
   LogOut,
   Receipt,
@@ -37,6 +38,7 @@ import { openGuidedTour } from "@/lib/tutorial-steps";
 
 const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: Activity },
+  { href: "/templates", label: "Templates", icon: LayoutTemplate },
   { href: "/deployments", label: "Deployments", icon: Rocket },
   { href: "/databases", label: "Databases", icon: Database },
   { href: "/storage", label: "Storage (R2)", icon: HardDrive },

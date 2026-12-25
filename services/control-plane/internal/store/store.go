@@ -245,4 +245,8 @@ type Store interface {
 	DeleteSQLSavedQuery(ctx context.Context, projectID, databaseID, queryID string) error
 	InsertSQLQueryHistory(ctx context.Context, entry domain.SQLQueryHistoryEntry) (domain.SQLQueryHistoryEntry, error)
 	ListSQLQueryHistory(ctx context.Context, projectID, databaseID string, limit int) ([]domain.SQLQueryHistoryEntry, error)
+
+	// Upgrade 13: One-Click Starter Templates
+	ListTemplateLaunches(ctx context.Context, orgID string, limit int) ([]domain.TemplateLaunch, error)
+	InsertTemplateLaunch(ctx context.Context, launch domain.TemplateLaunch) (domain.TemplateLaunch, error)
 }

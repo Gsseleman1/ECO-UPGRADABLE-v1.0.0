@@ -1916,3 +1916,86 @@ export interface SQLQueryHistoryEntry {
   error_message?: string;
   created_at: string;
 }
+
+// ==========================================
+// Upgrade 13: One-Click Starter Templates
+// ==========================================
+
+export type StarterTemplateCategory = "api" | "fullstack" | "storage" | "automation";
+
+export interface StarterTemplate {
+  id: string;
+  name: string;
+  tagline: string;
+  description: string;
+  category: StarterTemplateCategory | string;
+  stack: string[];
+  includes_database: boolean;
+  includes_bucket: boolean;
+  database_name?: string;
+  bucket_name?: string;
+  bucket_public: boolean;
+  env_var_keys: string[];
+  estimated_seconds: number;
+  highlights?: string[];
+  worker_script_preview: string;
+}
+
+export interface StarterTemplateCatalogResponse {
+  templates: StarterTemplate[];
+  count: number;
+  deploy_adapter_mode?: string;
+  categories?: string[];
+}
+
+export interface StarterTemplateDeployRequest {
+  template_id: string;
+  project_name?: string;
+  project_slug?: string;
+  environment?: "production" | "preview";
+}
+
+export interface StarterTemplateStep {
+  key: string;
+  label: string;
+  status: "completed" | "skipped" | "failed" | string;
+  detail?: string;
+}
+
+export interface StarterTemplateEnvVarSummary {
+  id: string;
+  key: string;
+  environment: string;
+  is_secret: boolean;
+  key_version: string;
+}
+
+export interface TemplateLaunch {
+  id: string;
+  org_id: string;
+  project_id: string;
+  template_id: string;
+  template_name: string;
+  deployment_id: string;
+  database_id: string;
+  bucket_id: string;
+  live_url: string;
+  created_by: string;
+  created_at: string;
+  project_name?: string;
+  project_slug?: string;
+}
+
+export interface StarterTemplateDeployResponse {
+  template: StarterTemplate;
+  project: Project;
+  deployment: Deployment;
+  database: DatabaseInstance | null;
+  bucket: R2Bucket | null;
+  env_vars_created: StarterTemplateEnvVarSummary[];
+  live_url: string;
+  steps: StarterTemplateStep[];
+  launch: TemplateLaunch;
+  adapter_mode?: string;
+  build_logs?: string[];
+}

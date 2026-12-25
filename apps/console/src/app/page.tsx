@@ -219,6 +219,26 @@ function OverviewPage() {
 
   return (
     <div className="space-y-5">
+      {/* Upgrade 13: one-click starter templates quick-start strip */}
+      <Link
+        href="/templates"
+        data-testid="overview-starter-strip"
+        className="group relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-xl border border-red-500/25 bg-gradient-to-r from-red-600/[0.14] via-[#0d0d10] to-[#0a0a0c] px-4 py-3 transition hover:border-red-500/50"
+      >
+        <span className="flex items-center gap-3">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-red-500 to-red-600 text-white shadow-[0_6px_18px_-6px_rgba(239,68,68,0.7)]">
+            <Rocket className="h-4 w-4" />
+          </span>
+          <span>
+            <span className="block text-sm font-semibold text-white">Deploy a Starter in 1 Click</span>
+            <span className="block text-xs text-zinc-400">Edge API + Postgres · Full-Stack SaaS · R2 Media CDN · Webhook Processor — live on Cloudflare Workers in seconds.</span>
+          </span>
+        </span>
+        <span className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition group-hover:bg-red-500">
+          Browse Templates <ChevronRight className="h-3.5 w-3.5" />
+        </span>
+      </Link>
+
       {/* Page header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>

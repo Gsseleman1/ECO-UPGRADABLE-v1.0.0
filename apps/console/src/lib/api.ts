@@ -133,6 +133,13 @@ import type {
   MigrationParsedEnvItem,
   MigrationRemapHint,
   MigrationSkippedEnvLine,
+  StarterTemplate,
+  StarterTemplateCatalogResponse,
+  StarterTemplateDeployRequest,
+  StarterTemplateDeployResponse,
+  StarterTemplateEnvVarSummary,
+  StarterTemplateStep,
+  TemplateLaunch,
 } from "@eco/shared-types";
 import { DEMO_USERS, hasMinRole, INITIAL_DEMO_STATE } from "./demo-data";
 
@@ -4778,6 +4785,106 @@ class EcoApiClient {
     );
   }
 
+
+  // Upgrade 13: One-Click Starter Templates
+  async listStarterTemplates(): Promise<StarterTemplate[]> {
+    if (this.demoMode) {
+      await sleep(120);
+      return DEMO_STARTER_TEMPLATES.map((t) => ({ ...t }));
+    }
+    const res = await this.request<StarterTemplateCatalogResponse>("/api/v1/templates");
+    return res.templates || [];
+  }
+
+  async listTemplateLaunches(orgId: string): Promise<TemplateLaunch[]> {
+    if (this.demoMode) return demoTemplateLaunches.filter((l) => l.org_id === orgId).map((l) => ({ ...l }));
+    const res = await this.request<{ launches: TemplateLaunch[] }>("/api/v1/orgs/" + orgId + "/templates/launches");
+    return res.launches || [];
+  }
+
+  async deployStarterTemplate(orgId: string, input: StarterTemplateDeployRequest): Promise<StarterTemplateDeployResponse> {
+    if (this.demoMode) {
+      await sleep(900);
+      assertDemoRole(this.activeRole, "developer");
+      const tpl = DEMO_STARTER_TEMPLATES.find((t) => t.id === input.template_id);
+      if (!tpl) throw new ApiClientError(400, "unknown_template", "Unknown starter template.");
+      const env = input.environment === "preview" ? "preview" : "production";
+      const name = (input.project_name || "").trim() || tpl.name;
+      const slugify = (v: string) => v.toLowerCase().trim().replace(/\s+/g, "-").replace(/[^a-z0-9-]+/g, "").replace(/^-+|-+$/g, "").slice(0, 50);
+      const base = slugify(input.project_slug || "") || slugify(name) || tpl.id;
+      const orgProjects = demoStore.projects.filter((p) => p.org_id === orgId);
+      let slug = base;
+      for (let i = 2; orgProjects.some((p) => p.slug === slug); i++) slug = base + "-" + i;
+      const now = new Date().toISOString();
+      const actor = DEMO_USERS[this.activeRole].id;
+      const project: Project = {
+        id: uid("prj"), org_id: orgId, name, slug, region: "auto", platform_version: "1.0.0", status: "active",
+        created_at: now, updated_at: now, metadata: { starter_template: tpl.id },
+      };
+      demoStore.projects.push(project);
+      const steps: StarterTemplateStep[] = [{ key: "project", label: "Project", status: "completed", detail: name + " (" + slug + ")" }];
+      let database: DatabaseInstance | null = null;
+      if (tpl.includes_database) {
+        const dbName = tpl.database_name || "starter-db";
+        const uri = "postgres://eco_app:" + uid("ecopg") + "@" + dbName + ".db.eco-upgradable.internal:6432/" + dbName.replaceAll("-", "_") + "?sslmode=require";
+        database = {
+          id: uid("db"), project_id: project.id, name: dbName, engine: "postgres", version: "17.2", tier: "micro", region: "eu-west",
+          status: "running", pooling_enabled: true, storage_gb: 20, connection_uri: uri.replace(/(:\/\/[^:/@]+:)([^@]+)(@)/, "$1••••••••$3"),
+          masked_uri: uri.replace(/(:\/\/[^:/@]+:)([^@]+)(@)/, "$1••••••••$3"), created_at: now,
+        };
+        demoStore.databases.push(database);
+        steps.push({ key: "database", label: "Postgres DB", status: "completed", detail: dbName + " (stub, running)" });
+      } else {
+        steps.push({ key: "database", label: "Postgres DB", status: "skipped", detail: "not included in this template" });
+      }
+      let bucket: R2Bucket | null = null;
+      if (tpl.includes_bucket) {
+        bucket = {
+          id: uid("bkt"), project_id: project.id, name: slug + "-" + (tpl.bucket_name || "assets"), jurisdiction: "auto" as R2Jurisdiction,
+          public_access: true, custom_domain: "", object_count: 0, total_size_bytes: 0, created_at: now,
+        };
+        demoStore.buckets.push(bucket);
+        steps.push({ key: "bucket", label: "R2 Bucket", status: "completed", detail: bucket.name + " (public)" });
+      } else {
+        steps.push({ key: "bucket", label: "R2 Bucket", status: "skipped", detail: "not included in this template" });
+      }
+      const envVars: StarterTemplateEnvVarSummary[] = tpl.env_var_keys
+        .filter((k) => !(k === "DATABASE_URL" && !database) && !(k === "R2_BUCKET" && !bucket))
+        .map((k) => {
+          const isSecret = k === "DATABASE_URL" || k === "WEBHOOK_SECRET";
+          const id = uid("env");
+          demoEnvVars.push({
+            id, project_id: project.id, key: k, value: isSecret ? "demo-sealed-" + k.toLowerCase() : k === "APP_NAME" ? name : k === "R2_BUCKET" ? bucket?.name || "" : "v1",
+            has_value: true, masked: isSecret, key_version: "local-dev-v1", environment: env, is_secret: isSecret,
+            description: "Starter template " + tpl.name, created_by: actor, updated_by: actor, created_at: now, updated_at: now,
+          });
+          return { id, key: k, environment: env, is_secret: isSecret, key_version: "local-dev-v1" };
+        });
+      steps.push({ key: "env_vars", label: "Encrypted Secrets", status: "completed", detail: envVars.length + " variable(s) sealed with AES-256-GCM: " + envVars.map((e) => e.key).join(", ") });
+      const deployment: Deployment = {
+        id: uid("dep"), project_id: project.id, target: "cloudflare-workers", environment: env, branch: env === "preview" ? "preview" : "main",
+        commit_sha: Math.random().toString(16).slice(2, 9), commit_message: "Starter template: " + tpl.name,
+        preview_url: "https://" + slug + ".eco.workers.dev", status: "ready", created_by: actor, created_at: now, finished_at: now,
+      };
+      demoStore.deployments.unshift(deployment);
+      steps.push({ key: "deployment", label: "Edge Worker Deploy", status: "completed", detail: deployment.preview_url });
+      const launch: TemplateLaunch = {
+        id: uid("tpl"), org_id: orgId, project_id: project.id, template_id: tpl.id, template_name: tpl.name, deployment_id: deployment.id,
+        database_id: database?.id || "", bucket_id: bucket?.id || "", live_url: deployment.preview_url, created_by: actor, created_at: now,
+        project_name: project.name, project_slug: project.slug,
+      };
+      demoTemplateLaunches.unshift(launch);
+      demoPushLog(project.id, "info", "templates", "starter template " + tpl.id + " deployed to " + deployment.preview_url);
+      return {
+        template: { ...tpl }, project, deployment, database, bucket, env_vars_created: envVars, live_url: deployment.preview_url, steps, launch,
+        adapter_mode: "demo", build_logs: ["[template] " + tpl.name + ": bundled ES-module Worker script", "[live] " + deployment.preview_url],
+      };
+    }
+    return this.request<StarterTemplateDeployResponse>("/api/v1/orgs/" + orgId + "/templates/deploy", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }, 0);
+  }
 }
 
 
@@ -4960,4 +5067,14 @@ const DEMO_SQL_TABLES = [
       { id: 1003, event_type: "r2.upload", region: "iad-us-east", latency_ms: 64, created_at: "2026-12-25T08:11:40Z" },
     ],
   },
+];
+
+// Upgrade 13: demo-mode starter template catalog (mirrors GET /api/v1/templates) and launch history.
+const demoTemplateLaunches: TemplateLaunch[] = [];
+
+const DEMO_STARTER_TEMPLATES: StarterTemplate[] = [
+  {"id": "edge-api-postgres", "name": "Edge API + Postgres", "tagline": "A JSON REST API on Cloudflare Workers backed by Postgres", "description": "Deploy a real ES-module Cloudflare Worker REST API (/, /health, /api/items with CORS) and auto-provision a Postgres database (starter-db). APP_NAME, API_VERSION and DATABASE_URL are sealed into encrypted project env vars and bound to the Worker.", "category": "api", "stack": ["Cloudflare Workers", "Neon Postgres", "AES-256 Secrets"], "includes_database": true, "includes_bucket": false, "database_name": "starter-db", "bucket_public": false, "env_var_keys": ["APP_NAME", "API_VERSION", "DATABASE_URL"], "estimated_seconds": 15, "highlights": ["JSON REST endpoints with CORS", "Auto-provisioned Postgres (starter-db)", "DATABASE_URL sealed with AES-256-GCM"], "worker_script_preview": "// PopDeploy Starter: Edge API + Postgres\nconst CORS = {\n  \"Access-Control-Allow-Origin\": \"*\",\n  \"Access-Control-Allow-Methods\": \"GET,POST,OPTIONS\",\n  \"Access-Control-Allow-Headers\": \"Content-Type, Authorization\",\n};\n\nfunction json(data, status = 200) {\n  return new Response(JSON.stringify(data, null, 2), {\n    status,\n    headers: { \"Content-Type\": \"application/json; charset=utf-8\", ...CORS },\n  });\n}\n\nconst ITEMS = [\n  { id: 1, name: \"Edge Worker\", region: \"global\" },\n  { id: 2, name: \"Neon Postgres\", region: \"nearest\" },\n  { id: 3, name: \"R2 Storage\", region: \"auto\" },\n];\n\nexport default {\n  async fetch(request, env) {\n    const url = new URL(request.url);\n    const appName = env.APP_NAME || \"PopDeploy Edge API\";\n    const version = env.API_VERSION || \"v1\";\n    if (request.method === \"OPTIONS\") {\n      return new Response(null, { status: 204, headers: CORS });\n    }\n    if (url.pathname === \"/\" ) {\n      return json({\n        app: appName,\n        version,\n        message: \"Your Edge API is live on PopDeploy.\",\n        endpoints: [\"/\", \"/health\", \"/api/items\"],\n        database_bound: Boolean(env.DATABASE_URL),\n      });\n    }\n    if (url.pathname === \"/health\") {\n      return json({ status: \"ok\", app: appName, version, time: new Date().toISOString() });\n    }\n    if (url.pathname === \"/api/items\") {\n      if (request.method === \"GET\") {\n        return json({ app: appName, version, count: ITEMS.length, items: ITEMS });\n      }\n      if (request.method === \"POST\") {\n        let body = {};\n        try { body = await request.json(); } catch (_) { return json({ error: \"invalid_json\" }, 400); }\n        if (!body || typeof body.name !== \"string\" || !body.name.trim()) {\n          return json({ error: \"name_required\" }, 400);\n        }\n        return json({ created: { id: ITEMS.length + 1, name: body.name.trim() } }, 201);\n      }\n      return json({ error: \"method_not_allowed\" }, 405);\n    }\n    return json({ error: \"not_found\", path: url.pathname }, 404);\n  },\n};"},
+  {"id": "saas-starter", "name": "Full-Stack SaaS Starter", "tagline": "Black/Red/White landing page with Postgres and R2 assets", "description": "Deploy a Cloudflare Worker serving a crisp Black/Red/White SaaS landing page at / plus /api/status and /api/health, auto-provision a Postgres database (saas-db) and a public R2 bucket (saas-assets), and seal starter env vars.", "category": "fullstack", "stack": ["Cloudflare Workers", "Neon Postgres", "Cloudflare R2", "AES-256 Secrets"], "includes_database": true, "includes_bucket": true, "database_name": "saas-db", "bucket_name": "saas-assets", "bucket_public": true, "env_var_keys": ["APP_NAME", "SAAS_PLAN", "DATABASE_URL", "R2_BUCKET"], "estimated_seconds": 20, "highlights": ["Branded HTML landing page", "Postgres (saas-db) + public R2 bucket (saas-assets)", "/api/status reports bound services"], "worker_script_preview": "// PopDeploy Starter: Full-Stack SaaS\nconst PAGE = '<!doctype html>\\n' +\n'<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\\n' +\n'<title>{{APP}}</title>\\n' +\n'<style>\\n' +\n'  :root{color-scheme:dark}body{margin:0;background:#050506;color:#fff;font-family:ui-sans-serif,system-ui,sans-serif}\\n' +\n'  header{display:flex;justify-content:space-between;align-items:center;padding:20px 32px;border-bottom:1px solid #1f1f23}\\n' +\n'  .logo{font-weight:800;letter-spacing:-.02em}.logo span{color:#EF4444}\\n' +\n'  main{max-width:960px;margin:0 auto;padding:80px 24px;text-align:center}\\n' +\n'  h1{font-size:52px;line-height:1.05;margin:0 0 16px}h1 em{color:#EF4444;font-style:normal}\\n' +\n'  p{color:#a1a1aa;font-size:18px}\\n' +\n'  .cta{display:inline-block;margin-top:24px;background:#DC2626;color:#fff;padding:12px 22px;border-radius:10px;text-decoration:none;font-weight:600}\\n' +\n'  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:64px;text-align:left}\\n' +\n'  .card{background:#0a0a0c;border:1px solid #27272a;border-radius:14px;padding:20px}.card b{color:#fff}.card small{color:#a1a1aa}\\n' +\n'</style></head>\\n' +\n'<body><header><div class=\"logo\">{{APP}}<span>.</span></div><a href=\"/api/status\" style=\"color:#a1a1aa;text-decoration:none\">API status</a></header>\\n' +\n'<main><h1>Launch your SaaS on the <em>edge</em>.</h1>\\n' +\n'<p>Deployed in one click with PopDeploy: Cloudflare Workers, Neon Postgres and R2 storage.</p>\\n' +\n'<a class=\"cta\" href=\"/api/health\">Check health</a>\\n' +\n'<div class=\"grid\">\\n' +\n'  <div class=\"card\"><b>Edge runtime</b><br><small>Served from 300+ Cloudflare PoPs.</small></div>\\n' +\n'  <div class=\"card\"><b>Postgres database</b><br><small>{{DB}}</small></div>\\n' +\n'  <div class=\"card\"><b>Asset storage</b><br><small>{{BUCKET}}</small></div>\\n' +\n'</div></main></body></html>';\n\nfunction escapeHtml(s) {\n  return String(s).replace(/[&<>\"']/g, (c) => ({ \"&\": \"&amp;\", \"<\": \"&lt;\", \">\": \"&gt;\", '\"': \"&quot;\", \"'\": \"&#39;\" }[c]));\n}\n\nexport default {\n  async fetch(request, env) {\n    const url = new URL(request.url);\n    const app = env.APP_NAME || \"PopDeploy SaaS\";\n    if (url.pathname === \"/\") {\n      const html = PAGE.replaceAll(\"{{APP}}\", escapeHtml(app))\n        .replace(\"{{DB}}\", env.DATABASE_URL ? \"DATABASE_URL is configured.\" : \"Connect your database via DATABASE_URL.\")\n        .replace(\"{{BUCKET}}\", env.R2_BUCKET ? \"Bucket: \" + escapeHtml(env.R2_BUCKET) : \"Attach an R2 bucket.\");\n      return new Response(html, { headers: { \"Content-Type\": \"text/html; charset=utf-8\" } });\n    }\n    if (url.pathname === \"/api/status\") {\n      return Response.json({\n        app,\n        plan: env.SAAS_PLAN || \"starter\",\n        services: { worker: \"ok\", database: env.DATABASE_URL ? \"configured\" : \"not_configured\", bucket: env.R2_BUCKET || null },\n      });\n    }\n    if (url.pathname === \"/api/health\" || url.pathname === \"/health\") {\n      return Response.json({ status: \"ok\", app, time: new Date().toISOString() });\n    }\n    return Response.json({ error: \"not_found\", path: url.pathname }, { status: 404 });\n  },\n};"},
+  {"id": "r2-media-uploader", "name": "R2 Media & Asset CDN", "tagline": "Upload-ready asset metadata API on a public R2 bucket", "description": "Deploy a Cloudflare Worker implementing /, /health and /api/assets (metadata + upload-ready validation for images, video and PDFs) and auto-provision a public R2 bucket (media-cdn).", "category": "storage", "stack": ["Cloudflare Workers", "Cloudflare R2", "AES-256 Secrets"], "includes_database": false, "includes_bucket": true, "bucket_name": "media-cdn", "bucket_public": true, "env_var_keys": ["APP_NAME", "R2_BUCKET", "MAX_UPLOAD_MB"], "estimated_seconds": 12, "highlights": ["Validates filename, content type and size", "Public R2 bucket (media-cdn)", "Returns upload-ready object keys"], "worker_script_preview": "// PopDeploy Starter: R2 Media & Asset CDN\nconst CORS = {\n  \"Access-Control-Allow-Origin\": \"*\",\n  \"Access-Control-Allow-Methods\": \"GET,POST,OPTIONS\",\n  \"Access-Control-Allow-Headers\": \"Content-Type\",\n};\nconst ALLOWED = [\"image/png\", \"image/jpeg\", \"image/webp\", \"image/gif\", \"image/svg+xml\", \"video/mp4\", \"application/pdf\"];\n\nfunction json(data, status = 200) {\n  return new Response(JSON.stringify(data, null, 2), { status, headers: { \"Content-Type\": \"application/json; charset=utf-8\", ...CORS } });\n}\n\nexport default {\n  async fetch(request, env) {\n    const url = new URL(request.url);\n    const app = env.APP_NAME || \"PopDeploy Media CDN\";\n    const bucket = env.R2_BUCKET || \"media-cdn\";\n    if (request.method === \"OPTIONS\") return new Response(null, { status: 204, headers: CORS });\n    if (url.pathname === \"/\") {\n      return json({ app, bucket, public_base_url: env.PUBLIC_ASSET_BASE_URL || null, endpoints: [\"/\", \"/health\", \"/api/assets\"] });\n    }\n    if (url.pathname === \"/health\") {\n      return json({ status: \"ok\", app, bucket, time: new Date().toISOString() });\n    }\n    if (url.pathname === \"/api/assets\") {\n      if (request.method === \"GET\") {\n        return json({ bucket, upload: { method: \"POST\", body: { filename: \"logo.png\", content_type: \"image/png\", size_bytes: 1024 } }, allowed_content_types: ALLOWED });\n      }\n      if (request.method === \"POST\") {\n        let body = {};\n        try { body = await request.json(); } catch (_) { return json({ error: \"invalid_json\" }, 400); }\n        const filename = String(body.filename || \"\").trim();\n        const contentType = String(body.content_type || \"\").toLowerCase();\n        const size = Number(body.size_bytes || 0);\n        const maxBytes = Number(env.MAX_UPLOAD_MB || 25) * 1024 * 1024;\n        if (!/^[A-Za-z0-9._-]{1,200}$/.test(filename)) return json({ error: \"invalid_filename\" }, 400);\n        if (!ALLOWED.includes(contentType)) return json({ error: \"unsupported_content_type\", allowed: ALLOWED }, 415);\n        if (!(size > 0) || size > maxBytes) return json({ error: \"invalid_size\", max_bytes: maxBytes }, 413);\n        const key = \"uploads/\" + Date.now() + \"-\" + filename;\n        const base = (env.PUBLIC_ASSET_BASE_URL || \"\").replace(/\\/$/, \"\");\n        return json({ bucket, key, content_type: contentType, size_bytes: size, public_url: base ? base + \"/\" + key : null, status: \"ready_for_upload\" }, 201);\n      }\n      return json({ error: \"method_not_allowed\" }, 405);\n    }\n    return json({ error: \"not_found\", path: url.pathname }, 404);\n  },\n};"},
+  {"id": "webhook-worker", "name": "Webhook & Event Processor", "tagline": "HMAC-SHA256 verified webhook receiver at the edge", "description": "Deploy a Cloudflare Worker that verifies HMAC-SHA256 signatures with crypto.subtle on POST /webhook (X-PopDeploy-Signature or X-Hub-Signature-256) and answers /health. A random 32-byte WEBHOOK_SECRET is generated and sealed with AES-256-GCM.", "category": "automation", "stack": ["Cloudflare Workers", "AES-256 Secrets"], "includes_database": false, "includes_bucket": false, "bucket_public": false, "env_var_keys": ["APP_NAME", "WEBHOOK_SECRET"], "estimated_seconds": 10, "highlights": ["Constant-time HMAC-SHA256 verification", "Auto-generated 32-byte WEBHOOK_SECRET", "Structured event logging"], "worker_script_preview": "// PopDeploy Starter: Webhook & Event Processor\nconst enc = new TextEncoder();\n\nfunction hexToBytes(hex) {\n  if (!/^[0-9a-f]+$/i.test(hex) || hex.length % 2) return null;\n  const out = new Uint8Array(hex.length / 2);\n  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);\n  return out;\n}\n\nasync function verifySignature(secret, payload, header) {\n  if (!secret || !header) return false;\n  const sig = hexToBytes(header.replace(/^sha256=/i, \"\").trim());\n  if (!sig) return false;\n  const key = await crypto.subtle.importKey(\"raw\", enc.encode(secret), { name: \"HMAC\", hash: \"SHA-256\" }, false, [\"verify\"]);\n  // crypto.subtle.verify is constant-time.\n  return crypto.subtle.verify(\"HMAC\", key, sig, payload);\n}\n\nexport default {\n  async fetch(request, env) {\n    const url = new URL(request.url);\n    if (url.pathname === \"/health\" || url.pathname === \"/\") {\n      return Response.json({ status: \"ok\", service: env.APP_NAME || \"PopDeploy Webhook Processor\", secret_configured: Boolean(env.WEBHOOK_SECRET), endpoint: \"POST /webhook\" });\n    }\n    if (url.pathname === \"/webhook\") {\n      if (request.method !== \"POST\") return Response.json({ error: \"method_not_allowed\" }, { status: 405 });\n      if (!env.WEBHOOK_SECRET) return Response.json({ error: \"webhook_secret_not_configured\" }, { status: 503 });\n      const payload = await request.arrayBuffer();\n      if (payload.byteLength > 1024 * 1024) return Response.json({ error: \"payload_too_large\" }, { status: 413 });\n      const header = request.headers.get(\"X-PopDeploy-Signature\") || request.headers.get(\"X-Hub-Signature-256\") || \"\";\n      if (!(await verifySignature(env.WEBHOOK_SECRET, payload, header))) {\n        return Response.json({ error: \"invalid_signature\" }, { status: 401 });\n      }\n      let event = {};\n      try { event = JSON.parse(new TextDecoder().decode(payload)); } catch (_) { return Response.json({ error: \"invalid_json\" }, { status: 400 }); }\n      const type = event.type || request.headers.get(\"X-Event-Type\") || \"unknown\";\n      console.log(JSON.stringify({ msg: \"webhook_received\", type, bytes: payload.byteLength }));\n      return Response.json({ received: true, verified: true, type, processed_at: new Date().toISOString() });\n    }\n    return Response.json({ error: \"not_found\", path: url.pathname }, { status: 404 });\n  },\n};"},
 ];

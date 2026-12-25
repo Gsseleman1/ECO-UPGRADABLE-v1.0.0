@@ -848,3 +848,21 @@ type MigrationRun struct {
 	CreatedAt          time.Time      `json:"created_at"`
 	UpdatedAt          time.Time      `json:"updated_at"`
 }
+
+// Upgrade 13: One-Click Starter Templates — a recorded template launch.
+type TemplateLaunch struct {
+	ID           string    `json:"id"`
+	OrgID        string    `json:"org_id"`
+	ProjectID    string    `json:"project_id"`
+	TemplateID   string    `json:"template_id"`
+	TemplateName string    `json:"template_name"`
+	DeploymentID string    `json:"deployment_id"`
+	DatabaseID   string    `json:"database_id"`
+	BucketID     string    `json:"bucket_id"`
+	LiveURL      string    `json:"live_url"`
+	CreatedBy    string    `json:"created_by"`
+	CreatedAt    time.Time `json:"created_at"`
+	// Hydrated for the console (not persisted).
+	ProjectName string `json:"project_name,omitempty"`
+	ProjectSlug string `json:"project_slug,omitempty"`
+}

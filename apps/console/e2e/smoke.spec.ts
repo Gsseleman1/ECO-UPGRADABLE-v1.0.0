@@ -688,3 +688,48 @@ test.describe("Upgrade 12: In-Browser SQL Studio", () => {
     await expect(page.getByTestId("sql-history-list")).toContainText("SELECT id, email, plan", { timeout: 10_000 });
   });
 });
+
+test.describe("Upgrade 13: One-Click Starter Templates", () => {
+  test("29. Upgrade 13: /templates renders all 4 starters, code preview opens, and 1-click deploy creates a project + live URL", async ({ page }) => {
+    await signIn(page);
+    await expect(page.getByTestId("overview-starter-strip")).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId("overview-starter-strip").click();
+    await expect(page).toHaveURL(/\/templates/, { timeout: 10_000 });
+    await expect(page.getByRole("heading", { name: "Starter Templates" })).toBeVisible();
+
+    for (const id of ["edge-api-postgres", "saas-starter", "r2-media-uploader", "webhook-worker"]) {
+      await expect(page.getByTestId("template-card-" + id)).toBeVisible({ timeout: 10_000 });
+    }
+
+    // Category filter narrows to the storage starter
+    await page.getByTestId("template-filter-storage").click();
+    await expect(page.getByTestId("template-card-r2-media-uploader")).toBeVisible();
+    await expect(page.getByTestId("template-card-webhook-worker")).toHaveCount(0);
+    await page.getByTestId("template-filter-all").click();
+
+    // Inspect Worker Code preview
+    await page.getByTestId("template-inspect-webhook-worker").click();
+    await expect(page.getByTestId("template-code-webhook-worker")).toBeVisible();
+    await expect(page.getByTestId("template-code-webhook-worker")).toContainText("crypto.subtle");
+
+    // 1-click deploy of the Full-Stack SaaS starter
+    const projectName = "E2E SaaS " + Date.now().toString().slice(-6);
+    await page.getByTestId("template-deploy-saas-starter").click();
+    await expect(page.getByTestId("template-deploy-modal")).toBeVisible();
+    await page.getByTestId("template-project-name").fill(projectName);
+    await page.getByTestId("template-deploy-confirm").click();
+
+    await expect(page.getByTestId("template-success")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("template-live-url")).toContainText("workers.dev");
+    await expect(page.getByTestId("template-success")).toContainText(projectName);
+    await expect(page.getByTestId("template-open-sql-studio")).toBeVisible();
+    await expect(page.getByTestId("template-steps")).toContainText("saas-db");
+    await page.getByRole("button", { name: "Done" }).click();
+
+    await expect(page.getByTestId("template-launches")).toContainText(projectName, { timeout: 10_000 });
+
+    // The new project is a real project in the workspace switcher / projects list
+    await page.goto("/deployments");
+    await expect(page.getByRole("heading", { name: /Deployments/i }).first()).toBeVisible();
+  });
+});

@@ -30,6 +30,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/security"
 	"github.com/eco-upgradable/control-plane/internal/storage"
 	"github.com/eco-upgradable/control-plane/internal/store"
+	"github.com/eco-upgradable/control-plane/internal/templates"
 	"github.com/eco-upgradable/control-plane/internal/upgrades"
 	"github.com/eco-upgradable/control-plane/internal/webhooks"
 	"github.com/eco-upgradable/control-plane/internal/workers"
@@ -497,6 +498,15 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("POST /api/v1/orgs/{orgId}/projects/{projectId}/migrations/verify-postgres", guard.RequireProjectRole(domain.RoleDeveloper, migH.VerifyPostgres))
 	mux.HandleFunc("POST /api/v1/orgs/{orgId}/projects/{projectId}/migrations/verify-storage", guard.RequireProjectRole(domain.RoleDeveloper, migH.VerifyStorage))
 	mux.HandleFunc("POST /api/v1/orgs/{orgId}/projects/{projectId}/migrations/verify-cutover", guard.RequireProjectRole(domain.RoleDeveloper, migH.VerifyCutover))
+
+	// Upgrade 13: One-Click Starter Templates
+	tplH := &templates.Handler{
+		Store: st, Cipher: ring, Quotas: quotaGuard, Databases: dbH, Storage: storH,
+		Adapter: deployAdapter, WorkersSubdomain: cfg.CloudflareWorkersSubdomain, Obs: obs, Events: dispatcher,
+	}
+	mux.HandleFunc("GET /api/v1/templates", tplH.List)
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/templates/deploy", guard.RequireOrgRole(domain.RoleDeveloper, tplH.Deploy))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/templates/launches", guard.RequireOrgRole(domain.RoleViewer, tplH.ListLaunches))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)

@@ -94,6 +94,9 @@ type MemoryStore struct {
 	// Upgrade 12: SQL Studio
 	sqlSavedQueries map[string]domain.SQLSavedQuery
 	sqlQueryHistory []domain.SQLQueryHistoryEntry
+
+	// Upgrade 13: One-Click Starter Template launches
+	templateLaunches []domain.TemplateLaunch
 }
 
 type memberEntry struct {
