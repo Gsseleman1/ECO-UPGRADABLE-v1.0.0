@@ -243,6 +243,25 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
       "PopDeploy replaces Vercel's Edge Network with $0-egress R2 asset bundles, immutable fingerprinted caching, and single-click atomic rollbacks — right beside your Postgres 17 database and BaaS SDK.",
     keywords: ["edge cdn", "static hosting", "spa", "ssr", "vite", "nextjs", "astro", "r2", "etag", "cache-control", "immutable", "redirects", "rewrites", "headers", "atomic rollback", "vercel"],
   },
+  {
+    id: "migration-safety-budgets",
+    number: 12,
+    title: "6-Step Migration Safety, Budget Hard Caps & OpenAPI 3.1",
+    shortTitle: "Migration & Budgets",
+    category: "Operations & Security",
+    href: "/migrate",
+    ctaLabel: "Open Migration Safety",
+    summary:
+      "Migrate safely with the PopDeploy Hosting + Existing Supabase wedge, run deterministic SHA-256 parity rehearsals that gate cutover, download a zero-lock-in Portable Exit Bundle, enforce per-project hard spend caps (/billing), and inspect the live OpenAPI 3.1 spec + Honest GA/Beta Compatibility Matrix.",
+    howTo: [
+      "Open Migrate (/migrate), select PopDeploy Hosting + Existing Supabase, and run Stages 1–6 (Discover → Plan → Rehearse Parity → Approve Cutover → Cutover/Rollback → Portable Exit Bundle).",
+      "Open Billing (/billing) to configure a monthly dollar limit with 50%/80%/100% alerts and block_paid_overages (402 hard cap).",
+      "Inspect the Honest GA/Beta Compatibility Matrix and click OpenAPI 3.1 JSON to integrate with /api/v1/openapi.json.",
+    ],
+    proTip:
+      "Parity mismatch strictly blocks cutover (409 parity_not_passed), and every project can export a Portable Exit Bundle anytime with zero vendor lock-in.",
+    keywords: ["migration", "safety", "supabase", "wedge", "parity", "checksum", "exit bundle", "budget", "hard cap", "openapi", "compatibility"],
+  },
 ];
 
 export const FIRST_FIVE_MINUTES: FirstFiveMinutesItem[] = [

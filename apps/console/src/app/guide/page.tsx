@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { CompatibilityMatrixPanel } from "@/components/CompatibilityMatrixPanel";
 import {
   ArrowRight,
   BookOpen,
@@ -183,6 +184,10 @@ export default function GuidePage() {
           <div data-testid="guide-ai-gateway-highlight" className="rounded-xl border border-red-500/30 bg-black/60 p-3.5 space-y-1">
             <div className="font-semibold text-white">AI Edge Gateway, Semantic Cache &amp; pgvector Studio</div>
             <p className="text-zinc-400">OpenAI-compatible LLM proxy across xAI, OpenAI, Anthropic, and Gemini with Redis semantic prompt caching ($0.00 on HIT), automatic fallback, hard monthly spend caps, and built-in Postgres <code className="text-zinc-200">pgvector</code> similarity search via <code className="text-zinc-200">pop.ai</code> on <Link href="/ai" className="text-red-400 underline">/ai</Link>.</p>
+          </div>
+          <div data-testid="guide-upgrade30-highlight" className="rounded-xl border border-red-500/30 bg-black/60 p-3.5 space-y-1">
+            <div className="font-semibold text-white">6-Step Migration Safety System, Budget Hard Caps &amp; OpenAPI 3.1</div>
+            <p className="text-zinc-400">Start with the low-risk <strong className="text-white">PopDeploy Hosting + Existing Supabase</strong> wedge, rehearse SHA-256 parity checksums before cutover, download a lock-in-free Portable Exit Bundle on <Link href="/migrate" className="text-red-400 underline">/migrate</Link>, enforce per-project hard spend caps (402) on <Link href="/billing" className="text-red-400 underline">/billing</Link>, and inspect the live <code className="text-zinc-200">/api/v1/openapi.json</code> spec.</p>
           </div>
           <div data-testid="guide-releases-highlight" className="rounded-xl border border-red-500/30 bg-black/60 p-3.5 space-y-1">
             <div className="font-semibold text-white">Immutable Full-Stack Release Manifests, Idempotent Operations &amp; 2×2 Isolation Gate</div>
@@ -421,6 +426,8 @@ export default function GuidePage() {
           })}
         </div>
       )}
+    
+      <CompatibilityMatrixPanel testId="guide-compatibility-matrix" />
     </div>
   );
 }

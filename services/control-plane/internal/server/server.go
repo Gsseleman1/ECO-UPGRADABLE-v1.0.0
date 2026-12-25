@@ -42,6 +42,9 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/store"
 	"github.com/eco-upgradable/control-plane/internal/templates"
 	"github.com/eco-upgradable/control-plane/internal/upgrades"
+	"github.com/eco-upgradable/control-plane/internal/budgets"
+	"github.com/eco-upgradable/control-plane/internal/migrationsafety"
+	"github.com/eco-upgradable/control-plane/internal/openapi"
 	"github.com/eco-upgradable/control-plane/internal/releases"
 	"github.com/eco-upgradable/control-plane/internal/waf"
 	"github.com/eco-upgradable/control-plane/internal/webhooks"
@@ -822,6 +825,35 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/releases/{releaseId}/rollback", guard.RequireProjectRole(domain.RoleDeveloper, releasesH.RollbackRelease))
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/operations", guard.RequireProjectRole(domain.RoleViewer, releasesH.ListOperations))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/operations", guard.RequireProjectRole(domain.RoleDeveloper, releasesH.CreateOrResumeOperation))
+
+	// Upgrade 30: 6-Step Migration Safety System, Budget Guardrails, OpenAPI 3.1 Spec & Compatibility Matrix
+	migSafetyH := &migrationsafety.Handler{
+		Store:   st,
+		Service: &migrationsafety.Service{Store: st},
+	}
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/migrations", guard.RequireProjectRole(domain.RoleViewer, migSafetyH.ListRuns))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/migrations", guard.RequireProjectRole(domain.RoleDeveloper, migSafetyH.StartRun))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/migrations/{runId}/plan", guard.RequireProjectRole(domain.RoleDeveloper, migSafetyH.PlanRun))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/migrations/{runId}/rehearse", guard.RequireProjectRole(domain.RoleDeveloper, migSafetyH.RehearseRun))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/migrations/{runId}/approve-cutover", guard.RequireProjectRole(domain.RoleAdmin, migSafetyH.ApproveCutover))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/migrations/{runId}/cutover", guard.RequireProjectRole(domain.RoleAdmin, migSafetyH.Cutover))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/migrations/{runId}/rollback", guard.RequireProjectRole(domain.RoleDeveloper, migSafetyH.Rollback))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/migrations/{runId}/export", guard.RequireProjectRole(domain.RoleViewer, migSafetyH.ExportBundle))
+
+	budgetsH := &budgets.Handler{
+		Store:   st,
+		Service: &budgets.Service{Store: st},
+	}
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/budget", guard.RequireProjectRole(domain.RoleViewer, budgetsH.GetBudget))
+	mux.HandleFunc("PUT /api/v1/projects/{projectId}/budget", guard.RequireProjectRole(domain.RoleAdmin, budgetsH.UpsertBudget))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/budget/record-spend", guard.RequireProjectRole(domain.RoleDeveloper, budgetsH.RecordSpend))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/budget/reset", guard.RequireProjectRole(domain.RoleAdmin, budgetsH.ResetBudget))
+
+	openapiH := &openapi.Handler{ServerURL: cfg.APIPublicURL}
+	mux.HandleFunc("OPTIONS /api/v1/openapi.json", openapiH.Preflight)
+	mux.HandleFunc("GET /api/v1/openapi.json", openapiH.OpenAPIJSON)
+	mux.HandleFunc("OPTIONS /api/v1/platform/compatibility", openapiH.Preflight)
+	mux.HandleFunc("GET /api/v1/platform/compatibility", openapiH.CompatibilityMatrix)
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)

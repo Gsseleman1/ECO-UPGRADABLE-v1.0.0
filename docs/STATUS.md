@@ -457,3 +457,14 @@ Verified Upgrade 27 live on `https://api.popdeploy.dev` & `https://popdeploy.dev
 - **Native Transaction-Scoped RLS & JWT Revocation (`internal/baas/`):** Every project end-user JWT carries a unique `jti`, `POST /api/v1/baas/{projectId}/auth/logout` immediately revokes tokens across `/auth/user`, `/rest/{table}`, and `/realtime/stream` SSE reconnects (`401 token_revoked`), and all Postgres Auto-REST queries execute inside transactions with `set_config(..., true)` (`SET LOCAL`) so pooled connections never leak identity.
 - **Mandatory 2-Org × 2-User Isolation Matrix (`internal/integration/upgrade29_isolation_matrix_test.go`):** Verified against Postgres 17.12 with `-race`.
 - **Console UI:** Added **Full-Stack Releases** tab on `/deployments` (`ReleaseManifestsPanel.tsx`) plus highlights on `/guide`, `LandingPage.tsx`, and Overview `/`.
+
+
+---
+
+## Upgrade 30 — Migration Safety System, Budget Guardrails, OpenAPI 3.1 Spec & Honest GA/Beta Compatibility Matrix (2026-12-25)
+
+- **Migration `044_migration_runs_and_budgets.sql`**: Idempotently creates `migration_safety_runs`, `project_budgets`, and `project_budget_events` on PostgreSQL 17.12 (verified with double-apply).
+- **6-Step Migration Safety System (`internal/migrationsafety`)**: `/api/v1/projects/{projectId}/migrations` supporting `popdeploy_hosting_existing_supabase` wedge, `supabase_plus_vercel`, `supabase`, and `vercel` modes through Discover → Plan → SHA-256 Parity Rehearsal → Cutover Approval Gate (`409 parity_not_passed` on mismatch) → Cutover / Instant Rollback → Portable Exit Bundle (`lock_in_free: true`).
+- **Per-Project Budget Alerts & Hard Spend Caps (`internal/budgets`)**: `/api/v1/projects/{projectId}/budget` with non-duplicating 50%/80%/100% threshold alerts, `block_paid_overages` hard cap enforcement (`402 budget_hard_cap_exceeded` wired into AI Edge Gateway `ChatCompletions`), and monthly reset.
+- **Live OpenAPI 3.1 Spec & Honest Compatibility Matrix (`internal/openapi`)**: Public ETag-cached `GET /api/v1/openapi.json` (OpenAPI `3.1.0`, `304 Not Modified`) and `GET /api/v1/platform/compatibility` (GA / Beta / Experimental / Planned matrix).
+- **Console UI & Showcase**: Interactive `MigrationSafetyPanel` on `/migrate`, `BudgetGuardrailsPanel` on `/billing`, and `CompatibilityMatrixPanel` + OpenAPI 3.1 links on `/welcome`, `/guide`, `/` Overview, and Tutorial Step 12.

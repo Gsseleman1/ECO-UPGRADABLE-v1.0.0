@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { CompatibilityMatrixPanel } from "@/components/CompatibilityMatrixPanel";
 import {
   ChevronRight,
   Clock,
@@ -282,6 +283,34 @@ function OverviewPage() {
       </Link>
 
       {/* Upgrade 29: Immutable Full-Stack Release Manifests & 2x2 Isolation Gate quick-access strip */}
+      <div
+        data-testid="overview-upgrade30-strip"
+        className="space-y-3"
+      >
+        <Link
+          href="/migrate"
+          className="group relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-xl border border-red-500/30 bg-[#0b0b0e] px-4 py-3 transition hover:border-red-500/60"
+        >
+          <div className="flex items-center gap-3">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-500/40 bg-red-600/15 text-xs font-bold text-red-400">
+              MIG
+            </span>
+            <div>
+              <div className="text-sm font-semibold text-white">
+                6-Step Migration Safety, Budget Hard Caps &amp; OpenAPI 3.1
+              </div>
+              <div className="text-xs text-zinc-400">
+                Keep-Existing-Supabase wedge, SHA-256 parity rehearsal, Portable Exit Bundle &amp; 402 spend guardrails
+              </div>
+            </div>
+          </div>
+          <span className="text-xs font-semibold text-red-400 group-hover:text-red-300">
+            Open Migration Safety →
+          </span>
+        </Link>
+        <CompatibilityMatrixPanel compact testId="overview-compatibility-matrix" />
+      </div>
+
       <Link
         href="/deployments"
         data-testid="overview-releases-strip"

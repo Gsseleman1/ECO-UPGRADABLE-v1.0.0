@@ -2,6 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
+import { CompatibilityMatrixPanel } from "@/components/CompatibilityMatrixPanel";
 import {
   ArrowRight,
   Check,
@@ -588,6 +589,10 @@ export function LandingPage() {
       </main>
 
       {/* Footer */}
+      <div className="mx-auto max-w-6xl px-6 pb-16">
+        <CompatibilityMatrixPanel testId="landing-compatibility-matrix" />
+      </div>
+
       <footer className="border-t border-white/10 bg-[#050506]">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-5 py-8 sm:flex-row sm:px-8">
           <div className="flex items-center gap-3">

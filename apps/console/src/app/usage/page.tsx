@@ -9,6 +9,7 @@ import { useConsole } from "@/components/ConsoleProvider";
 import { PollingControls } from "@/components/PollingControls";
 import { BillingPanel } from "@/components/BillingPanel";
 import { PlanQuotasCard } from "@/components/PlanQuotasCard";
+import { BudgetGuardrailsPanel } from "@/components/BudgetGuardrailsPanel";
 import { EmptyState, ErrorBanner, PageHeader, SkeletonCards, SkeletonTable } from "@/components/ui";
 
 const inputCls =
@@ -153,6 +154,8 @@ export default function UsagePage() {
       )}
 
       {activeOrg && <PlanQuotasCard orgId={activeOrg.id} />}
+
+      {activeProject && <BudgetGuardrailsPanel projectId={activeProject.id} demoMode={demoMode} />}
 
       {activeOrg && <BillingPanel orgId={activeOrg.id} canAdmin={canAdmin} />}
 

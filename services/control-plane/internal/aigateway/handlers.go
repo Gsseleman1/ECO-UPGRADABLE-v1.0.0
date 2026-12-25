@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eco-upgradable/control-plane/internal/budgets"
 	"github.com/eco-upgradable/control-plane/internal/domain"
 	"github.com/eco-upgradable/control-plane/internal/envvars"
 	"github.com/eco-upgradable/control-plane/internal/httputil"
@@ -109,6 +110,13 @@ func (h *Handler) ChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.authenticateGateway(ctx, r, projectID); err != nil {
 		httputil.WriteError(w, r, http.StatusUnauthorized, "unauthorized", err.Error(), nil)
+		return
+	}
+	if err := budgets.CheckSpendAllowed(ctx, h.Store, projectID); err != nil {
+		httputil.WriteError(w, r, http.StatusPaymentRequired, "budget_hard_cap_exceeded", err.Error(), map[string]any{
+			"project_id":   projectID,
+			"upgrade_path": "/billing",
+		})
 		return
 	}
 	cfg, err := h.Store.GetAIGatewayConfig(ctx, projectID)

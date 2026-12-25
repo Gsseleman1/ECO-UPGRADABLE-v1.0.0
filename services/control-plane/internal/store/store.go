@@ -416,4 +416,14 @@ type Store interface {
 	FailIdempotentOperation(ctx context.Context, opID, leaseOwner, lastErr string, requiresAttention bool) (domain.IdempotentOperation, error)
 	RevokeProjectToken(ctx context.Context, tok domain.ProjectRevokedToken) error
 	IsProjectTokenRevoked(ctx context.Context, projectID, jti string) (bool, error)
+
+	// Upgrade 30: 6-Step Migration Safety System & Per-Project Budget Guardrails
+	ListMigrationSafetyRuns(ctx context.Context, projectID string, limit int) ([]domain.MigrationSafetyRun, error)
+	GetMigrationSafetyRun(ctx context.Context, projectID, runID string) (domain.MigrationSafetyRun, error)
+	CreateMigrationSafetyRun(ctx context.Context, run domain.MigrationSafetyRun) (domain.MigrationSafetyRun, error)
+	UpdateMigrationSafetyRun(ctx context.Context, run domain.MigrationSafetyRun) (domain.MigrationSafetyRun, error)
+	GetProjectBudget(ctx context.Context, projectID string) (domain.ProjectBudget, bool, error)
+	UpsertProjectBudget(ctx context.Context, b domain.ProjectBudget) (domain.ProjectBudget, error)
+	RecordProjectBudgetEvent(ctx context.Context, ev domain.ProjectBudgetEvent) (domain.ProjectBudgetEvent, error)
+	ListProjectBudgetEvents(ctx context.Context, projectID string, limit int) ([]domain.ProjectBudgetEvent, error)
 }

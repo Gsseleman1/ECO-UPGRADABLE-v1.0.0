@@ -34,6 +34,7 @@ import type {
 import { apiClient } from "@/lib/api";
 import { formatBytes } from "@/lib/demo-data";
 import { useConsole } from "@/components/ConsoleProvider";
+import { MigrationSafetyPanel } from "@/components/MigrationSafetyPanel";
 import { ErrorBanner, PageHeader, SkeletonCards, StatusPill } from "@/components/ui";
 
 const SAMPLE_ENV = [
@@ -79,7 +80,7 @@ function CopyCmd({ label, command, testId }: { label: string; command: string; t
 }
 
 export default function MigratePage() {
-  const { activeOrg, activeProject, ready } = useConsole();
+  const { activeOrg, activeProject, ready , demoMode } = useConsole();
   const [state, setState] = useState<MigrationStateResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -398,6 +399,8 @@ export default function MigratePage() {
       )}
 
       {/* Overall Live Readiness Progress Bar */}
+      {activeProject && <MigrationSafetyPanel projectId={activeProject.id} demoMode={demoMode} />}
+
       <div
         data-testid="migrate-progress-card"
         className="rounded-2xl border border-zinc-800 bg-[#0b0b0e] p-5 shadow-[0_0_40px_rgba(239,68,68,0.06)]"

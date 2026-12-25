@@ -1364,3 +1364,61 @@ test.describe("PopDeploy Upgrade 29: Immutable Full-Stack Release Manifests & 2x
     await expect(page.getByTestId("overview-releases-strip")).toBeVisible({ timeout: 15_000 });
   });
 });
+
+
+test.describe("PopDeploy Upgrade 30: Migration Safety System, Budget Guardrails, OpenAPI 3.1 & Compatibility Matrix", () => {
+  test("45. /migrate 6-step rehearsal + portable export, /billing budget guardrails, and /guide + / + /welcome compatibility matrix & OpenAPI link", async ({ page }) => {
+    await signIn(page);
+
+    // 1. /migrate 6-Step Migration Safety Workflow (Keep-Existing-Supabase wedge)
+    await page.goto("/migrate");
+    await expect(page.getByTestId("migration-safety-panel")).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId("migration-mode-popdeploy_hosting_existing_supabase").click();
+    await page.getByTestId("migration-start-discover-btn").click();
+    await expect(page.getByTestId("migration-safety-stage-badge")).toContainText(/discover/i, { timeout: 15_000 });
+
+    await page.getByTestId("migration-plan-btn").click();
+    await expect(page.getByTestId("migration-safety-stage-badge")).toContainText(/plan/i, { timeout: 15_000 });
+
+    await page.getByTestId("migration-rehearse-btn").click();
+    await expect(page.getByTestId("migration-parity-status")).toContainText("PASSED", { timeout: 15_000 });
+
+    await page.getByTestId("migration-approve-btn").click();
+    await expect(page.getByTestId("migration-safety-stage-badge")).toContainText(/cutover_approved/i, { timeout: 15_000 });
+
+    await page.getByTestId("migration-cutover-btn").click();
+    await expect(page.getByTestId("migration-safety-stage-badge")).toContainText(/cutover_live/i, { timeout: 15_000 });
+
+    await page.getByTestId("migration-export-btn").click();
+    await expect(page.getByTestId("migration-export-preview")).toContainText("lock_in_free: true", { timeout: 15_000 });
+
+    // 2. /billing Per-Project Budget Alerts & Hard Spend Caps
+    await page.goto("/billing");
+    await expect(page.getByTestId("budget-guardrails-panel")).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId("budget-limit-input").fill("10");
+    await page.getByTestId("budget-mode-select").selectOption("block_paid_overages");
+    await page.getByTestId("budget-save-btn").click();
+    await expect(page.getByTestId("budget-notice")).toBeVisible({ timeout: 15_000 });
+
+    await page.getByTestId("budget-sim-cents-input").fill("1100");
+    await page.getByTestId("budget-record-spend-btn").click();
+    await expect(page.getByTestId("budget-status-badge")).toContainText(/hard_cap_triggered/i, { timeout: 15_000 });
+
+    await page.getByTestId("budget-reset-btn").click();
+    await expect(page.getByTestId("budget-status-badge")).toContainText(/healthy/i, { timeout: 15_000 });
+
+    // 3. /guide, /, and /welcome Honest GA/Beta Compatibility Matrix & OpenAPI 3.1 link
+    await page.goto("/guide");
+    await expect(page.getByTestId("guide-upgrade30-highlight")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("guide-compatibility-matrix")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("guide-compatibility-matrix-openapi-link")).toHaveAttribute("href", /openapi\.json/);
+
+    await page.goto("/");
+    await expect(page.getByTestId("overview-upgrade30-strip")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("overview-compatibility-matrix")).toBeVisible({ timeout: 15_000 });
+
+    await page.goto("/welcome");
+    await expect(page.getByTestId("landing-compatibility-matrix")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("landing-compatibility-matrix-openapi-link")).toHaveAttribute("href", /openapi\.json/);
+  });
+});

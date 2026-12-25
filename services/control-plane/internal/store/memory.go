@@ -161,6 +161,11 @@ type MemoryStore struct {
 	releaseManifests     map[string]domain.ReleaseManifest
 	idempotentOps        map[string]domain.IdempotentOperation
 	projectRevokedTokens map[string]domain.ProjectRevokedToken
+
+	// Upgrade 30: 6-Step Migration Safety System & Per-Project Budget Guardrails
+	migrationSafetyRuns map[string]domain.MigrationSafetyRun
+	projectBudgets      map[string]domain.ProjectBudget
+	projectBudgetEvents []domain.ProjectBudgetEvent
 }
 
 type memberEntry struct {
@@ -238,6 +243,8 @@ func NewMemoryStore() *MemoryStore {
 		releaseManifests:      make(map[string]domain.ReleaseManifest),
 		idempotentOps:         make(map[string]domain.IdempotentOperation),
 		projectRevokedTokens:  make(map[string]domain.ProjectRevokedToken),
+		migrationSafetyRuns:   make(map[string]domain.MigrationSafetyRun),
+		projectBudgets:        make(map[string]domain.ProjectBudget),
 	}
 	s.seedDemoData()
 	return s
