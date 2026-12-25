@@ -387,5 +387,16 @@ type Store interface {
 	ListStorageSignedTokens(ctx context.Context, projectID string, limit int) ([]domain.StorageSignedToken, error)
 	RecordImageTransformEvent(ctx context.Context, ev domain.ImageTransformEvent) (domain.ImageTransformEvent, error)
 	ListImageTransformEvents(ctx context.Context, projectID string, limit int) ([]domain.ImageTransformEvent, error)
+
+	// Upgrade 26: Per-Project Edge WAF, Sliding-Window Rate Limiting & Geo/Bot Shield
+	GetWafPolicy(ctx context.Context, projectID string) (domain.WafPolicy, error)
+	UpsertWafPolicy(ctx context.Context, policy domain.WafPolicy) (domain.WafPolicy, error)
+	ListWafRules(ctx context.Context, projectID string) ([]domain.WafRule, error)
+	GetWafRule(ctx context.Context, projectID, ruleID string) (domain.WafRule, error)
+	CreateWafRule(ctx context.Context, rule domain.WafRule) (domain.WafRule, error)
+	UpdateWafRule(ctx context.Context, rule domain.WafRule) (domain.WafRule, error)
+	DeleteWafRule(ctx context.Context, projectID, ruleID string) error
+	RecordWafEvent(ctx context.Context, ev domain.WafEvent) (domain.WafEvent, error)
+	ListWafEvents(ctx context.Context, projectID, action string, limit int) ([]domain.WafEvent, error)
 	GetImageTransformSummary(ctx context.Context, projectID string) (domain.ImageTransformSummary, error)
 }

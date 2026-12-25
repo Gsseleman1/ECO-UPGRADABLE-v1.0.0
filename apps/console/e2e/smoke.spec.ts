@@ -319,9 +319,9 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
     await expect(page.getByTestId("guide-card-databases")).toBeHidden();
 
     await page.getByTestId("checklist-toggle-first-deploy").click();
-    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 13 completed (8%)");
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 14 completed (7%)");
     await page.reload();
-    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 13 completed (8%)");
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 14 completed (7%)");
   });
 
   test("19. /welcome displays Why PopDeploy Replaces Vercel + Supabase comparison table", async ({ page }) => {
@@ -1288,5 +1288,52 @@ test.describe("PopDeploy Upgrade 25: On-the-Fly Edge Image Optimization & Signed
     await expect(page.getByTestId("guide-mediaopt-highlight")).toBeVisible({ timeout: 15_000 });
     await page.goto("/");
     await expect(page.getByTestId("overview-mediaopt-strip")).toBeVisible({ timeout: 15_000 });
+  });
+});
+
+
+test.describe("PopDeploy Upgrade 26: Per-Project Edge WAF, Sliding-Window Rate Limiting & Geo/Bot Shield", () => {
+  test("43. /waf saves policy (block country KP + rate limit), creates custom /admin block rule, simulates blocked verdict + logs event, and renders /guide + Overview showcase", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/waf");
+    await expect(page.getByTestId("waf-policy-panel")).toBeVisible({ timeout: 15_000 });
+
+    // 1. Save WAF policy with blocked country KP and sliding-window rate limit
+    await page.getByTestId("waf-rate-requests-input").fill("60");
+    await page.getByTestId("waf-blocked-countries-input").fill("KP");
+    await page.getByTestId("waf-save-policy-btn").click();
+    await expect(page.getByTestId("waf-policy-notice")).toBeVisible({ timeout: 15_000 });
+
+    // 2. Create custom path block rule for /admin
+    await page.getByTestId("waf-tab-rules").click();
+    await expect(page.getByTestId("waf-rules-panel")).toBeVisible({ timeout: 15_000 });
+    const ruleName = "E2E Block Admin " + Math.floor(1000 + Math.random() * 8999);
+    await page.getByTestId("waf-rule-name-input").fill(ruleName);
+    await page.getByTestId("waf-rule-field-select").selectOption("path");
+    await page.getByTestId("waf-rule-op-select").selectOption("prefix");
+    await page.getByTestId("waf-rule-action-select").selectOption("block");
+    await page.getByTestId("waf-rule-value-input").fill("/admin");
+    await page.getByTestId("waf-create-rule-btn").click();
+    await expect(page.getByTestId("waf-rules-list")).toContainText(ruleName, { timeout: 15_000 });
+
+    // 3. Run Live Request Simulator against /admin and verify blocked verdict
+    await page.getByTestId("waf-tab-simulator").click();
+    await expect(page.getByTestId("waf-simulator-panel")).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId("waf-sim-ip-input").fill("198.51.100.42");
+    await page.getByTestId("waf-sim-country-input").fill("TZ");
+    await page.getByTestId("waf-sim-path-input").fill("/admin/secrets");
+    await page.getByTestId("waf-sim-ua-input").fill("Mozilla/5.0");
+    await page.getByTestId("waf-run-sim-btn").click();
+    await expect(page.getByTestId("waf-sim-verdict")).toContainText(/blocked/i, { timeout: 15_000 });
+
+    // Verify event was logged in Rules & Events tab
+    await page.getByTestId("waf-tab-rules").click();
+    await expect(page.getByTestId("waf-events-table")).toContainText("/admin/secrets", { timeout: 15_000 });
+
+    // 4. Verify /guide showcase highlight and Overview strip
+    await page.goto("/guide");
+    await expect(page.getByTestId("guide-waf-highlight")).toBeVisible({ timeout: 15_000 });
+    await page.goto("/");
+    await expect(page.getByTestId("overview-waf-strip")).toBeVisible({ timeout: 15_000 });
   });
 });

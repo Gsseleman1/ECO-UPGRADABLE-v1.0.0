@@ -42,6 +42,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/store"
 	"github.com/eco-upgradable/control-plane/internal/templates"
 	"github.com/eco-upgradable/control-plane/internal/upgrades"
+	"github.com/eco-upgradable/control-plane/internal/waf"
 	"github.com/eco-upgradable/control-plane/internal/webhooks"
 	"github.com/eco-upgradable/control-plane/internal/workers"
 )
@@ -784,6 +785,25 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("GET /api/v1/storage/{projectId}/signed-download/{token}", mediaH.SignedDownload)
 	mux.HandleFunc("OPTIONS /api/v1/img/{projectId}/{bucket}/{key...}", mediaH.PublicPreflight)
 	mux.HandleFunc("GET /api/v1/img/{projectId}/{bucket}/{key...}", mediaH.ServeOptimizedImage)
+
+	// Upgrade 26: Per-Project Edge WAF, Sliding-Window Rate Limiting & Geo/Bot Shield
+	wafH := &waf.Handler{
+		Store:  st,
+		Engine: waf.NewEngine(waf.NewSlidingWindowLimiter(nil)),
+	}
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/waf/policy", guard.RequireProjectRole(domain.RoleViewer, wafH.ConsoleGetPolicy))
+	mux.HandleFunc("PUT /api/v1/orgs/{orgId}/projects/{projectId}/waf/policy", guard.RequireProjectRole(domain.RoleDeveloper, wafH.ConsoleUpdatePolicy))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/waf/rules", guard.RequireProjectRole(domain.RoleViewer, wafH.ConsoleListRules))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/projects/{projectId}/waf/rules", guard.RequireProjectRole(domain.RoleDeveloper, wafH.ConsoleCreateRule))
+	mux.HandleFunc("PATCH /api/v1/orgs/{orgId}/projects/{projectId}/waf/rules/{ruleId}", guard.RequireProjectRole(domain.RoleDeveloper, wafH.ConsoleUpdateRule))
+	mux.HandleFunc("DELETE /api/v1/orgs/{orgId}/projects/{projectId}/waf/rules/{ruleId}", guard.RequireProjectRole(domain.RoleDeveloper, wafH.ConsoleDeleteRule))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/projects/{projectId}/waf/simulate", guard.RequireProjectRole(domain.RoleDeveloper, wafH.ConsoleSimulate))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/waf/events", guard.RequireProjectRole(domain.RoleViewer, wafH.ConsoleListEvents))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/waf/summary", guard.RequireProjectRole(domain.RoleViewer, wafH.ConsoleGetSummary))
+	mux.HandleFunc("OPTIONS /api/v1/waf/{projectId}/evaluate", wafH.PublicPreflight)
+	mux.HandleFunc("POST /api/v1/waf/{projectId}/evaluate", wafH.PublicEvaluate)
+	mux.HandleFunc("OPTIONS /api/v1/waf/{projectId}/manifest.json", wafH.PublicPreflight)
+	mux.HandleFunc("GET /api/v1/waf/{projectId}/manifest.json", wafH.PublicManifestJSON)
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)

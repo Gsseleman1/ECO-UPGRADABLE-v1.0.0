@@ -343,6 +343,14 @@ export const FIRST_FIVE_MINUTES: FirstFiveMinutesItem[] = [
     estimatedTime: "1 min",
   },
   {
+    id: "edge-waf-shield",
+    title: "Configure Edge WAF, Sliding-Window Rate Limit & Geo Shield",
+    description: "Set a sliding-window rate limit, add a custom /admin path block rule, and run the Live Edge Request Simulator on /waf.",
+    href: "/waf",
+    actionLabel: "Open Edge WAF",
+    estimatedTime: "1 min",
+  },
+  {
     id: "check-security",
     title: "Review your Production Readiness Score",
     description: "Inspect your 0–100 hardening checklist and set up a security alert email or webhook.",

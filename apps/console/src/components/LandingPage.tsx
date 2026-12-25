@@ -138,6 +138,12 @@ const COMPARE_ROWS: CompareRow[] = [
     supabase: "Manual pgmq + external SMTP",
   },
   {
+    capability: "Per-Project Edge WAF, Sliding-Window Rate Limiting & Geo/Bot Shield",
+    popdeploy: "Built-in (/_popdeploy/waf + Turnstile)",
+    vercel: "Enterprise ($2,500+/mo)",
+    supabase: "No",
+  },
+  {
     capability: "On-the-Fly Edge Image Optimization & Zero-Egress Signed R2 SDK",
     popdeploy: "Built-in (/_popdeploy/img + $0 R2 Egress)",
     vercel: "$5 / 1k source images",

@@ -2,10 +2,12 @@ import { createAIClient, type PopDeployAIClient } from "./ai";
 import { createFlagsClient, type FlagsClient } from "./flags";
 import { createMessagingClients, type QueuesClient, type EmailsClient } from "./messaging";
 import { createStorageClient, type StorageClient } from "./storage";
+import { createWafClient, type WafClient } from "./waf";
 export * from "./ai";
 export * from "./flags";
 export * from "./messaging";
 export * from "./storage";
+export * from "./waf";
 
 // @popdeploy/sdk — Zero-dependency client for PopDeploy BaaS (Auth, Auto-REST & Realtime)
 
@@ -223,6 +225,7 @@ export class PopDeployClient {
   readonly queues: QueuesClient;
   readonly emails: EmailsClient;
   public readonly storage: StorageClient;
+  readonly waf: WafClient;
 
   public readonly auth: {
     signUp: (params: { email: string; password: string; name?: string; metadata?: Record<string, unknown> }) => Promise<PopDeployResult<PopDeploySession>>;
@@ -265,6 +268,7 @@ export class PopDeployClient {
     this.queues = messaging.queues;
     this.emails = messaging.emails;
     this.storage = createStorageClient(this.baseUrl, this.projectId, this.apiKey, this.fetchImpl);
+    this.waf = createWafClient(this.baseUrl, this.projectId, this.apiKey, this.fetchImpl);
   }
 
   from<T = Record<string, unknown>>(table: string): QueryBuilder<T> {

@@ -151,6 +151,11 @@ type MemoryStore struct {
 	imageOptSettings     map[string]domain.ImageOptSettings
 	storageSignedTokens  map[string]domain.StorageSignedToken // tokenHash -> token
 	imageTransformEvents []domain.ImageTransformEvent
+
+	// Upgrade 26: Per-Project Edge WAF, Sliding-Window Rate Limiting & Geo/Bot Shield
+	wafPolicies map[string]domain.WafPolicy
+	wafRules    map[string]domain.WafRule
+	wafEvents   []domain.WafEvent
 }
 
 type memberEntry struct {
@@ -223,6 +228,8 @@ func NewMemoryStore() *MemoryStore {
 		emailTemplates:        make(map[string]domain.EmailTemplate),
 		imageOptSettings:      make(map[string]domain.ImageOptSettings),
 		storageSignedTokens:   make(map[string]domain.StorageSignedToken),
+		wafPolicies:           make(map[string]domain.WafPolicy),
+		wafRules:              make(map[string]domain.WafRule),
 	}
 	s.seedDemoData()
 	return s

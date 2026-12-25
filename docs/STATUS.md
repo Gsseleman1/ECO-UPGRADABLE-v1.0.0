@@ -423,3 +423,9 @@ Built a real, end-to-end migration engine and 4-step Console Wizard wired direct
 - **Control Plane (`internal/messaging`):** SSRF-safe HMAC-SHA256 signed HTTP job dispatcher, exponential backoff retries, Dead-Letter Queue (DLQ) with 1-click replay, reusable `{{variable}}` email template studio with HTML XSS escaping and Resend/sandbox delivery logging, plus `sk_live_*` SDK endpoints.
 - **SDK (`@popdeploy/sdk`):** Added `pop.queues.enqueue(...)` and `pop.emails.send(...)`.
 - **Console UI & Showcase:** Added `/queues` (`Queues & Email`), sidebar nav, `/guide` highlight, LandingPage comparison row, Overview strip, and onboarding checklist item.
+
+## Upgrade 26 — Per-Project Edge WAF, Sliding-Window Rate Limiting & Geo/Bot Shield (Verified 2026-12-25)
+- **Database Migration:** `migrations/042_edge_waf_and_shield.sql` (`waf_policies`, `waf_rules`, `waf_events`), applied twice idempotently on Postgres 17.12.
+- **Control Plane & Edge Router:** `internal/domain/waf.go`, `internal/store/waf_memory.go`, `internal/store/waf_postgres.go`, `internal/waf/{limiter,engine,handlers,waf_test}.go`, `internal/sites/router_gen.go` (`/_popdeploy/waf` + inline Edge WAF shield), and `internal/integration/upgrade26_waf_test.go`.
+- **SDK & Console:** `packages/sdk/src/waf.ts` (`pop.waf.evaluate`, `pop.waf.getPolicyManifest`), `/waf` Console workspace (Policy & Geo/Bot Shield, Custom Rules & Events, Live Request Simulator), `/guide` highlight, `LandingPage` comparison row, Overview `/` strip, and 14-step onboarding checklist.
+- **Verification:** 32/32 Go test packages passed with `-race` (unit + Postgres 17.12 integration), `@popdeploy/sdk` `tsc --noEmit` passed, 32/32 Next.js console pages built cleanly, and 43/43 Playwright E2E tests passed in both Demo and Live modes.

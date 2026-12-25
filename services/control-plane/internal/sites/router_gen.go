@@ -212,6 +212,76 @@ async function serveAsset(assetPath, asset, request, env, pathname) {
   return new Response(body, { status: 200, headers });
 }
 
+let WAF_CACHE = { expiresAt: 0, data: null };
+const BAD_BOT_SIGS = ["sqlmap", "nikto", "masscan", "python-requests", "scrapy", "curl/", "zgrab", "nmap", "headlesschrome"];
+
+async function loadEdgeWafManifest() {
+  const now = Date.now();
+  if (WAF_CACHE.data && WAF_CACHE.expiresAt > now) return WAF_CACHE.data;
+  try {
+    const res = await fetch(FLAGS_API_BASE + "/api/v1/waf/" + MANIFEST.project_id + "/manifest.json", { method: "GET" });
+    if (res.ok) {
+      const data = await res.json();
+      WAF_CACHE = { expiresAt: now + 15000, data };
+      return data;
+    }
+  } catch (_) {}
+  return WAF_CACHE.data;
+}
+
+function matchEdgeRule(rule, ip, country, method, pathname, ua) {
+  const f = (rule.match_field || "").toLowerCase();
+  const op = (rule.match_op || "").toLowerCase();
+  const val = String(rule.match_value || "");
+  if (!val) return false;
+  let target = pathname;
+  if (f === "ip") target = ip;
+  else if (f === "country") target = country;
+  else if (f === "method") target = method;
+  else if (f === "user_agent") target = ua;
+  if (op === "equals") return target === val;
+  if (op === "prefix") return target.startsWith(val);
+  if (op === "contains") return target.toLowerCase().includes(val.toLowerCase());
+  if (op === "regex") {
+    try { return new RegExp(val).test(target); } catch (_) { return false; }
+  }
+  return false;
+}
+
+async function evaluateInlineEdgeWaf(request, pathname) {
+  const manifest = await loadEdgeWafManifest();
+  if (!manifest || !manifest.policy || !manifest.policy.enabled) return null;
+  const p = manifest.policy;
+  if ((p.mode || "enforce").toLowerCase() === "monitor") return null;
+  const ip = (request.headers.get("CF-Connecting-IP") || "").trim();
+  const country = (request.headers.get("CF-IPCountry") || "ZZ").trim().toUpperCase();
+  const ua = (request.headers.get("User-Agent") || "").trim();
+  const method = (request.method || "GET").toUpperCase();
+
+  if (Array.isArray(p.allowed_ips) && ip && p.allowed_ips.includes(ip)) return null;
+  if (Array.isArray(p.blocked_ips) && ip && p.blocked_ips.includes(ip)) {
+    return new Response(JSON.stringify({ error: "waf_blocked", rule: "ip-blocklist" }), { status: 403, headers: { "Content-Type": "application/json", "X-PopDeploy-WAF-Action": "blocked" } });
+  }
+  if (Array.isArray(p.blocked_countries) && p.blocked_countries.includes(country)) {
+    return new Response(JSON.stringify({ error: "waf_blocked", rule: "geo-shield", country }), { status: 403, headers: { "Content-Type": "application/json", "X-PopDeploy-WAF-Action": "blocked" } });
+  }
+  if (p.block_known_bots && ua && BAD_BOT_SIGS.some((s) => ua.toLowerCase().includes(s))) {
+    const action = p.turnstile_challenge_enabled ? "challenged" : "blocked";
+    return new Response(JSON.stringify({ error: "waf_" + action, rule: "bot-shield", challenge: p.turnstile_challenge_enabled ? { provider: "cloudflare-turnstile", mode: "managed" } : null }), { status: 403, headers: { "Content-Type": "application/json", "X-PopDeploy-WAF-Action": action } });
+  }
+  for (const r of (manifest.rules || [])) {
+    if (!r.enabled) continue;
+    if (!matchEdgeRule(r, ip, country, method, pathname, ua)) continue;
+    const act = (r.action || "").toLowerCase();
+    if (act === "allow") return null;
+    if (act === "block" || act === "challenge") {
+      const lbl = act === "challenge" ? "challenged" : "blocked";
+      return new Response(JSON.stringify({ error: "waf_" + lbl, rule: r.name }), { status: 403, headers: { "Content-Type": "application/json", "X-PopDeploy-WAF-Action": lbl } });
+    }
+  }
+  return null;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -242,6 +312,22 @@ export default {
       }
       outHeaders.set("Access-Control-Allow-Origin", "*");
       return new Response(upstream.body, { status: upstream.status, headers: outHeaders });
+    }
+
+    if (pathname === "/_popdeploy/waf") {
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, X-PopDeploy-Key" } });
+      }
+      const target = request.method === "POST"
+        ? FLAGS_API_BASE + "/api/v1/waf/" + MANIFEST.project_id + "/evaluate"
+        : FLAGS_API_BASE + "/api/v1/waf/" + MANIFEST.project_id + "/manifest.json";
+      const fwd = new Headers({ "Content-Type": "application/json" });
+      const cc = request.headers.get("CF-IPCountry");
+      if (cc) fwd.set("CF-IPCountry", cc);
+      const cip = request.headers.get("CF-Connecting-IP");
+      if (cip) fwd.set("CF-Connecting-IP", cip);
+      const upstream = await fetch(target, { method: request.method === "POST" ? "POST" : "GET", headers: fwd, body: request.method === "POST" ? request.body : undefined });
+      return new Response(upstream.body, { status: upstream.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": request.method === "POST" ? "no-store" : "public, max-age=15", "Access-Control-Allow-Origin": "*" } });
     }
 
     if (pathname === "/_popdeploy/flags") {
@@ -290,6 +376,12 @@ export default {
       if (ip) fwdHeaders.set("CF-Connecting-IP", ip);
       const upstream = await fetch(ANALYTICS.collect_url, { method: "POST", headers: fwdHeaders, body: request.body });
       return new Response(upstream.body, { status: upstream.status, headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" } });
+    }
+
+    // 0. Inline Edge WAF Shield (cached /api/v1/waf/{projectId}/manifest.json)
+    if (FLAGS_API_BASE && !pathname.startsWith("/_popdeploy/")) {
+      const wafRes = await evaluateInlineEdgeWaf(request, pathname);
+      if (wafRes) return wafRes;
     }
 
     // 1. Evaluate redirects

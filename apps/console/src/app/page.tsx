@@ -281,6 +281,30 @@ function OverviewPage() {
         </span>
       </Link>
 
+      {/* Upgrade 26: Per-Project Edge WAF, Sliding-Window Rate Limiting & Geo/Bot Shield quick-access strip */}
+      <Link
+        href="/waf"
+        data-testid="overview-waf-strip"
+        className="group relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-xl border border-white/10 bg-[#0b0b0e] px-4 py-3 transition hover:border-red-500/45"
+      >
+        <div className="flex items-center gap-3">
+          <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-500/40 bg-red-600/15 text-xs font-bold text-red-400">
+            WAF
+          </span>
+          <div>
+            <div className="text-sm font-semibold text-white">
+              Per-Project Edge WAF, Rate Limiting &amp; Geo/Bot Shield
+            </div>
+            <div className="text-xs text-zinc-400">
+              Sliding-window 429 rate limits, CIDR/Geo blocking, Turnstile bot challenges, and custom rules via <code className="text-zinc-200">pop.waf</code>.
+            </div>
+          </div>
+        </div>
+        <span className="text-xs font-medium text-red-400 group-hover:translate-x-0.5 transition">
+          Open Edge WAF &rarr;
+        </span>
+      </Link>
+
       {/* Upgrade 25: On-the-Fly Edge Image Optimization & Signed R2 Storage SDK quick-access strip */}
       <Link
         href="/storage"

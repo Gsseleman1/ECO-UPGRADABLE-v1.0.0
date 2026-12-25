@@ -184,6 +184,10 @@ export default function GuidePage() {
             <div className="font-semibold text-white">AI Edge Gateway, Semantic Cache &amp; pgvector Studio</div>
             <p className="text-zinc-400">OpenAI-compatible LLM proxy across xAI, OpenAI, Anthropic, and Gemini with Redis semantic prompt caching ($0.00 on HIT), automatic fallback, hard monthly spend caps, and built-in Postgres <code className="text-zinc-200">pgvector</code> similarity search via <code className="text-zinc-200">pop.ai</code> on <Link href="/ai" className="text-red-400 underline">/ai</Link>.</p>
           </div>
+          <div data-testid="guide-waf-highlight" className="rounded-xl border border-red-500/30 bg-black/60 p-3.5 space-y-1">
+            <div className="font-semibold text-white">Per-Project Edge WAF, Sliding-Window Rate Limiting &amp; Geo/Bot Shield</div>
+            <p className="text-zinc-400">Replace Vercel Enterprise Firewall ($2,500+/mo add-on) and third-party WAF bills with built-in per-project sliding-window rate limiting (429 + <code className="text-zinc-200">Retry-After</code>), CIDR/Geo blocking, Cloudflare Turnstile bot challenges, custom priority rules, and inline Edge Worker enforcement (<code className="text-zinc-200">/_popdeploy/waf</code>) via <code className="text-zinc-200">pop.waf</code> on <Link href="/waf" className="text-red-400 underline">/waf</Link>.</p>
+          </div>
           <div data-testid="guide-mediaopt-highlight" className="rounded-xl border border-red-500/30 bg-black/60 p-3.5 space-y-1">
             <div className="font-semibold text-white">On-the-Fly Edge Image Optimization &amp; Signed R2 Storage SDK</div>
             <p className="text-zinc-400">Replace Vercel Image Optimization ($5/1k source images) and Supabase Storage egress fees with built-in bilinear Edge resizing (<code className="text-zinc-200">/_popdeploy/img/&lt;bucket&gt;/&lt;key&gt;?w=640&amp;q=80&amp;fmt=auto</code>), LRU edge caching, and HMAC-SHA256 signed zero-egress R2 uploads via <code className="text-zinc-200">pop.storage</code> on <Link href="/storage" className="text-red-400 underline">/storage</Link>.</p>
