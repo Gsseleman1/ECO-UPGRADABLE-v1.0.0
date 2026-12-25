@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { APIToken, PATScope } from "@eco/shared-types";
-import { KeyRound, Plus, Copy, Check, Trash2, ShieldAlert } from "lucide-react";
+import { KeyRound, Plus, Copy, Check, Trash2, ShieldAlert, Terminal } from "lucide-react";
 import { apiClient } from "@/lib/api";
 import { ActionButton, StatusPill, ErrorBanner, EmptyState } from "./ui";
 import { useConsole } from "./ConsoleProvider";
@@ -273,6 +273,26 @@ export function PersonalTokensCard() {
           </table>
         </div>
       )}
+      {/* PopDeploy CLI Quickstart */}
+      <div className="rounded-lg border border-[#27272a] bg-zinc-950/70 p-4 space-y-2.5 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-semibold text-zinc-100">
+            <Terminal className="h-3.5 w-3.5 text-red-400" />
+            PopDeploy CLI Quickstart (<code className="font-mono text-[11px] text-red-300">@popdeploy/cli</code>)
+          </div>
+          <span className="rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[10px] text-zinc-400">
+            popd_* tokens
+          </span>
+        </div>
+        <p className="text-zinc-400">
+          Authenticate once with a <code className="font-mono text-zinc-200">popd_...</code> Personal Access Token above, then inspect projects, pull env keys, and trigger deployments directly from your terminal:
+        </p>
+        <pre className="overflow-x-auto rounded-lg border border-[#27272a] bg-[#050506] p-3 font-mono text-[11px] leading-relaxed text-zinc-200">{`popdeploy login --api https://api.popdeploy.dev --token popd_your_token_here
+popdeploy whoami
+popdeploy projects
+popdeploy env pull --project <project_id> --out .env.local
+popdeploy deploy --project <project_id> --env production`}</pre>
+      </div>
     </section>
   );
 }

@@ -65,6 +65,7 @@ func (h *Handler) evaluatePosture() (domain.SecurityPosture, []domain.SecurityCh
 		JWTSecretStrong:      jwtStrong,
 		CORSRestricted:       corsRestricted,
 		EmailDeliveryMode:    emailMode,
+		TurnstileEnabled:     strings.TrimSpace(h.Config.TurnstileSiteKey) != "" && strings.TrimSpace(h.Config.TurnstileSecretKey) != "",
 	}
 
 	type weightedCheck struct {
@@ -230,6 +231,23 @@ func (h *Handler) evaluatePosture() (domain.SecurityPosture, []domain.SecurityCh
 				Detail:      "Global 2 MB API / 25 MB upload body limits, HSTS, strict CSP, and sanitized 5xx errors are active.",
 				Remediation: "Enabled by default in control-plane middleware.",
 			},
+		},
+		weightedCheck{
+			weight: 0,
+			check: func() domain.SecurityCheck {
+				if posture.TurnstileEnabled {
+					return domain.SecurityCheck{
+						Key: "turnstile_bot_protection", Label: "Cloudflare Turnstile Bot Protection", Status: "pass",
+						Detail:      "Cloudflare Turnstile verification is enforced on sign-up, login, and password reset endpoints.",
+						Remediation: "Keep TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY configured in Railway.",
+					}
+				}
+				return domain.SecurityCheck{
+					Key: "turnstile_bot_protection", Label: "Cloudflare Turnstile Bot Protection", Status: "warn",
+					Detail:      "Cloudflare Turnstile is not configured; auth forms rely on rate limiting and lockout alone.",
+					Remediation: "Set TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY on Railway to block automated signup bots.",
+				}
+			}(),
 		},
 		weightedCheck{
 			weight: 0,

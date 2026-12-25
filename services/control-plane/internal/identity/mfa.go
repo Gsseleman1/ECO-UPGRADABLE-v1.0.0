@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -222,7 +223,8 @@ func (h *Handler) MFAEnroll(w http.ResponseWriter, r *http.Request) {
 }
 
 type mfaCodeRequest struct {
-	Code string `json:"code"`
+	Code     string `json:"code"`
+	Password string `json:"password,omitempty"`
 }
 
 // MFAVerify: POST /api/v1/auth/mfa/verify
@@ -305,19 +307,22 @@ func (h *Handler) MFADisable(w http.ResponseWriter, r *http.Request) {
 			_ = httputil.DecodeJSON(r, &req)
 		}
 		code := strings.TrimSpace(req.Code)
-		if code == "" {
-			httputil.WriteError(w, r, http.StatusBadRequest, "mfa_code_required", "a valid TOTP or recovery code is required to disable MFA", nil)
-			return
-		}
-		secret, err := h.decryptSecret(mfa.SecretEnc)
-		if err != nil {
-			httputil.WriteError(w, r, http.StatusInternalServerError, "crypto_error", "failed to decrypt MFA secret", nil)
-			return
-		}
-		if !ValidateTOTP(secret, code, time.Now().UTC()) {
-			if _, ok := consumeRecoveryCode(mfa.RecoveryHashes, code); !ok {
-				httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_mfa_code", "invalid TOTP or recovery code", nil)
+		passwordOK := req.Password != "" && user.PasswordHash != "" && VerifyPassword(user.PasswordHash, req.Password)
+		if !passwordOK {
+			if code == "" {
+				httputil.WriteError(w, r, http.StatusBadRequest, "mfa_code_required", "a valid TOTP/recovery code or account password is required to disable MFA", nil)
 				return
+			}
+			secret, err := h.decryptSecret(mfa.SecretEnc)
+			if err != nil {
+				httputil.WriteError(w, r, http.StatusInternalServerError, "crypto_error", "failed to decrypt MFA secret", nil)
+				return
+			}
+			if !ValidateTOTP(secret, code, time.Now().UTC()) {
+				if _, ok := consumeRecoveryCode(mfa.RecoveryHashes, code); !ok {
+					httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_mfa_code", "invalid TOTP or recovery code", nil)
+					return
+				}
 			}
 		}
 	}
@@ -392,5 +397,120 @@ func (h *Handler) MFARegenerateRecoveryCodes(w http.ResponseWriter, r *http.Requ
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"recovery_codes":           plainCodes,
 		"recovery_codes_remaining": len(plainCodes),
+	})
+}
+
+type mfaChallengeVerifyRequest struct {
+	MFAChallengeToken string `json:"mfa_challenge_token"`
+	Code              string `json:"code"`
+}
+
+// MFAChallengeVerify: POST /api/v1/auth/mfa/challenge (public, rate-limited + lockout-protected).
+// Exchanges a short-lived MFA challenge token + valid TOTP or single-use recovery code for a full session JWT.
+func (h *Handler) MFAChallengeVerify(w http.ResponseWriter, r *http.Request) {
+	var req mfaChallengeVerifyRequest
+	if err := httputil.DecodeJSON(r, &req); err != nil {
+		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_json", "invalid request body: "+err.Error(), nil)
+		return
+	}
+	challengeToken := strings.TrimSpace(req.MFAChallengeToken)
+	code := strings.TrimSpace(req.Code)
+	if challengeToken == "" {
+		httputil.WriteError(w, r, http.StatusBadRequest, "missing_challenge_token", "mfa_challenge_token is required", nil)
+		return
+	}
+	if code == "" {
+		httputil.WriteError(w, r, http.StatusBadRequest, "missing_code", "a 6-digit TOTP or recovery code is required", nil)
+		return
+	}
+	claims, err := h.Signer.VerifyMFAChallenge(challengeToken)
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_challenge_token", "MFA challenge token is invalid or expired; please sign in again", nil)
+		return
+	}
+	clientIP := ClientIPFromRequest(r)
+	if h.Lockout != nil {
+		if locked, retryAfter := h.Lockout.Check(claims.Email, clientIP); locked {
+			secs := int(retryAfter.Seconds())
+			if secs < 1 {
+				secs = 1
+			}
+			w.Header().Set("Retry-After", strconv.Itoa(secs))
+			httputil.WriteError(w, r, http.StatusTooManyRequests, "account_temporarily_locked",
+				"too many failed verification attempts; please try again later",
+				map[string]any{"retry_after_seconds": secs},
+			)
+			return
+		}
+	}
+	user, err := h.Store.GetUserByID(r.Context(), claims.Sub)
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_challenge_token", "account not found", nil)
+		return
+	}
+	mfa, err := h.Store.GetUserMFA(r.Context(), user.ID)
+	if err != nil || !mfa.Enabled {
+		httputil.WriteError(w, r, http.StatusBadRequest, "mfa_not_enabled", "MFA is not enabled for this account", nil)
+		return
+	}
+	secret, derr := h.decryptSecret(mfa.SecretEnc)
+	if derr != nil {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "crypto_error", "failed to decrypt MFA secret", nil)
+		return
+	}
+	usedRecovery := false
+	if !ValidateTOTP(secret, code, time.Now().UTC()) {
+		remaining, ok := consumeRecoveryCode(mfa.RecoveryHashes, code)
+		if !ok {
+			if orgID := h.userPrimaryOrgID(r, user.ID); orgID != "" {
+				_ = h.Store.AppendAuditLog(r.Context(), domain.AuditLog{
+					OrgID: orgID, ActorID: user.ID, ActorEmail: user.Email,
+					Action: "auth.mfa_failed", ResourceType: "user_mfa", ResourceID: user.ID,
+					Summary: "failed MFA challenge verification for " + user.Email,
+				})
+			}
+			if h.Lockout != nil {
+				if locked, retryAfter := h.Lockout.RecordFailure(user.Email, clientIP); locked {
+					secs := int(retryAfter.Seconds())
+					if secs < 1 {
+						secs = 1
+					}
+					w.Header().Set("Retry-After", strconv.Itoa(secs))
+					httputil.WriteError(w, r, http.StatusTooManyRequests, "account_temporarily_locked",
+						"too many failed verification attempts; please try again later",
+						map[string]any{"retry_after_seconds": secs},
+					)
+					return
+				}
+			}
+			httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_mfa_code", "invalid TOTP or recovery code", nil)
+			return
+		}
+		mfa.RecoveryHashes = remaining
+		usedRecovery = true
+	}
+	now := time.Now().UTC()
+	mfa.VerifiedAt = &now
+	mfa.UpdatedAt = now
+	_, _ = h.Store.UpsertUserMFA(r.Context(), mfa)
+
+	if h.Lockout != nil {
+		h.Lockout.Reset(user.Email, clientIP)
+	}
+	token, err := h.Signer.Sign(user.ID, user.Email, user.Name)
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "token_error", "failed to sign session token", nil)
+		return
+	}
+	memberships, err := h.Store.ListUserMemberships(r.Context(), user.ID)
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to list memberships", nil)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"token":              token,
+		"user":               user,
+		"memberships":        memberships,
+		"used_recovery_code": usedRecovery,
 	})
 }

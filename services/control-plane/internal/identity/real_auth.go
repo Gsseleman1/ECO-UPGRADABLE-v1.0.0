@@ -161,10 +161,11 @@ func (h *Handler) sendPasswordResetEmail(ctx context.Context, user domain.User) 
 }
 
 type signupRequest struct {
-	Email    string `json:"email"`
-	Name     string `json:"name"`
-	Password string `json:"password"`
-	OrgName  string `json:"org_name,omitempty"`
+	Email          string `json:"email"`
+	Name           string `json:"name"`
+	Password       string `json:"password"`
+	OrgName        string `json:"org_name,omitempty"`
+	TurnstileToken string `json:"turnstile_token,omitempty"`
 }
 
 // Signup: POST /api/v1/auth/signup — real account creation with password, workspace and starter project.
@@ -172,6 +173,9 @@ func (h *Handler) Signup(w http.ResponseWriter, r *http.Request) {
 	var req signupRequest
 	if err := httputil.DecodeJSON(r, &req); err != nil {
 		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_json", "invalid request body: "+err.Error(), nil)
+		return
+	}
+	if !h.verifyTurnstile(w, r, req.TurnstileToken) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(req.Email))
@@ -337,7 +341,8 @@ func (h *Handler) ResendVerification(w http.ResponseWriter, r *http.Request) {
 }
 
 type forgotPasswordRequest struct {
-	Email string `json:"email"`
+	Email          string `json:"email"`
+	TurnstileToken string `json:"turnstile_token,omitempty"`
 }
 
 // ForgotPassword: POST /api/v1/auth/forgot-password — always 200 to prevent email enumeration.
@@ -345,6 +350,9 @@ func (h *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	var req forgotPasswordRequest
 	if err := httputil.DecodeJSON(r, &req); err != nil {
 		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_json", "invalid request body: "+err.Error(), nil)
+		return
+	}
+	if !h.verifyTurnstile(w, r, req.TurnstileToken) {
 		return
 	}
 	resp := map[string]any{"ok": true, "message": "If an account exists for that email, a password reset link has been sent."}
@@ -429,5 +437,12 @@ func (h *Handler) AuthConfig(w http.ResponseWriter, _ *http.Request) {
 			"github": h.OAuth.GitHubEnabled(),
 			"google": h.OAuth.GoogleEnabled(),
 		},
+		"turnstile_enabled": h.Turnstile != nil && h.Turnstile.Enabled(),
+		"turnstile_site_key": func() string {
+			if h.Turnstile != nil && h.Turnstile.Enabled() {
+				return h.Turnstile.SiteKey
+			}
+			return ""
+		}(),
 	})
 }

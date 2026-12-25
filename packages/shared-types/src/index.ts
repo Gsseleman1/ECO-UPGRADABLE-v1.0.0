@@ -1217,6 +1217,7 @@ export interface SignupRequest {
   name: string;
   password: string;
   org_name?: string;
+  turnstile_token?: string;
 }
 
 export interface SignupResponse extends AuthSessionResponse {
@@ -1531,6 +1532,8 @@ export interface AuthConfig {
   signup_enabled: boolean;
   email_delivery_mode: "resend_live" | "log";
   oauth_providers?: OAuthProvidersConfig;
+  turnstile_enabled?: boolean;
+  turnstile_site_key?: string;
 }
 
 export interface OAuthExchangeResponse extends AuthSessionResponse {
@@ -1554,6 +1557,7 @@ export interface SecurityPosture {
   jwt_secret_strong: boolean;
   cors_restricted: boolean;
   email_delivery_mode: "resend_live" | "log" | string;
+  turnstile_enabled?: boolean;
 }
 
 export interface SecurityCheck {

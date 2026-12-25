@@ -5,6 +5,7 @@ import type { MFAEnrollResponse, MFAStatus, OrgSSOConfig, SSOAuthorizeResponse }
 import { ShieldCheck, Lock, Copy, Check, KeyRound, Globe } from "lucide-react";
 import { apiClient } from "@/lib/api";
 import { ActionButton, StatusPill, ErrorBanner } from "./ui";
+import { QrCodeSvg } from "./QrCodeSvg";
 import { useConsole } from "./ConsoleProvider";
 
 export function SecurityMfaSsoCard({ orgId }: { orgId: string }) {
@@ -221,11 +222,21 @@ export function SecurityMfaSsoCard({ orgId }: { orgId: string }) {
 
         {enrollData && (
           <div className="space-y-3 rounded-lg border border-red-500/30 bg-red-500/5 p-3.5">
-            <div className="space-y-1">
-              <div className="text-[11px] font-medium text-red-300">Base32 Secret</div>
-              <code className="block rounded bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-red-200 border border-red-500/20">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+              <div className="shrink-0 self-start">
+                <QrCodeSvg value={enrollData.otpauth_uri} size={156} />
+              </div>
+              <div className="flex-1 space-y-2.5 min-w-0">
+                <div className="text-[11px] text-zinc-300">
+                  Scan this QR code with <span className="font-semibold text-white">Google Authenticator</span>, <span className="font-semibold text-white">1Password</span>, or <span className="font-semibold text-white">Authy</span> — or enter the Base32 key manually:
+                </div>
+                <div className="space-y-1">
+                  <div className="text-[11px] font-medium text-red-300">Base32 Secret</div>
+              <code className="block rounded bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-red-200 border border-red-500/20 break-all">
                 {enrollData.secret}
               </code>
+                </div>
+              </div>
             </div>
             <div className="space-y-1">
               <div className="text-[11px] font-medium text-red-300">otpauth:// URI</div>

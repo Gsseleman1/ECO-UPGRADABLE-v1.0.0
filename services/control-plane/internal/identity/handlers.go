@@ -29,14 +29,18 @@ type Handler struct {
 
 	// Upgrade 9: per-email + per-IP brute-force login lockout
 	Lockout *LoginLockout
+
+	// Upgrade 10: Cloudflare Turnstile bot protection
+	Turnstile *TurnstileVerifier
 }
 
 type loginRequest struct {
-	Email        string `json:"email"`
-	Name         string `json:"name"`
-	Password     string `json:"password,omitempty"`
-	MFACode      string `json:"mfa_code,omitempty"`
-	SSOAssertion string `json:"sso_assertion,omitempty"`
+	Email          string `json:"email"`
+	Name           string `json:"name"`
+	Password       string `json:"password,omitempty"`
+	MFACode        string `json:"mfa_code,omitempty"`
+	SSOAssertion   string `json:"sso_assertion,omitempty"`
+	TurnstileToken string `json:"turnstile_token,omitempty"`
 }
 
 type registerRequest struct {
@@ -49,6 +53,9 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	var req loginRequest
 	if err := httputil.DecodeJSON(r, &req); err != nil {
 		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_json", "invalid request body: "+err.Error(), nil)
+		return
+	}
+	if !h.verifyTurnstile(w, r, req.TurnstileToken) {
 		return
 	}
 	email := strings.TrimSpace(req.Email)
@@ -130,8 +137,19 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	if mfa, merr := h.Store.GetUserMFA(r.Context(), user.ID); merr == nil && mfa.Enabled {
 		code := strings.TrimSpace(req.MFACode)
 		if code == "" {
+			challengeToken, cerr := h.Signer.SignMFAChallenge(user.ID, user.Email, user.Name)
+			if cerr != nil {
+				httputil.WriteError(w, r, http.StatusInternalServerError, "token_error", "failed to create MFA challenge", nil)
+				return
+			}
 			httputil.WriteError(w, r, http.StatusUnauthorized, "mfa_required", "a valid 6-digit TOTP or recovery code is required to complete sign-in", map[string]any{
-				"mfa_required": true,
+				"mfa_required":        true,
+				"mfa_challenge_token": challengeToken,
+				"user": map[string]any{
+					"id":    user.ID,
+					"email": user.Email,
+					"name":  user.Name,
+				},
 			})
 			return
 		}
@@ -521,4 +539,16 @@ func (h *Handler) handleFailedLogin(w http.ResponseWriter, r *http.Request, emai
 		}
 	}
 	httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_credentials", "invalid email or password", nil)
+}
+
+// verifyTurnstile validates the Cloudflare Turnstile token when Turnstile is enabled.
+func (h *Handler) verifyTurnstile(w http.ResponseWriter, r *http.Request, token string) bool {
+	if h.Turnstile == nil || !h.Turnstile.Enabled() {
+		return true
+	}
+	if err := h.Turnstile.Verify(r.Context(), token, ClientIPFromRequest(r)); err != nil {
+		httputil.WriteError(w, r, http.StatusBadRequest, "turnstile_verification_failed", err.Error(), nil)
+		return false
+	}
+	return true
 }

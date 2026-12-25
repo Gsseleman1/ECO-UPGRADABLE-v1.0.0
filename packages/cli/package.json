@@ -1,0 +1,23 @@
+{
+  "name": "@popdeploy/cli",
+  "version": "1.0.0",
+  "description": "Official PopDeploy terminal CLI for deployments, projects, and environment variables",
+  "type": "module",
+  "bin": {
+    "popdeploy": "./bin/popdeploy.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "build": "node --check bin/popdeploy.mjs src/cli.mjs src/client.mjs src/config.mjs",
+    "typecheck": "node --check bin/popdeploy.mjs src/cli.mjs src/client.mjs src/config.mjs",
+    "lint": "node --check bin/popdeploy.mjs src/cli.mjs src/client.mjs src/config.mjs"
+  }
+}

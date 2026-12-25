@@ -802,7 +802,7 @@ const demoTokens: APIToken[] = [
     user_id: "usr_owner_01",
     org_id: "org_acme_01",
     name: "github-actions-deploy",
-    token_prefix: "eco_pat_9f4e2a1b",
+    token_prefix: "popd_9f4e2a1b",
     scopes: ["*"],
     last_used_at: new Date(Date.now() - 3600_000).toISOString(),
     created_at: new Date(Date.now() - 86400_000 * 5).toISOString(),
@@ -1015,7 +1015,7 @@ class EcoApiClient {
   async login(
     email: string,
     name?: string,
-    opts?: { password?: string; mfa_code?: string; sso_assertion?: string }
+    opts?: { password?: string; mfa_code?: string; sso_assertion?: string; turnstile_token?: string }
   ): Promise<AuthSessionResponse> {
     if (this.demoMode) {
       const matched = Object.entries(DEMO_USERS).find(([, u]) => u.email === email);
@@ -1036,6 +1036,7 @@ class EcoApiClient {
         ...(opts?.password ? { password: opts.password } : {}),
         ...(opts?.mfa_code ? { mfa_code: opts.mfa_code } : {}),
         ...(opts?.sso_assertion ? { sso_assertion: opts.sso_assertion } : {}),
+        ...(opts?.turnstile_token ? { turnstile_token: opts.turnstile_token } : {}),
       }),
     });
     this.token = res.token;
@@ -2369,7 +2370,7 @@ class EcoApiClient {
   async createApiToken(input: { name: string; expires_in_days?: number; scopes?: string[] }): Promise<CreateAPITokenResponse> {
     if (this.demoMode) {
       const rand = Math.random().toString(16).slice(2) + Math.random().toString(16).slice(2);
-      const plaintext = "eco_pat_" + rand.slice(0, 32).padEnd(32, "a");
+      const plaintext = "popd_" + rand.slice(0, 32).padEnd(32, "a");
       const now = new Date().toISOString();
       const tok: APIToken = {
         id: uid("pat"),
@@ -3288,6 +3289,15 @@ class EcoApiClient {
     return this.request("/api/v1/auth/mfa/verify", { method: "POST", body: JSON.stringify({ code }) });
   }
 
+  async verifyMFAChallenge(mfaChallengeToken: string, code: string): Promise<AuthSessionResponse> {
+    const res = await this.request<AuthSessionResponse>("/api/v1/auth/mfa/challenge", {
+      method: "POST",
+      body: JSON.stringify({ mfa_challenge_token: mfaChallengeToken, code }),
+    }, 0);
+    this.token = res.token;
+    return res;
+  }
+
   async disableMFA(code?: string): Promise<{ disabled: boolean; enabled: boolean }> {
     if (this.demoMode) {
       this.demoMfa = { enabled: false, enrolled: false, recovery_codes_remaining: 0 };
@@ -3423,6 +3433,7 @@ class EcoApiClient {
           name: input.name,
           password: input.password,
           ...(input.org_name ? { org_name: input.org_name } : {}),
+          ...(input.turnstile_token ? { turnstile_token: input.turnstile_token } : {}),
         }),
       },
       0
@@ -3441,9 +3452,9 @@ class EcoApiClient {
     return this.request<ResendVerificationResponse>("/api/v1/auth/resend-verification", { method: "POST", body: JSON.stringify({}) }, 0);
   }
 
-  async forgotPassword(email: string): Promise<ForgotPasswordResponse> {
+  async forgotPassword(email: string, turnstileToken?: string): Promise<ForgotPasswordResponse> {
     if (this.demoMode) return { ok: true, message: "If an account exists for that email, a password reset link has been sent." };
-    return this.request<ForgotPasswordResponse>("/api/v1/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) }, 0);
+    return this.request<ForgotPasswordResponse>("/api/v1/auth/forgot-password", { method: "POST", body: JSON.stringify({ email, ...(turnstileToken ? { turnstile_token: turnstileToken } : {}) }) }, 0);
   }
 
   async resetPassword(token: string, newPassword: string): Promise<ResetPasswordResponse> {
@@ -3802,6 +3813,8 @@ class EcoApiClient {
         signup_enabled: true,
         email_delivery_mode: "log",
         oauth_providers: { github: true, google: true },
+        turnstile_enabled: false,
+        turnstile_site_key: "",
       };
     }
     return this.request<AuthConfig>("/api/v1/auth/config");

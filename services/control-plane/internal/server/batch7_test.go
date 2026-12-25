@@ -124,7 +124,7 @@ func TestBatch7PasswordAuthAndPATs(t *testing.T) {
 		} `json:"token"`
 	}
 	_ = json.Unmarshal(raw, &patResp)
-	if !strings.HasPrefix(patResp.PlaintextToken, "eco_pat_") {
+	if !strings.HasPrefix(patResp.PlaintextToken, "popd_") {
 		t.Fatalf("unexpected PAT format: %q", patResp.PlaintextToken)
 	}
 

@@ -12,12 +12,15 @@ import (
 
 var ErrInvalidToken = errors.New("invalid or expired token")
 
+const mfaChallengePurpose = "mfa_challenge"
+
 type Claims struct {
-	Sub   string `json:"sub"`
-	Email string `json:"email"`
-	Name  string `json:"name"`
-	Iat   int64  `json:"iat"`
-	Exp   int64  `json:"exp"`
+	Sub     string `json:"sub"`
+	Email   string `json:"email"`
+	Name    string `json:"name"`
+	Purpose string `json:"purpose,omitempty"`
+	Iat     int64  `json:"iat"`
+	Exp     int64  `json:"exp"`
 }
 
 type TokenSigner struct {
@@ -32,10 +35,8 @@ func NewTokenSigner(secret string, ttl time.Duration) *TokenSigner {
 	return &TokenSigner{secret: []byte(secret), ttl: ttl}
 }
 
-func (ts *TokenSigner) Sign(userID, email, name string) (string, error) {
+func (ts *TokenSigner) signClaims(claims Claims) (string, error) {
 	headerBytes, _ := json.Marshal(map[string]string{"alg": "HS256", "typ": "JWT"})
-	now := time.Now().UTC()
-	claims := Claims{Sub: userID, Email: email, Name: name, Iat: now.Unix(), Exp: now.Add(ts.ttl).Unix()}
 	payloadBytes, err := json.Marshal(claims)
 	if err != nil {
 		return "", err
@@ -46,7 +47,7 @@ func (ts *TokenSigner) Sign(userID, email, name string) (string, error) {
 	return signingInput + "." + ts.computeMAC(signingInput), nil
 }
 
-func (ts *TokenSigner) Verify(token string) (Claims, error) {
+func (ts *TokenSigner) verifyRaw(token string) (Claims, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
 		return Claims{}, ErrInvalidToken
@@ -78,6 +79,55 @@ func (ts *TokenSigner) Verify(token string) (Claims, error) {
 		return Claims{}, ErrInvalidToken
 	}
 	if claims.Sub == "" || time.Now().UTC().Unix() > claims.Exp {
+		return Claims{}, ErrInvalidToken
+	}
+	return claims, nil
+}
+
+func (ts *TokenSigner) Sign(userID, email, name string) (string, error) {
+	now := time.Now().UTC()
+	return ts.signClaims(Claims{
+		Sub:   userID,
+		Email: email,
+		Name:  name,
+		Iat:   now.Unix(),
+		Exp:   now.Add(ts.ttl).Unix(),
+	})
+}
+
+func (ts *TokenSigner) Verify(token string) (Claims, error) {
+	claims, err := ts.verifyRaw(token)
+	if err != nil {
+		return Claims{}, err
+	}
+	// Reject purpose-scoped tokens (e.g., mfa_challenge) from authenticating regular API requests.
+	if claims.Purpose != "" {
+		return Claims{}, ErrInvalidToken
+	}
+	return claims, nil
+}
+
+// SignMFAChallenge issues a short-lived (5-minute) challenge token for two-step TOTP login.
+// Challenge tokens cannot access regular API endpoints.
+func (ts *TokenSigner) SignMFAChallenge(userID, email, name string) (string, error) {
+	now := time.Now().UTC()
+	return ts.signClaims(Claims{
+		Sub:     userID,
+		Email:   email,
+		Name:    name,
+		Purpose: mfaChallengePurpose,
+		Iat:     now.Unix(),
+		Exp:     now.Add(5 * time.Minute).Unix(),
+	})
+}
+
+// VerifyMFAChallenge validates an MFA challenge token issued by SignMFAChallenge.
+func (ts *TokenSigner) VerifyMFAChallenge(token string) (Claims, error) {
+	claims, err := ts.verifyRaw(token)
+	if err != nil {
+		return Claims{}, err
+	}
+	if claims.Purpose != mfaChallengePurpose {
 		return Claims{}, ErrInvalidToken
 	}
 	return claims, nil

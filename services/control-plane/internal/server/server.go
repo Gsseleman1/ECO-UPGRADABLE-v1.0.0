@@ -83,10 +83,11 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	}
 	mailer := identity.NewMailer(cfg.ResendAPIKey, cfg.EmailFrom, logger)
 	idH := &identity.Handler{
-		Store:   st,
-		Signer:  signer,
-		Cipher:  ring,
-		Lockout: identity.NewLoginLockout(identity.DefaultLoginLockoutThreshold, identity.DefaultLoginLockoutWindow),
+		Store:     st,
+		Signer:    signer,
+		Cipher:    ring,
+		Lockout:   identity.NewLoginLockout(identity.DefaultLoginLockoutThreshold, identity.DefaultLoginLockoutWindow),
+		Turnstile: identity.NewTurnstileVerifier(cfg.TurnstileSiteKey, cfg.TurnstileSecretKey, cfg.TurnstileVerifyURL),
 	}
 	idH.SetAuthOptions(mailer, cfg.DemoLoginAllowed(), cfg.ConsolePublicURL, logger)
 	idH.SetOAuthConfig(identity.OAuthConfig{
@@ -199,6 +200,9 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("GET /api/v1/auth/mfa/status", guard.RequireAuth(idH.MFAStatus))
 	mux.HandleFunc("POST /api/v1/auth/mfa/enroll", guard.RequireAuth(idH.MFAEnroll))
 	mux.HandleFunc("POST /api/v1/auth/mfa/verify", guard.RequireAuth(idH.MFAVerify))
+	mux.HandleFunc("POST /api/v1/auth/mfa/confirm", guard.RequireAuth(idH.MFAVerify))
+	mux.HandleFunc("POST /api/v1/auth/mfa/challenge", idH.MFAChallengeVerify)
+	mux.HandleFunc("POST /api/v1/auth/mfa/disable", guard.RequireAuth(idH.MFADisable))
 	mux.HandleFunc("DELETE /api/v1/auth/mfa", guard.RequireAuth(idH.MFADisable))
 	mux.HandleFunc("POST /api/v1/auth/mfa/recovery-codes/regenerate", guard.RequireAuth(idH.MFARegenerateRecoveryCodes))
 	mux.HandleFunc("GET /api/v1/orgs/{orgId}/sso", guard.RequireOrgRole(domain.RoleAdmin, idH.GetOrgSSO))

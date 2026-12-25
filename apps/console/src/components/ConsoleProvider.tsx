@@ -36,7 +36,7 @@ interface ConsoleContextValue {
   signedIn: boolean;
   sessionExpired: boolean;
   memberships: OrgMembership[];
-  signIn: (email: string, name: string | undefined, opts: { demo: boolean; mfaCode?: string; password?: string }) => Promise<void>;
+  signIn: (email: string, name: string | undefined, opts: { demo: boolean; mfaCode?: string; password?: string; turnstileToken?: string }) => Promise<void>;
   /** Milestone 1: adopt a session token returned by /auth/signup (or another auth flow). */
   adoptSession: (token: string, user: User) => Promise<void>;
   /** Milestone 1: reload the current user from /auth/me (e.g. after email verification). */
@@ -199,15 +199,19 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
   }, [notify]);
 
   const signIn = useCallback(
-    async (email: string, name: string | undefined, opts: { demo: boolean; mfaCode?: string; password?: string }) => {
+    async (email: string, name: string | undefined, opts: { demo: boolean; mfaCode?: string; password?: string; turnstileToken?: string }) => {
       const useDemo = opts.demo || !apiOnline;
       apiClient.setMode(useDemo);
       apiClient.setToken("");
       const session = await apiClient.login(
         email.trim(),
         name?.trim() || undefined,
-        opts.mfaCode || opts.password
-          ? { ...(opts.mfaCode ? { mfa_code: opts.mfaCode.trim() } : {}), ...(opts.password ? { password: opts.password } : {}) }
+        opts.mfaCode || opts.password || opts.turnstileToken
+          ? {
+              ...(opts.mfaCode ? { mfa_code: opts.mfaCode.trim() } : {}),
+              ...(opts.password ? { password: opts.password } : {}),
+              ...(opts.turnstileToken ? { turnstile_token: opts.turnstileToken } : {}),
+            }
           : undefined
       );
       storeSession(session.token, session.user, useDemo);

@@ -11,7 +11,7 @@ async function signIn(page: import("@playwright/test").Page) {
     const demoBtn = page.getByRole("button", { name: /demo mode/i });
     if (await demoBtn.isVisible()) {
       await demoBtn.click();
-      await page.waitForURL("**/");
+      await expect(page).toHaveURL(/\/$/, { timeout: 15_000 });
       return;
     }
   }
@@ -20,7 +20,7 @@ async function signIn(page: import("@playwright/test").Page) {
   if (await emailInput.isVisible()) {
     await emailInput.fill(DEMO_EMAIL);
     await page.locator('form button[type="submit"]').first().click();
-    await page.waitForURL("**/");
+    await expect(page).toHaveURL(/\/$/, { timeout: 15_000 });
   }
 }
 
@@ -487,5 +487,31 @@ test.describe("PopDeploy Legal Pages", () => {
     const footer = page.locator("footer");
     await expect(footer.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute("href", "/privacy");
     await expect(footer.getByRole("link", { name: "Terms of Service" })).toHaveAttribute("href", "/terms");
+  });
+});
+
+test.describe("Upgrade 10: TOTP QR SVG, popd_* PATs & CLI Quickstart", () => {
+  test("24. Upgrade 10: /settings renders TOTP QR SVG enrollment, popd_* PAT creation & CLI quickstart", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/settings", { waitUntil: "domcontentloaded" });
+
+    // Verify PopDeploy CLI Quickstart panel
+    await expect(page.getByText(/PopDeploy CLI Quickstart/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/popdeploy login --api/i)).toBeVisible();
+
+    // Create a popd_* Personal Access Token
+    const patSection = page.locator("section", { hasText: /Personal Access Tokens/i }).first();
+    const patNameInput = patSection.locator('input[type="text"], input:not([type])').first();
+    await patNameInput.fill("Upgrade10 E2E CLI Token");
+    await page.getByRole("button", { name: /Create Token/i }).click();
+    await expect(page.getByText(/popd_/).first()).toBeVisible({ timeout: 10_000 });
+
+    // Enroll TOTP MFA -> verify inline QR Code SVG + Base32 secret + recovery codes appear
+    const enrollBtn = page.getByRole("button", { name: /Enroll TOTP MFA/i });
+    if (await enrollBtn.isVisible().catch(() => false)) {
+      await enrollBtn.click();
+      await expect(page.getByRole("img", { name: /Authenticator QR code/i })).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByText(/One-Time Recovery Codes/i)).toBeVisible();
+    }
   });
 });

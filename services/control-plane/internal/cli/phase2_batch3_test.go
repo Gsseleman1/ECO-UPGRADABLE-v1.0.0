@@ -57,7 +57,7 @@ func TestPhase2Batch3_CLI_TokensCheckoutMFA(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &tokRes); err != nil {
 		t.Fatalf("unmarshal tokens create: %v (%s)", err, out)
 	}
-	if !strings.HasPrefix(tokRes.PlaintextToken, "eco_pat_") || len(tokRes.Token.Scopes) != 2 {
+	if !strings.HasPrefix(tokRes.PlaintextToken, "popd_") || len(tokRes.Token.Scopes) != 2 {
 		t.Fatalf("unexpected tokens create result: %+v", tokRes)
 	}
 

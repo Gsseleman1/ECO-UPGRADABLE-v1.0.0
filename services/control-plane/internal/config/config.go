@@ -114,6 +114,11 @@ type Config struct {
 
 	// Upgrade 9: SSRF guard — private/loopback probes disabled by default in production
 	AllowPrivateNetworkProbes bool // ALLOW_PRIVATE_NETWORK_PROBES (default false)
+
+	// Upgrade 10: Cloudflare Turnstile bot protection
+	TurnstileSiteKey   string // TURNSTILE_SITE_KEY
+	TurnstileSecretKey string // TURNSTILE_SECRET_KEY
+	TurnstileVerifyURL string // TURNSTILE_VERIFY_URL
 }
 
 func Load() Config {
@@ -200,6 +205,9 @@ func Load() Config {
 		GoogleOAuthClientID:        strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_ID")),
 		GoogleOAuthClientSecret:    strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_SECRET")),
 		AllowPrivateNetworkProbes:  getEnvBool("ALLOW_PRIVATE_NETWORK_PROBES", false),
+		TurnstileSiteKey:           strings.TrimSpace(os.Getenv("TURNSTILE_SITE_KEY")),
+		TurnstileSecretKey:         strings.TrimSpace(os.Getenv("TURNSTILE_SECRET_KEY")),
+		TurnstileVerifyURL:         getEnv("TURNSTILE_VERIFY_URL", "https://challenges.cloudflare.com/turnstile/v0/siteverify"),
 	}
 }
 

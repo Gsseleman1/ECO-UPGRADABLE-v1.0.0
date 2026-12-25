@@ -56,6 +56,7 @@ type SecurityPosture struct {
 	JWTSecretStrong         bool               `json:"jwt_secret_strong"`
 	CORSRestricted          bool               `json:"cors_restricted"`
 	EmailDeliveryMode       string             `json:"email_delivery_mode"`
+	TurnstileEnabled        bool               `json:"turnstile_enabled"`
 }
 
 // SecurityCheck is a single scored production-readiness item.

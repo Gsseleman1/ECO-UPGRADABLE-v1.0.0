@@ -7,11 +7,14 @@ import (
 	"strings"
 )
 
-const PATPrefixStr = "eco_pat_"
+const (
+	PATPrefixStr       = "popd_"
+	LegacyPATPrefixStr = "eco_pat_"
+)
 
-// GeneratePAT creates a new Personal Access Token (plaintext, display prefix, SHA-256 hex hash).
+// GeneratePAT creates a new PopDeploy Personal Access Token (plaintext, display prefix, SHA-256 hex hash).
 func GeneratePAT() (plaintext, prefix, hash string, err error) {
-	b := make([]byte, 24)
+	b := make([]byte, 32)
 	if _, err = rand.Read(b); err != nil {
 		return "", "", "", err
 	}
@@ -28,7 +31,7 @@ func HashPAT(raw string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// IsPAT reports whether a bearer token is a Personal Access Token.
+// IsPAT reports whether a bearer token is a Personal Access Token (popd_* or legacy eco_pat_*).
 func IsPAT(token string) bool {
-	return strings.HasPrefix(token, PATPrefixStr)
+	return strings.HasPrefix(token, PATPrefixStr) || strings.HasPrefix(token, LegacyPATPrefixStr)
 }

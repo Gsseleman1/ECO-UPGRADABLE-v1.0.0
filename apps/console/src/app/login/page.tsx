@@ -8,6 +8,7 @@ import type { OrgRole } from "@eco/shared-types";
 import { useConsole } from "@/components/ConsoleProvider";
 import { DEMO_USERS } from "@/lib/demo-data";
 import { ApiClientError, apiClient } from "@/lib/api";
+import { TurnstileWidget } from "@/components/TurnstileWidget";
 
 const PERSONAS: { role: OrgRole; label: string; hint: string }[] = [
   { role: "owner", label: "Owner", hint: "Full control incl. org deletion" },
@@ -35,7 +36,12 @@ export default function LoginPage() {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [mfaRequired, setMfaRequired] = useState(false);
+  const [mfaChallengeToken, setMfaChallengeToken] = useState("");
   const [mfaCode, setMfaCode] = useState("");
+  const [turnstileEnabled, setTurnstileEnabled] = useState(false);
+  const [turnstileSiteKey, setTurnstileSiteKey] = useState("");
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileReset, setTurnstileReset] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -61,6 +67,8 @@ export default function LoginPage() {
             github: Boolean(cfg.oauth_providers?.github),
             google: Boolean(cfg.oauth_providers?.google),
           });
+          setTurnstileEnabled(Boolean(cfg.turnstile_enabled && cfg.turnstile_site_key));
+          setTurnstileSiteKey(cfg.turnstile_site_key || "");
         }
       })
       .catch(() => {
@@ -136,6 +144,8 @@ export default function LoginPage() {
     setView(v);
     setError(null);
     setNotice(null);
+    setTurnstileToken("");
+    setTurnstileReset((n) => n + 1);
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -147,15 +157,30 @@ export default function LoginPage() {
     setBusy("form");
     setError(null);
     try {
+      if (mfaRequired && mfaChallengeToken && mfaCode.trim()) {
+        apiClient.setMode(false);
+        const session = await apiClient.verifyMFAChallenge(mfaChallengeToken, mfaCode.trim());
+        await adoptSession(session.token, session.user);
+        router.push("/");
+        return;
+      }
       await signIn(email, name, {
         demo: !apiOnline,
         mfaCode: mfaRequired ? mfaCode : undefined,
         password: password || undefined,
+        turnstileToken: turnstileEnabled ? turnstileToken : undefined,
       });
       router.push("/");
     } catch (err) {
+      if (turnstileEnabled) {
+        setTurnstileToken("");
+        setTurnstileReset((n) => n + 1);
+      }
       if (err instanceof ApiClientError && err.code === "mfa_required") {
         setMfaRequired(true);
+        const details = err.details as Record<string, unknown> | undefined;
+        const chTok = typeof details?.mfa_challenge_token === "string" ? details.mfa_challenge_token : "";
+        if (chTok) setMfaChallengeToken(chTok);
         setError("Enter your 6-digit authenticator TOTP code or a one-time recovery code.");
       } else if (err instanceof ApiClientError && err.code === "sso_enforced") {
         setError("SSO is enforced for this email domain. Please sign in through your organization's identity provider.");
@@ -186,6 +211,7 @@ export default function LoginPage() {
         name: suName.trim(),
         password: suPassword,
         org_name: suOrg.trim() || undefined,
+        turnstile_token: turnstileEnabled ? turnstileToken : undefined,
       });
       if (typeof window !== "undefined") {
         try {
@@ -221,7 +247,7 @@ export default function LoginPage() {
     setBusy("forgot");
     setError(null);
     try {
-      const res = await apiClient.forgotPassword(fpEmail.trim());
+      const res = await apiClient.forgotPassword(fpEmail.trim(), turnstileEnabled ? turnstileToken : undefined);
       setNotice(res.message || "If an account exists for that email, a password reset link has been sent.");
       setDevResetToken(res.reset_preview_token || null);
     } catch (err) {
@@ -484,7 +510,10 @@ export default function LoginPage() {
               <input type="text" value={suOrg} onChange={(e) => setSuOrg(e.target.value)} placeholder="Defaults to “Your Name's Workspace”" className={inputCls} />
             </label>
             {error && <p className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{error}</p>}
-            <button type="submit" disabled={busy !== null} className={primaryBtn}>
+            {turnstileEnabled && turnstileSiteKey && (
+              <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} resetKey={turnstileReset} />
+            )}
+            <button type="submit" disabled={busy !== null || (turnstileEnabled && !turnstileToken)} className={primaryBtn}>
               {busy === "signup" ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
               Create account
               <ArrowRight className="h-4 w-4" />
@@ -562,7 +591,10 @@ export default function LoginPage() {
               />
             </label>
             {error && <p className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{error}</p>}
-            <button type="submit" disabled={busy !== null} className={primaryBtn}>
+            {turnstileEnabled && turnstileSiteKey && (
+              <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} resetKey={turnstileReset} />
+            )}
+            <button type="submit" disabled={busy !== null || (turnstileEnabled && !turnstileToken)} className={primaryBtn}>
               {busy === "forgot" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
               Send reset link
             </button>

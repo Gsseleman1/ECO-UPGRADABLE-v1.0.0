@@ -10,11 +10,12 @@ const securityHeaders = [
     key: "Content-Security-Policy",
     value: [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://challenges.cloudflare.com",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: https:",
       "font-src 'self' data: https:",
       "connect-src 'self' https://api.popdeploy.dev https://*.popdeploy.dev http://localhost:8080 http://127.0.0.1:8080 ws://localhost:3000 ws://127.0.0.1:3000",
+      "frame-src 'self' https://challenges.cloudflare.com",
       "frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self' https://github.com https://accounts.google.com",
