@@ -132,6 +132,12 @@ const COMPARE_ROWS: CompareRow[] = [
     supabase: "Manual pg_cron + pg_net",
   },
   {
+    capability: "Privacy-First Edge Web Analytics & Core Web Vitals (Speed Insights)",
+    popdeploy: "Built-in (Cookieless + Auto-Inject)",
+    vercel: "Paid add-on",
+    supabase: "No",
+  },
+  {
     capability: "Managed Postgres 17 + Instant Branching",
     popdeploy: "Built-in",
     vercel: "Add-on / Third-party",

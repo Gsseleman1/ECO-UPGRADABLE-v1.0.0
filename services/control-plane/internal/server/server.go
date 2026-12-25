@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/eco-upgradable/control-plane/internal/audit"
+	"github.com/eco-upgradable/control-plane/internal/analytics"
 	"github.com/eco-upgradable/control-plane/internal/automation"
 	"github.com/eco-upgradable/control-plane/internal/baas"
 	"github.com/eco-upgradable/control-plane/internal/billing"
@@ -612,6 +613,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 		Store:            st,
 		Adapter:          deployAdapter,
 		WorkersSubdomain: cfg.CloudflareWorkersSubdomain,
+		APIPublicURL:     cfg.APIPublicURL,
 		Obs:              obs,
 	}
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/sites/manifests", guard.RequireProjectRole(domain.RoleViewer, sitesH.ListManifests))
@@ -632,6 +634,19 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/db-webhooks", guard.RequireProjectRole(domain.RoleDeveloper, autoH.CreateDBWebhook))
 	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/db-webhooks/{webhookId}", guard.RequireProjectRole(domain.RoleDeveloper, autoH.DeleteDBWebhook))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/db-webhooks/{webhookId}/test", guard.RequireProjectRole(domain.RoleDeveloper, autoH.TestDBWebhook))
+
+	// Upgrade 20: Privacy-First Edge Web Analytics, Core Web Vitals & Speed Insights
+	analyticsH := &analytics.Handler{
+		Store:        st,
+		APIPublicURL: cfg.APIPublicURL,
+		Salt:         cfg.JWTSecret,
+	}
+	mux.HandleFunc("OPTIONS /api/v1/projects/{projectId}/analytics/collect", analyticsH.CollectPreflight)
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/analytics/collect", analyticsH.Collect)
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/analytics/beacon.js", analyticsH.BeaconJS)
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/analytics/summary", guard.RequireProjectRole(domain.RoleViewer, analyticsH.GetSummary))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/analytics/settings", guard.RequireProjectRole(domain.RoleViewer, analyticsH.GetSettings))
+	mux.HandleFunc("PUT /api/v1/projects/{projectId}/analytics/settings", guard.RequireProjectRole(domain.RoleDeveloper, analyticsH.UpdateSettings))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)

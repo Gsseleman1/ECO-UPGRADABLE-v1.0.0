@@ -56,8 +56,11 @@ func RequestID(next http.Handler) http.Handler {
 func CORS(allowedOrigins []string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			isPublicAnalytics := strings.Contains(r.URL.Path, "/analytics/collect") || strings.Contains(r.URL.Path, "/analytics/beacon.js")
 			origin := strings.TrimSpace(r.Header.Get("Origin"))
-			if origin != "" {
+			if isPublicAnalytics {
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+			} else if origin != "" {
 				w.Header().Set("Vary", "Origin")
 				if slices.Contains(allowedOrigins, origin) {
 					w.Header().Set("Access-Control-Allow-Origin", origin)

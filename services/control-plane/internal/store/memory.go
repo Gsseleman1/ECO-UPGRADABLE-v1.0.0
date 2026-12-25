@@ -121,6 +121,11 @@ type MemoryStore struct {
 	cronJobs        map[string]domain.CronJob
 	cronJobRuns     map[string][]domain.CronJobRun
 	dbEventWebhooks map[string]domain.DBEventWebhook
+
+	// Upgrade 20: Edge Web Analytics & Core Web Vitals
+	analyticsPageviews []domain.AnalyticsPageview
+	analyticsVitals    []domain.AnalyticsVital
+	analyticsSettings  map[string]domain.AnalyticsSettings
 }
 
 type memberEntry struct {
@@ -180,6 +185,7 @@ func NewMemoryStore() *MemoryStore {
 		cronJobs:              make(map[string]domain.CronJob),
 		cronJobRuns:           make(map[string][]domain.CronJobRun),
 		dbEventWebhooks:       make(map[string]domain.DBEventWebhook),
+		analyticsSettings:     make(map[string]domain.AnalyticsSettings),
 	}
 	s.seedDemoData()
 	return s

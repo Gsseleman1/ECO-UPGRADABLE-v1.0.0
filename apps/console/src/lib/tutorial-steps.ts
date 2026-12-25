@@ -295,6 +295,14 @@ export const FIRST_FIVE_MINUTES: FirstFiveMinutesItem[] = [
     estimatedTime: "1 min",
   },
   {
+    id: "edge-analytics",
+    title: "Inspect Edge Web Analytics & Core Web Vitals",
+    description: "Send a cookieless test beacon and check your Real Experience Score (LCP, INP, CLS, FCP, TTFB).",
+    href: "/analytics",
+    actionLabel: "Open Web Analytics",
+    estimatedTime: "1 min",
+  },
+  {
     id: "check-security",
     title: "Review your Production Readiness Score",
     description: "Inspect your 0–100 hardening checklist and set up a security alert email or webhook.",

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/eco-upgradable/control-plane/internal/analytics"
 	"github.com/eco-upgradable/control-plane/internal/domain"
 )
 
@@ -28,10 +29,24 @@ type workerRule struct {
 	HeaderValue string `json:"header_value,omitempty"`
 }
 
+// EdgeRouterOptions configures optional Upgrade 20 Edge Analytics auto-injection in the generated Worker.
+type EdgeRouterOptions struct {
+	AnalyticsAutoInject    bool
+	AnalyticsCollectURL    string
+	AnalyticsVitalsEnabled bool
+	AnalyticsSampleRate    float64
+}
+
 // GenerateEdgeRouterWorker emits a self-contained ES-module Cloudflare Worker that serves
 // multi-file static/SPA/SSR bundles with redirects, rewrites, ETag 304, R2/inline fallback,
 // SPA /index.html routing, custom response headers, and /_popdeploy/manifest health metadata.
 func GenerateEdgeRouterWorker(manifest domain.SiteAssetManifest, rules []domain.SiteRoutingRule, inlineAssets map[string][]byte) []byte {
+	return GenerateEdgeRouterWorkerWithOptions(manifest, rules, inlineAssets, EdgeRouterOptions{})
+}
+
+// GenerateEdgeRouterWorkerWithOptions emits the Edge Asset CDN Router Worker with optional
+// first-party privacy-first analytics beacon auto-injection (/_popdeploy/beacon.js & /_popdeploy/collect).
+func GenerateEdgeRouterWorkerWithOptions(manifest domain.SiteAssetManifest, rules []domain.SiteRoutingRule, inlineAssets map[string][]byte, opts EdgeRouterOptions) []byte {
 	assetsMap := make(map[string]embeddedAsset, len(manifest.Files))
 	for _, f := range manifest.Files {
 		shortHash := f.SHA256
@@ -71,6 +86,21 @@ func GenerateEdgeRouterWorker(manifest domain.SiteAssetManifest, rules []domain.
 		})
 	}
 
+	sampleRate := opts.AnalyticsSampleRate
+	if sampleRate < 0.01 || sampleRate > 1.0 {
+		sampleRate = 1.0
+	}
+	analyticsMeta := map[string]any{
+		"auto_inject": opts.AnalyticsAutoInject && opts.AnalyticsCollectURL != "",
+		"collect_url": opts.AnalyticsCollectURL,
+		"vitals":      opts.AnalyticsVitalsEnabled,
+		"sample_rate": sampleRate,
+	}
+	beaconJS := ""
+	if opts.AnalyticsAutoInject && opts.AnalyticsCollectURL != "" {
+		beaconJS = analytics.RenderBeaconJS("/_popdeploy/collect", sampleRate, opts.AnalyticsVitalsEnabled)
+	}
+
 	manifestMeta := map[string]any{
 		"id":            manifest.ID,
 		"project_id":    manifest.ProjectID,
@@ -87,11 +117,16 @@ func GenerateEdgeRouterWorker(manifest domain.SiteAssetManifest, rules []domain.
 	metaJSON, _ := json.Marshal(manifestMeta)
 	assetsJSON, _ := json.Marshal(assetsMap)
 	rulesJSON, _ := json.Marshal(workerRules)
+	analyticsJSON, _ := json.Marshal(analyticsMeta)
+	beaconJSON, _ := json.Marshal(beaconJS)
 
 	script := fmt.Sprintf(`// PopDeploy Edge Asset CDN Router Worker (Manifest: %s)
 const MANIFEST = %s;
 const ASSETS = %s;
 const RULES = %s;
+const ANALYTICS = %s;
+const BEACON_JS = %s;
+const BEACON_TAG = '<script defer src="/_popdeploy/beacon.js"></script>';
 
 function matchPattern(pattern, pathname) {
   if (pattern === pathname) return { matched: true, splat: "" };
@@ -123,9 +158,22 @@ function decodeBase64(b64) {
   return bytes;
 }
 
+function injectAnalyticsBeacon(html) {
+  if (!ANALYTICS.auto_inject || typeof html !== "string" || html.includes("/_popdeploy/beacon.js")) {
+    return html;
+  }
+  const bodyIdx = html.lastIndexOf("</body>");
+  if (bodyIdx >= 0) return html.slice(0, bodyIdx) + BEACON_TAG + html.slice(bodyIdx);
+  const headIdx = html.lastIndexOf("</head>");
+  if (headIdx >= 0) return html.slice(0, headIdx) + BEACON_TAG + html.slice(headIdx);
+  return html + BEACON_TAG;
+}
+
 async function serveAsset(assetPath, asset, request, env, pathname) {
+  const ct = asset.ct || "application/octet-stream";
+  const isHTML = ct.toLowerCase().includes("text/html");
   const headers = new Headers();
-  headers.set("Content-Type", asset.ct || "application/octet-stream");
+  headers.set("Content-Type", ct);
   headers.set("Cache-Control", asset.cc || "public, max-age=3600");
   if (asset.etag) headers.set("ETag", asset.etag);
   applyHeaders(headers, pathname);
@@ -141,6 +189,10 @@ async function serveAsset(assetPath, asset, request, env, pathname) {
     const obj = await env.ASSETS_BUCKET.get(key);
     if (obj) {
       headers.set("X-PopDeploy-Cache", "R2-EDGE");
+      if (isHTML && ANALYTICS.auto_inject) {
+        const text = await obj.text();
+        return new Response(injectAnalyticsBeacon(text), { status: 200, headers });
+      }
       return new Response(obj.body, { status: 200, headers });
     }
   }
@@ -149,7 +201,8 @@ async function serveAsset(assetPath, asset, request, env, pathname) {
   if (asset.enc === "base64") {
     return new Response(decodeBase64(asset.body || ""), { status: 200, headers });
   }
-  return new Response(asset.body || "", { status: 200, headers });
+  const body = isHTML && ANALYTICS.auto_inject ? injectAnalyticsBeacon(asset.body || "") : (asset.body || "");
+  return new Response(body, { status: 200, headers });
 }
 
 export default {
@@ -160,7 +213,41 @@ export default {
     if (pathname === "/_popdeploy/manifest") {
       const headers = new Headers({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
       applyHeaders(headers, pathname);
-      return new Response(JSON.stringify({ ok: true, manifest: MANIFEST, paths: Object.keys(ASSETS) }), { status: 200, headers });
+      return new Response(JSON.stringify({ ok: true, manifest: MANIFEST, analytics: ANALYTICS, paths: Object.keys(ASSETS) }), { status: 200, headers });
+    }
+
+    if (pathname === "/_popdeploy/beacon.js") {
+      const headers = new Headers({
+        "Content-Type": "application/javascript; charset=utf-8",
+        "Cache-Control": "public, max-age=3600",
+        "Access-Control-Allow-Origin": "*",
+      });
+      return new Response(BEACON_JS || "/* PopDeploy Analytics inactive */", { status: 200, headers });
+    }
+
+    if (pathname === "/_popdeploy/collect") {
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type",
+          },
+        });
+      }
+      if (!ANALYTICS.collect_url) {
+        return new Response(JSON.stringify({ accepted: false }), { status: 202, headers: { "Content-Type": "application/json" } });
+      }
+      const fwdHeaders = new Headers({ "Content-Type": "application/json" });
+      const cc = request.headers.get("CF-IPCountry");
+      if (cc) fwdHeaders.set("CF-IPCountry", cc);
+      const ua = request.headers.get("User-Agent");
+      if (ua) fwdHeaders.set("User-Agent", ua);
+      const ip = request.headers.get("CF-Connecting-IP");
+      if (ip) fwdHeaders.set("CF-Connecting-IP", ip);
+      const upstream = await fetch(ANALYTICS.collect_url, { method: "POST", headers: fwdHeaders, body: request.body });
+      return new Response(upstream.body, { status: upstream.status, headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" } });
     }
 
     // 1. Evaluate redirects
@@ -209,7 +296,7 @@ export default {
     return new Response("Not Found", { status: 404, headers: notFoundHeaders });
   }
 };
-`, manifest.ID, string(metaJSON), string(assetsJSON), string(rulesJSON))
+`, manifest.ID, string(metaJSON), string(assetsJSON), string(rulesJSON), string(analyticsJSON), string(beaconJSON))
 
 	return []byte(script)
 }

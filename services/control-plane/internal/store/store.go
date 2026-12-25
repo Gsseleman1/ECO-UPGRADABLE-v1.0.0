@@ -317,4 +317,12 @@ type Store interface {
 	CreateDBEventWebhook(ctx context.Context, wh domain.DBEventWebhook) (domain.DBEventWebhook, error)
 	UpdateDBEventWebhook(ctx context.Context, wh domain.DBEventWebhook) (domain.DBEventWebhook, error)
 	DeleteDBEventWebhook(ctx context.Context, projectID, webhookID string) error
+
+	// Upgrade 20: Privacy-First Edge Web Analytics, Core Web Vitals & Speed Insights
+	InsertAnalyticsPageview(ctx context.Context, pv domain.AnalyticsPageview) error
+	InsertAnalyticsVitals(ctx context.Context, vitals []domain.AnalyticsVital) error
+	ListAnalyticsPageviews(ctx context.Context, projectID string, since time.Time, limit int) ([]domain.AnalyticsPageview, error)
+	ListAnalyticsVitals(ctx context.Context, projectID string, since time.Time, limit int) ([]domain.AnalyticsVital, error)
+	GetAnalyticsSettings(ctx context.Context, projectID string) (domain.AnalyticsSettings, error)
+	UpsertAnalyticsSettings(ctx context.Context, settings domain.AnalyticsSettings) (domain.AnalyticsSettings, error)
 }

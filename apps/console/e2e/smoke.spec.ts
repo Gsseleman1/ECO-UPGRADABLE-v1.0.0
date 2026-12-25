@@ -319,9 +319,9 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
     await expect(page.getByTestId("guide-card-databases")).toBeHidden();
 
     await page.getByTestId("checklist-toggle-first-deploy").click();
-    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 7 completed (14%)");
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 8 completed (13%)");
     await page.reload();
-    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 7 completed (14%)");
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 8 completed (13%)");
   });
 
   test("19. /welcome displays Why PopDeploy Replaces Vercel + Supabase comparison table", async ({ page }) => {
@@ -1039,5 +1039,36 @@ test.describe("Upgrade 19: Scheduled Cron Workers & Database Event Webhooks", ()
     await page.goto("/guide");
     await expect(page.getByTestId("guide-automation-highlight")).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId("guide-automation-highlight")).toContainText(/Cron Workers & DB Event Webhooks/i);
+  });
+});
+
+test.describe("Upgrade 20: Built-In Privacy-First Edge Web Analytics & Speed Insights", () => {
+  test("37. Upgrade 20: Web Analytics dashboard, Send Test Beacon, range switch, settings save & /guide showcase", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/analytics");
+    await expect(page.getByTestId("analytics-page")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("experience-gauge-card")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("web-vitals-grid")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("vital-card-LCP")).toBeVisible();
+    await expect(page.getByTestId("vital-card-INP")).toBeVisible();
+    await expect(page.getByTestId("vital-card-CLS")).toBeVisible();
+
+    // 1. Send a live cookieless test beacon with Core Web Vitals
+    await page.getByTestId("send-test-beacon-btn").click();
+    await expect(page.getByTestId("analytics-notice")).toContainText(/Test beacon accepted/i, { timeout: 15_000 });
+
+    // 2. Switch range to 24h and verify traffic chart stays visible
+    await page.getByTestId("analytics-range-24h").click();
+    await expect(page.getByTestId("analytics-traffic-chart")).toBeVisible({ timeout: 10_000 });
+
+    // 3. Save settings (change sample rate and verify notice)
+    await page.getByTestId("analytics-sample-rate-select").selectOption("0.75");
+    await page.getByTestId("analytics-save-settings-btn").click();
+    await expect(page.getByTestId("analytics-notice")).toContainText(/settings saved/i, { timeout: 15_000 });
+
+    // 4. Verify /guide showcases Edge Web Analytics & Speed Insights
+    await page.goto("/guide");
+    await expect(page.getByTestId("guide-analytics-highlight")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("guide-analytics-highlight")).toContainText(/Edge Web Analytics & Speed Insights/i);
   });
 });

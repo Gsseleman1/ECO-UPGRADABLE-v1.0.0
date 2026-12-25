@@ -155,7 +155,7 @@ export default function GuidePage() {
             Try Backend &amp; SDK <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
           <div className="rounded-xl border border-white/10 bg-black/60 p-3.5 space-y-1">
             <div className="font-semibold text-white">BaaS Auth + Auto-REST + RLS</div>
             <p className="text-zinc-400">Project-scoped end-user auth, Auto-REST CRUD API, Visual RLS builder, Realtime SSE streams, and zero-dependency <code className="text-zinc-200">@popdeploy/sdk</code>.</p>
@@ -175,6 +175,10 @@ export default function GuidePage() {
           <div className="rounded-xl border border-white/10 bg-black/60 p-3.5 space-y-1">
             <div className="font-semibold text-white">Live SSE Logs &amp; Uptime Alerts</div>
             <p className="text-zinc-400">Real-time edge log streaming plus automatic downtime and 5xx spike alerting built right into Observability.</p>
+          </div>
+          <div data-testid="guide-analytics-highlight" className="rounded-xl border border-red-500/30 bg-black/60 p-3.5 space-y-1">
+            <div className="font-semibold text-white">Edge Web Analytics &amp; Speed Insights</div>
+            <p className="text-zinc-400">Replace Vercel Analytics + Speed Insights with zero-cookie pageviews, Real Experience Score (0–100), p75 Core Web Vitals (LCP, INP, CLS, FCP, TTFB), and automatic first-party Edge beacon injection on <Link href="/analytics" className="text-red-400 underline">/analytics</Link>.</p>
           </div>
         </div>
       </section>

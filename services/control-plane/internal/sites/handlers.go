@@ -40,6 +40,7 @@ type Handler struct {
 	Store            store.Store
 	Adapter          deployments.DeployAdapter
 	WorkersSubdomain string
+	APIPublicURL     string
 	Obs              *observability.Hub
 }
 
@@ -82,7 +83,20 @@ func (h *Handler) PromoteManifest(w http.ResponseWriter, r *http.Request) {
 		rules = nil
 	}
 
-	workerScript := GenerateEdgeRouterWorker(target, rules, nil)
+	var routerOpts EdgeRouterOptions
+	if settings, sErr := h.Store.GetAnalyticsSettings(r.Context(), project.ID); sErr == nil && settings.Enabled && settings.AutoInjectBeacon {
+		apiBase := strings.TrimRight(h.APIPublicURL, "/")
+		if apiBase == "" {
+			apiBase = "https://api.popdeploy.dev"
+		}
+		routerOpts = EdgeRouterOptions{
+			AnalyticsAutoInject:    true,
+			AnalyticsCollectURL:    apiBase + "/api/v1/projects/" + project.ID + "/analytics/collect",
+			AnalyticsVitalsEnabled: settings.VitalsEnabled,
+			AnalyticsSampleRate:    settings.SampleRate,
+		}
+	}
+	workerScript := GenerateEdgeRouterWorkerWithOptions(target, rules, nil, routerOpts)
 	adapter := h.Adapter
 	if adapter == nil {
 		adapter = deployments.NewDeployAdapterWithSubdomain("stub", "", "", h.WorkersSubdomain)

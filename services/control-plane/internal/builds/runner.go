@@ -59,6 +59,7 @@ type Runner struct {
 	Obs                       *observability.Hub
 	Adapter                   deployments.DeployAdapter
 	WorkersSubdomain          string
+	APIPublicURL              string
 	GitHubToken               string
 	GitHubAPIBaseURL          string
 	AllowPrivateNetworkProbes bool
@@ -517,7 +518,22 @@ func (r *Runner) execute(run domain.BuildRun, project domain.Project, cfg domain
 			if r.Store != nil {
 				rules, _ = r.Store.ListSiteRoutingRules(ctx, project.ID)
 			}
-			scriptBytes = sites.GenerateEdgeRouterWorker(man, rules, collected.InlineAssets)
+			var routerOpts sites.EdgeRouterOptions
+			if r.Store != nil {
+				if settings, sErr := r.Store.GetAnalyticsSettings(ctx, project.ID); sErr == nil && settings.Enabled && settings.AutoInjectBeacon {
+					apiBase := strings.TrimRight(r.APIPublicURL, "/")
+					if apiBase == "" {
+						apiBase = "https://api.popdeploy.dev"
+					}
+					routerOpts = sites.EdgeRouterOptions{
+						AnalyticsAutoInject:    true,
+						AnalyticsCollectURL:    apiBase + "/api/v1/projects/" + project.ID + "/analytics/collect",
+						AnalyticsVitalsEnabled: settings.VitalsEnabled,
+						AnalyticsSampleRate:    settings.SampleRate,
+					}
+				}
+			}
+			scriptBytes = sites.GenerateEdgeRouterWorkerWithOptions(man, rules, collected.InlineAssets, routerOpts)
 			bundleSource = fmt.Sprintf("Edge Asset CDN bundle (%d files, %d bytes)", collected.FileCount, collected.TotalBytes)
 			pendingManifest = &man
 		}

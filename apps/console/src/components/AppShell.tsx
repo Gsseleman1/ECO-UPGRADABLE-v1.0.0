@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
   ArrowRightLeft,
+  BarChart3,
   BookOpen,
   Check,
   Clock,
@@ -47,6 +48,7 @@ const NAV_ITEMS = [
   { href: "/storage", label: "Storage (R2)", icon: HardDrive },
   { href: "/domains", label: "Domains", icon: Globe },
   { href: "/observability", label: "Observability", icon: Terminal },
+  { href: "/analytics", label: "Web Analytics", icon: BarChart3 },
   { href: "/upgrades", label: "Upgrade Engine", icon: Layers },
   { href: "/identity", label: "Identity & Access", icon: ShieldCheck },
   { href: "/env", label: "Env Vars", icon: KeyRound },
