@@ -400,3 +400,8 @@ Built a real, end-to-end migration engine and 4-step Console Wizard wired direct
   - 10 project-scoped API endpoints (`GET/POST/PATCH/DELETE /crons`, `POST /crons/{id}/run`, `GET /crons/{id}/runs`, `GET/POST/DELETE /db-webhooks`, `POST /db-webhooks/{id}/test`).
 - **Console UI + Tutorial & Showcase:** New `/automation` (`Cron & Triggers`) studio with Scheduled Cron Workers (presets, Enable/Pause, Run Now, Execution History drawer) and Database Event Webhooks (table + event toggles, delivery counters, Send Test Event), plus updated `/guide`, `LandingPage.tsx`, and Overview `/`.
 - **Verification:** `25/25` Go packages passed with `-race` (including `TestUpgrade19_PostgresCronAndDBWebhooksEndToEnd` on Postgres 17.12), `27/27` Next.js 15 pages built cleanly, `36/36` Playwright E2E passed in both Demo Mode and Live Mode.
+
+## Upgrade 23: Edge Feature Flags, A/B Experiments & Instant Kill Switches
+- **Database:** `migrations/039_edge_feature_flags.sql` (`feature_flags`, `feature_flag_events`).
+- **Control Plane:** `internal/flags` deterministic SHA-256 sticky bucketing, targeting rules (`country`, `user_id`, `email_domain`, `device`), 1-click Instant Kill Switch with audit logging, A/B lift + Upgrade 20 Core Web Vitals LCP attribution, and Edge Router Worker `/_popdeploy/flags` route.
+- **SDK & Console:** `@popdeploy/sdk` `pop.flags`, `/flags` Console studio, and `/guide` + `LandingPage` + Overview `/` showcase updates.

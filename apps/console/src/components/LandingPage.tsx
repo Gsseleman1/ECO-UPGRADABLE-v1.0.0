@@ -132,6 +132,12 @@ const COMPARE_ROWS: CompareRow[] = [
     supabase: "Manual pg_cron + pg_net",
   },
   {
+    capability: "Edge Feature Flags, A/B Experiments & Instant Kill Switches",
+    popdeploy: "Built-in (Sticky Edge + LCP Lift)",
+    vercel: "Enterprise add-on",
+    supabase: "No",
+  },
+  {
     capability: "AI Edge Gateway, Semantic Cache & pgvector Similarity Studio",
     popdeploy: "Built-in (Multi-Provider + Spend Caps)",
     vercel: "Separate AI Gateway",

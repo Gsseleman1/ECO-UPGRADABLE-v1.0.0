@@ -184,6 +184,10 @@ export default function GuidePage() {
             <div className="font-semibold text-white">AI Edge Gateway, Semantic Cache &amp; pgvector Studio</div>
             <p className="text-zinc-400">OpenAI-compatible LLM proxy across xAI, OpenAI, Anthropic, and Gemini with Redis semantic prompt caching ($0.00 on HIT), automatic fallback, hard monthly spend caps, and built-in Postgres <code className="text-zinc-200">pgvector</code> similarity search via <code className="text-zinc-200">pop.ai</code> on <Link href="/ai" className="text-red-400 underline">/ai</Link>.</p>
           </div>
+          <div data-testid="guide-flags-highlight" className="rounded-xl border border-red-500/30 bg-black/60 p-3.5 space-y-1">
+            <div className="font-semibold text-white">Edge Feature Flags, A/B Experiments &amp; Instant Kill Switches</div>
+            <p className="text-zinc-400">Replace LaunchDarkly and Vercel Enterprise Flags with deterministic SHA-256 sticky bucketing at the Edge (<code className="text-zinc-200">/_popdeploy/flags</code>), 1-click Instant Kill Switches, and built-in A/B conversion lift paired with Core Web Vitals (LCP) via <code className="text-zinc-200">pop.flags</code> on <Link href="/flags" className="text-red-400 underline">/flags</Link>.</p>
+          </div>
           <div data-testid="guide-preview-branches-highlight" className="rounded-xl border border-red-500/30 bg-black/60 p-3.5 space-y-1">
             <div className="font-semibold text-white">Full-Stack PR Preview Branches (Edge + Isolated Postgres)</div>
             <p className="text-zinc-400">Go beyond Vercel previews and Supabase branching: every Git PR automatically gets an Edge preview URL paired with an isolated Postgres DB branch, auto-injected <code className="text-zinc-200">DATABASE_URL</code>, live schema diff + promotion SQL, and automatic teardown on PR merge in <Link href="/deployments" className="text-red-400 underline">/deployments</Link> &amp; <Link href="/databases" className="text-red-400 underline">/databases</Link>.</p>

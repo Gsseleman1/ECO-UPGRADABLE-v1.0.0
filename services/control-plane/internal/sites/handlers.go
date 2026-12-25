@@ -94,6 +94,7 @@ func (h *Handler) PromoteManifest(w http.ResponseWriter, r *http.Request) {
 			AnalyticsCollectURL:    apiBase + "/api/v1/projects/" + project.ID + "/analytics/collect",
 			AnalyticsVitalsEnabled: settings.VitalsEnabled,
 			AnalyticsSampleRate:    settings.SampleRate,
+			FlagsAPIBaseURL:        apiBase,
 		}
 	}
 	workerScript := GenerateEdgeRouterWorkerWithOptions(target, rules, nil, routerOpts)

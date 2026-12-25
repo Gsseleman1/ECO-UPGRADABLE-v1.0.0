@@ -20,6 +20,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/domain"
 	"github.com/eco-upgradable/control-plane/internal/domains"
 	"github.com/eco-upgradable/control-plane/internal/envvars"
+	"github.com/eco-upgradable/control-plane/internal/flags"
 	"github.com/eco-upgradable/control-plane/internal/gitint"
 	"github.com/eco-upgradable/control-plane/internal/httputil"
 	"github.com/eco-upgradable/control-plane/internal/identity"
@@ -697,6 +698,24 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/ai/vectors/collections/{collectionId}", guard.RequireProjectRole(domain.RoleDeveloper, aiH.DeleteCollection))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/ai/vectors/collections/{collectionId}/upsert", guard.RequireProjectRole(domain.RoleDeveloper, aiH.UpsertDocument))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/ai/vectors/collections/{collectionId}/search", guard.RequireProjectRole(domain.RoleViewer, aiH.SearchDocuments))
+
+	// Upgrade 23: Edge Feature Flags, A/B Experiments & Instant Kill Switches
+	flagsH := &flags.Handler{
+		Store: st,
+		Obs:   obs,
+		Salt:  cfg.JWTSecret,
+	}
+	mux.HandleFunc("OPTIONS /api/v1/flags/{projectId}/evaluate", flagsH.PublicPreflight)
+	mux.HandleFunc("POST /api/v1/flags/{projectId}/evaluate", flagsH.Evaluate)
+	mux.HandleFunc("GET /api/v1/flags/{projectId}/manifest.json", flagsH.ManifestJSON)
+	mux.HandleFunc("OPTIONS /api/v1/flags/{projectId}/convert", flagsH.PublicPreflight)
+	mux.HandleFunc("POST /api/v1/flags/{projectId}/convert", flagsH.Convert)
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/flags", guard.RequireProjectRole(domain.RoleViewer, flagsH.List))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/flags", guard.RequireProjectRole(domain.RoleDeveloper, flagsH.Create))
+	mux.HandleFunc("PATCH /api/v1/projects/{projectId}/flags/{flagId}", guard.RequireProjectRole(domain.RoleDeveloper, flagsH.Update))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/flags/{flagId}", guard.RequireProjectRole(domain.RoleDeveloper, flagsH.Delete))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/flags/{flagId}/kill-switch", guard.RequireProjectRole(domain.RoleDeveloper, flagsH.ToggleKillSwitch))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/flags/{flagId}/results", guard.RequireProjectRole(domain.RoleViewer, flagsH.GetResults))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)

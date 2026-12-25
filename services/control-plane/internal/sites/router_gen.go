@@ -35,6 +35,7 @@ type EdgeRouterOptions struct {
 	AnalyticsCollectURL    string
 	AnalyticsVitalsEnabled bool
 	AnalyticsSampleRate    float64
+	FlagsAPIBaseURL        string
 }
 
 // GenerateEdgeRouterWorker emits a self-contained ES-module Cloudflare Worker that serves
@@ -119,6 +120,11 @@ func GenerateEdgeRouterWorkerWithOptions(manifest domain.SiteAssetManifest, rule
 	rulesJSON, _ := json.Marshal(workerRules)
 	analyticsJSON, _ := json.Marshal(analyticsMeta)
 	beaconJSON, _ := json.Marshal(beaconJS)
+	flagsBase := strings.TrimRight(opts.FlagsAPIBaseURL, "/")
+	if flagsBase == "" {
+		flagsBase = "https://api.popdeploy.dev"
+	}
+	flagsBaseJSON, _ := json.Marshal(flagsBase)
 
 	script := fmt.Sprintf(`// PopDeploy Edge Asset CDN Router Worker (Manifest: %s)
 const MANIFEST = %s;
@@ -126,6 +132,7 @@ const ASSETS = %s;
 const RULES = %s;
 const ANALYTICS = %s;
 const BEACON_JS = %s;
+const FLAGS_API_BASE = %s;
 const BEACON_TAG = '<script defer src="/_popdeploy/beacon.js"></script>';
 
 function matchPattern(pattern, pathname) {
@@ -216,6 +223,20 @@ export default {
       return new Response(JSON.stringify({ ok: true, manifest: MANIFEST, analytics: ANALYTICS, paths: Object.keys(ASSETS) }), { status: 200, headers });
     }
 
+    if (pathname === "/_popdeploy/flags") {
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type" } });
+      }
+      const target = request.method === "POST"
+        ? FLAGS_API_BASE + "/api/v1/flags/" + MANIFEST.project_id + "/evaluate"
+        : FLAGS_API_BASE + "/api/v1/flags/" + MANIFEST.project_id + "/manifest.json";
+      const fwd = new Headers({ "Content-Type": "application/json" });
+      const cc = request.headers.get("CF-IPCountry");
+      if (cc) fwd.set("CF-IPCountry", cc);
+      const upstream = await fetch(target, { method: request.method === "POST" ? "POST" : "GET", headers: fwd, body: request.method === "POST" ? request.body : undefined });
+      return new Response(upstream.body, { status: upstream.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": request.method === "POST" ? "no-store" : "public, max-age=15" } });
+    }
+
     if (pathname === "/_popdeploy/beacon.js") {
       const headers = new Headers({
         "Content-Type": "application/javascript; charset=utf-8",
@@ -296,7 +317,7 @@ export default {
     return new Response("Not Found", { status: 404, headers: notFoundHeaders });
   }
 };
-`, manifest.ID, string(metaJSON), string(assetsJSON), string(rulesJSON), string(analyticsJSON), string(beaconJSON))
+`, manifest.ID, string(metaJSON), string(assetsJSON), string(rulesJSON), string(analyticsJSON), string(beaconJSON), string(flagsBaseJSON))
 
 	return []byte(script)
 }

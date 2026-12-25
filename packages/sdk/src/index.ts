@@ -1,5 +1,7 @@
 import { createAIClient, type PopDeployAIClient } from "./ai";
+import { createFlagsClient, type FlagsClient } from "./flags";
 export * from "./ai";
+export * from "./flags";
 
 // @popdeploy/sdk — Zero-dependency client for PopDeploy BaaS (Auth, Auto-REST & Realtime)
 
@@ -213,6 +215,7 @@ export class PopDeployClient {
   private accessToken: string | null = null;
 
   public readonly ai: PopDeployAIClient;
+  public readonly flags: FlagsClient;
 
   public readonly auth: {
     signUp: (params: { email: string; password: string; name?: string; metadata?: Record<string, unknown> }) => Promise<PopDeployResult<PopDeploySession>>;
@@ -250,6 +253,7 @@ export class PopDeployClient {
     };
 
     this.ai = createAIClient(this.baseUrl, this.projectId, this.apiKey, () => this.accessToken, this.fetchImpl);
+    this.flags = createFlagsClient(this.baseUrl, this.projectId, this.apiKey, this.fetchImpl);
   }
 
   from<T = Record<string, unknown>>(table: string): QueryBuilder<T> {

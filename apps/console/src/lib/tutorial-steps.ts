@@ -295,6 +295,14 @@ export const FIRST_FIVE_MINUTES: FirstFiveMinutesItem[] = [
     estimatedTime: "1 min",
   },
   {
+    id: "edge-feature-flags",
+    title: "Ship an Edge Feature Flag, A/B Test & Kill Switch",
+    description: "Create a 50/50 A/B experiment on /flags, test deterministic Edge evaluation + LCP lift, and verify the 1-click Instant Kill Switch.",
+    href: "/flags",
+    actionLabel: "Open Feature Flags",
+    estimatedTime: "1 min",
+  },
+  {
     id: "ai-gateway-pgvector",
     title: "Test AI Edge Gateway Semantic Cache & pgvector Studio",
     description: "Run a prompt twice on /ai to verify Cache MISS -> Cache HIT ($0.00) and search embedded documents in pgvector Studio.",

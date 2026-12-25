@@ -346,4 +346,14 @@ type Store interface {
 	DeleteAIVectorCollection(ctx context.Context, projectID, collectionID string) error
 	UpsertAIVectorDocument(ctx context.Context, doc domain.AIVectorDocument) (domain.AIVectorDocument, error)
 	ListAIVectorDocuments(ctx context.Context, projectID, collectionID string, limit int) ([]domain.AIVectorDocument, error)
+
+	// Upgrade 23: Edge Feature Flags, A/B Experiments & Instant Kill Switches
+	ListFeatureFlags(ctx context.Context, projectID string) ([]domain.FeatureFlag, error)
+	GetFeatureFlag(ctx context.Context, projectID, flagID string) (domain.FeatureFlag, error)
+	GetFeatureFlagByKey(ctx context.Context, projectID, key string) (domain.FeatureFlag, error)
+	CreateFeatureFlag(ctx context.Context, flag domain.FeatureFlag) (domain.FeatureFlag, error)
+	UpdateFeatureFlag(ctx context.Context, flag domain.FeatureFlag) (domain.FeatureFlag, error)
+	DeleteFeatureFlag(ctx context.Context, projectID, flagID string) error
+	InsertFeatureFlagEvent(ctx context.Context, ev domain.FeatureFlagEvent) error
+	ListFeatureFlagEvents(ctx context.Context, projectID, flagKey string, since time.Time, limit int) ([]domain.FeatureFlagEvent, error)
 }

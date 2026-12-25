@@ -136,6 +136,10 @@ type MemoryStore struct {
 	aiGatewayRequests   map[string][]domain.AIGatewayRequest
 	aiVectorCollections map[string]domain.AIVectorCollection
 	aiVectorDocuments   map[string][]domain.AIVectorDocument
+
+	// Upgrade 23: Edge Feature Flags, A/B Experiments & Instant Kill Switches
+	featureFlags      map[string]domain.FeatureFlag
+	featureFlagEvents []domain.FeatureFlagEvent
 }
 
 type memberEntry struct {
@@ -202,6 +206,7 @@ func NewMemoryStore() *MemoryStore {
 		aiGatewayRequests:     make(map[string][]domain.AIGatewayRequest),
 		aiVectorCollections:   make(map[string]domain.AIVectorCollection),
 		aiVectorDocuments:     make(map[string][]domain.AIVectorDocument),
+		featureFlags:          make(map[string]domain.FeatureFlag),
 	}
 	s.seedDemoData()
 	return s

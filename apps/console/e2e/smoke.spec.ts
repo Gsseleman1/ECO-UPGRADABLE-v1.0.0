@@ -319,9 +319,9 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
     await expect(page.getByTestId("guide-card-databases")).toBeHidden();
 
     await page.getByTestId("checklist-toggle-first-deploy").click();
-    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 10 completed (10%)");
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 11 completed (9%)");
     await page.reload();
-    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 10 completed (10%)");
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 11 completed (9%)");
   });
 
   test("19. /welcome displays Why PopDeploy Replaces Vercel + Supabase comparison table", async ({ page }) => {
@@ -1152,5 +1152,43 @@ test.describe("PopDeploy Upgrade 21: Full-Stack PR Preview Branches", () => {
     // 4. Verify /guide showcases AI Edge Gateway & pgvector Studio
     await page.goto("/guide");
     await expect(page.getByTestId("guide-ai-gateway-highlight")).toBeVisible({ timeout: 10_000 });
+  });
+});
+
+test.describe("PopDeploy Upgrade 23: Edge Feature Flags, A/B Experiments & Instant Kill Switches", () => {
+  test("40. /flags creates A/B experiment, evaluates variant, tracks conversion & LCP results, triggers Instant Kill Switch, and renders /guide showcase", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/flags");
+    await expect(page.getByTestId("flags-page")).toBeVisible({ timeout: 15_000 });
+
+    const flagKey = "exp_e2e_" + Math.floor(1000 + Math.random() * 8999);
+    await page.getByTestId("open-create-flag-btn").click();
+    await expect(page.getByTestId("create-flag-modal")).toBeVisible();
+    await page.getByTestId("create-flag-key-input").fill(flagKey);
+    await page.getByTestId("create-flag-name-input").fill("Checkout E2E Experiment");
+    await page.getByTestId("create-flag-type-select").selectOption("experiment");
+    await page.getByTestId("submit-create-flag-btn").click();
+    await expect(page.getByTestId("flag-card-" + flagKey)).toBeVisible({ timeout: 15_000 });
+
+    // Select the created flag and run live deterministic Edge evaluation + conversion
+    await page.getByTestId("flag-card-" + flagKey).click();
+    await page.getByTestId("eval-subject-input").fill("user_tz_e2e");
+    await page.getByTestId("eval-country-input").fill("TZ");
+    await page.getByTestId("run-flag-eval-btn").click();
+    await expect(page.getByTestId("flag-eval-result")).toContainText(/variant_b/i, { timeout: 10_000 });
+    await expect(page.getByTestId("flag-eval-result")).toContainText(/targeting_rule/i);
+
+    await page.getByTestId("track-flag-conversion-btn").click();
+    await expect(page.getByTestId("flag-ab-results-panel")).toContainText("variant_b", { timeout: 10_000 });
+
+    // Trigger 1-Click Instant Kill Switch and confirm Edge evaluation immediately falls back to control
+    await page.getByTestId("kill-switch-btn-" + flagKey).click();
+    await expect(page.getByTestId("kill-switch-badge-" + flagKey)).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId("run-flag-eval-btn").click();
+    await expect(page.getByTestId("flag-eval-result")).toContainText(/kill_switch/i, { timeout: 10_000 });
+
+    // Verify /guide showcase highlight
+    await page.goto("/guide");
+    await expect(page.getByTestId("guide-flags-highlight")).toBeVisible({ timeout: 15_000 });
   });
 });
