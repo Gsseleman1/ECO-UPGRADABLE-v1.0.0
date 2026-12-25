@@ -68,11 +68,16 @@ func (g *Guard) RequireScope(requiredScope string, next http.HandlerFunc) http.H
 func (g *Guard) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
-		if !strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
+		var rawToken string
+		if strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
+			rawToken = strings.TrimSpace(authHeader[7:])
+		} else if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/logs/stream") {
+			rawToken = strings.TrimSpace(r.URL.Query().Get("token"))
+		}
+		if rawToken == "" {
 			httputil.WriteError(w, r, http.StatusUnauthorized, "unauthorized", "missing or invalid Authorization bearer token", nil)
 			return
 		}
-		rawToken := strings.TrimSpace(authHeader[7:])
 		var userID string
 		var patScopes []string
 		var claimsIssuedAt int64

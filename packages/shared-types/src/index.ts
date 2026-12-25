@@ -1999,3 +1999,88 @@ export interface StarterTemplateDeployResponse {
   adapter_mode?: string;
   build_logs?: string[];
 }
+
+// Upgrade 14: Live Log Streaming (SSE) & Automatic Downtime / 5xx Alerts
+export interface LiveLogEvent {
+  id: string;
+  project_id: string;
+  timestamp: string;
+  level: "info" | "warn" | "error" | string;
+  source: string;
+  message: string;
+  status_code?: number;
+  duration_ms?: number;
+  method?: string;
+  path?: string;
+  request_id?: string;
+  fields?: Record<string, unknown>;
+}
+
+export interface UptimeMonitor {
+  id: string;
+  project_id: string;
+  name: string;
+  target_url: string;
+  check_interval_sec: number;
+  timeout_ms: number;
+  expected_status: number;
+  alert_email: string;
+  alert_webhook_url: string;
+  consecutive_failures_threshold: number;
+  consecutive_failures: number;
+  enabled: boolean;
+  last_status: "pending" | "up" | "down" | string;
+  last_http_status: number;
+  last_latency_ms: number;
+  last_error: string;
+  last_checked_at?: string | null;
+  last_alerted_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UptimeIncident {
+  id: string;
+  monitor_id: string;
+  project_id: string;
+  monitor_name?: string;
+  target_url?: string;
+  status: "open" | "resolved" | string;
+  reason: "5xx_error" | "unexpected_status" | "network_error" | "timeout" | string;
+  http_status: number;
+  error_message: string;
+  alert_delivered_email: boolean;
+  alert_delivered_webhook: boolean;
+  opened_at: string;
+  resolved_at?: string | null;
+}
+
+export interface UptimeMonitorCheckResult {
+  monitor_id: string;
+  healthy: boolean;
+  status: "up" | "down" | string;
+  http_status: number;
+  latency_ms: number;
+  reason?: string;
+  error?: string;
+  checked_at: string;
+}
+
+export interface UptimeMonitorsResponse {
+  monitors: UptimeMonitor[];
+  total: number;
+  project_id: string;
+}
+
+export interface UptimeMonitorCheckResponse {
+  monitor: UptimeMonitor;
+  check: UptimeMonitorCheckResult;
+  incident?: UptimeIncident | null;
+}
+
+export interface UptimeIncidentsResponse {
+  incidents: UptimeIncident[];
+  total: number;
+  open_count: number;
+  project_id: string;
+}

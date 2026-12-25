@@ -15,6 +15,7 @@ import (
 
 	"github.com/eco-upgradable/control-plane/internal/domain"
 	"github.com/eco-upgradable/control-plane/internal/httputil"
+	"github.com/eco-upgradable/control-plane/internal/observability"
 	"github.com/eco-upgradable/control-plane/internal/store"
 )
 
@@ -32,6 +33,7 @@ type Options struct {
 // Handler serves live Worker analytics, structured runtime logs, and live edge probes.
 type Handler struct {
 	Store       store.Store
+	Obs         *observability.Hub
 	Analytics   *CloudflareAnalyticsClient
 	ProbeClient *http.Client
 	Logger      *slog.Logger
@@ -324,6 +326,9 @@ func (h *Handler) ProbeWorker(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "internal_error", "could not record worker probe log", nil)
 		return
+	}
+	if h.Obs != nil && h.Obs.Broker != nil {
+		h.Obs.Broker.Publish(project.ID, observability.WorkerLogToLiveEvent(saved))
 	}
 	httputil.WriteJSON(w, http.StatusCreated, map[string]any{
 		"log":        saved,

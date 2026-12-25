@@ -20,6 +20,7 @@ import (
 type Hub struct {
 	Logs    *LogBuffer
 	Metrics *Metrics
+	Broker  *LogBroker
 
 	persistMu     sync.RWMutex
 	persistStore  store.Store
@@ -31,7 +32,7 @@ type Hub struct {
 }
 
 func NewHub() *Hub {
-	return &Hub{Logs: NewLogBuffer(DefaultLogCapacity), Metrics: NewMetrics()}
+	return &Hub{Logs: NewLogBuffer(DefaultLogCapacity), Metrics: NewMetrics(), Broker: NewLogBroker()}
 }
 
 // Log records a structured platform log entry. Safe on a nil hub.
@@ -55,6 +56,9 @@ func (h *Hub) Log(level, component, projectID, requestID, message string, fields
 		Fields:    fields,
 	})
 	h.enqueuePersist(e)
+	if projectID != "" && h.Broker != nil {
+		h.Broker.Publish(projectID, logEntryToLiveEvent(e))
+	}
 }
 
 // SetJob updates job metrics. Safe on a nil hub.
@@ -100,6 +104,16 @@ func (s *statusRecorder) Write(b []byte) (int, error) {
 	return s.ResponseWriter.Write(b)
 }
 
+func (s *statusRecorder) Flush() {
+	if f, ok := s.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (s *statusRecorder) Unwrap() http.ResponseWriter {
+	return s.ResponseWriter
+}
+
 // projectFromPath extracts {projectId} from /api/v1/projects/{projectId}/...
 func projectFromPath(path string) string {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
@@ -128,8 +142,8 @@ func (h *Hub) Middleware(next http.Handler) http.Handler {
 		} else if i := strings.IndexByte(route, ' '); i >= 0 {
 			route = route[i+1:]
 		}
-		if r.URL.Path == "/metrics" {
-			return // do not let scrapes pollute request metrics
+		if r.URL.Path == "/metrics" || strings.HasSuffix(r.URL.Path, "/logs/stream") {
+			return // do not let scrapes or SSE streams pollute request logs
 		}
 		h.Metrics.ObserveHTTP(r.Method, route, rec.status, dur)
 		if r.Method == http.MethodOptions {
@@ -158,6 +172,7 @@ type Handler struct {
 	Hub               *Hub
 	Store             store.Store
 	RetentionDefaults *RetentionDefaults
+	Monitors          *MonitorService
 }
 
 func parseFilter(r *http.Request) (LogFilter, error) {

@@ -13,6 +13,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/config"
 	"github.com/eco-upgradable/control-plane/internal/deployments"
 	"github.com/eco-upgradable/control-plane/internal/envvars"
+	"github.com/eco-upgradable/control-plane/internal/identity"
 	"github.com/eco-upgradable/control-plane/internal/jobs"
 	"github.com/eco-upgradable/control-plane/internal/observability"
 	"github.com/eco-upgradable/control-plane/internal/server"
@@ -111,9 +112,18 @@ func main() {
 		obs.StartRetentionPruner(workerCtx, st, time.Minute)
 	}
 
+	monSvc := &observability.MonitorService{
+		Store:                     st,
+		Hub:                       obs,
+		Mailer:                    identity.NewMailer(cfg.ResendAPIKey, cfg.EmailFrom, logger),
+		Logger:                    logger,
+		AllowPrivateNetworkProbes: cfg.AllowPrivateNetworkProbes,
+	}
+	monSvc.StartMonitorLoop(workerCtx, 30*time.Second)
+
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           server.New(cfg, st, logger, server.Deps{R2: r2, Jobs: manager, Cipher: cipher, Obs: obs, DeployAdapter: deployAdapter, CloudflareService: cfSvc}),
+		Handler:           server.New(cfg, st, logger, server.Deps{R2: r2, Jobs: manager, Cipher: cipher, Obs: obs, MonitorService: monSvc, DeployAdapter: deployAdapter, CloudflareService: cfSvc}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

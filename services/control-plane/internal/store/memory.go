@@ -97,6 +97,10 @@ type MemoryStore struct {
 
 	// Upgrade 13: One-Click Starter Template launches
 	templateLaunches []domain.TemplateLaunch
+
+	// Upgrade 14: Uptime monitors & incidents
+	uptimeMonitors  map[string]domain.UptimeMonitor
+	uptimeIncidents map[string]domain.UptimeIncident
 }
 
 type memberEntry struct {
@@ -142,6 +146,8 @@ func NewMemoryStore() *MemoryStore {
 		securityPolicies:     make(map[string]domain.OrgSecurityPolicy),
 		migrationRuns:        make(map[string]domain.MigrationRun),
 		sqlSavedQueries:      make(map[string]domain.SQLSavedQuery),
+		uptimeMonitors:       make(map[string]domain.UptimeMonitor),
+		uptimeIncidents:      make(map[string]domain.UptimeIncident),
 	}
 	s.seedDemoData()
 	return s

@@ -116,6 +116,12 @@ import type {
   WorkerMetricsResponse,
   WorkerRuntimeLog,
   WorkerRuntimeLogsResponse,
+  LiveLogEvent,
+  UptimeMonitor,
+  UptimeIncident,
+  UptimeMonitorsResponse,
+  UptimeMonitorCheckResponse,
+  UptimeIncidentsResponse,
   WorkerProbeResponse,
   AuthConfig,
   OAuthExchangeResponse,
@@ -978,6 +984,30 @@ const demoOrgPlanMap: Record<string, { plan_id: string; billing_email: string }>
   org_acme_01: { plan_id: "enterprise", billing_email: "billing@acmecloud.dev" },
 };
 const demoInvoices: Invoice[] = [];
+const demoUptimeMonitors: UptimeMonitor[] = [
+  {
+    id: "mon_demo_edge_01",
+    project_id: "prj_edge_01",
+    name: "Edge API Health",
+    target_url: "https://edge-commerce-api.popdeploy.workers.dev/healthz",
+    check_interval_sec: 60,
+    timeout_ms: 5000,
+    expected_status: 200,
+    alert_email: "ops@acmecloud.dev",
+    alert_webhook_url: "",
+    consecutive_failures_threshold: 2,
+    consecutive_failures: 0,
+    enabled: true,
+    last_status: "up",
+    last_http_status: 200,
+    last_latency_ms: 42,
+    last_error: "",
+    last_checked_at: "2026-12-25T09:30:00Z",
+    created_at: "2026-12-20T08:00:00Z",
+    updated_at: "2026-12-25T09:30:00Z",
+  },
+];
+const demoUptimeIncidents: UptimeIncident[] = [];
 const demoProjectRegionPolicy: Record<string, { primary_region: string; data_residency: DataResidency }> = {
   prj_edge_01: { primary_region: "global-edge", data_residency: "any" },
   prj_pay_02: { primary_region: "eu-west", data_residency: "eu" },
@@ -4884,6 +4914,203 @@ class EcoApiClient {
       method: "POST",
       body: JSON.stringify(input),
     }, 0);
+  }
+
+  // ---------------- Upgrade 14: Live Log Streaming (SSE) & Uptime/5xx Monitors ----------------
+
+  getLiveLogStreamUrl(
+    projectId: string,
+    opts?: { level?: string; source?: string; search?: string }
+  ): string {
+    const params = new URLSearchParams();
+    const tok = this.getToken();
+    if (tok) params.set("token", tok);
+    if (opts?.level && opts.level !== "all") params.set("level", opts.level);
+    if (opts?.source && opts.source !== "all") params.set("source", opts.source);
+    if (opts?.search) params.set("search", opts.search);
+    const qs = params.toString();
+    return API_BASE_URL + "/api/v1/projects/" + encodeURIComponent(projectId) + "/logs/stream" + (qs ? "?" + qs : "");
+  }
+
+  async listUptimeMonitors(projectId: string): Promise<UptimeMonitorsResponse> {
+    if (this.demoMode) {
+      const monitors = demoUptimeMonitors.filter((m) => m.project_id === projectId).map((m) => ({ ...m }));
+      return { monitors, total: monitors.length, project_id: projectId };
+    }
+    return this.request<UptimeMonitorsResponse>("/api/v1/projects/" + projectId + "/monitors");
+  }
+
+  async createUptimeMonitor(
+    projectId: string,
+    input: {
+      name: string;
+      target_url: string;
+      check_interval_sec?: number;
+      timeout_ms?: number;
+      expected_status?: number;
+      alert_email?: string;
+      alert_webhook_url?: string;
+      consecutive_failures_threshold?: number;
+      enabled?: boolean;
+    }
+  ): Promise<UptimeMonitor> {
+    if (this.demoMode) {
+      await sleep(120);
+      const now = stamp();
+      const created: UptimeMonitor = {
+        id: uid("mon"),
+        project_id: projectId,
+        name: input.name.trim(),
+        target_url: input.target_url.trim(),
+        check_interval_sec: Math.max(15, Math.min(3600, input.check_interval_sec || 60)),
+        timeout_ms: Math.max(1000, Math.min(15000, input.timeout_ms || 5000)),
+        expected_status: input.expected_status || 200,
+        alert_email: (input.alert_email || "").trim(),
+        alert_webhook_url: (input.alert_webhook_url || "").trim(),
+        consecutive_failures_threshold: Math.max(1, Math.min(10, input.consecutive_failures_threshold || 2)),
+        consecutive_failures: 0,
+        enabled: input.enabled ?? true,
+        last_status: "pending",
+        last_http_status: 0,
+        last_latency_ms: 0,
+        last_error: "",
+        created_at: now,
+        updated_at: now,
+      };
+      demoUptimeMonitors.unshift(created);
+      return { ...created };
+    }
+    return this.request<UptimeMonitor>("/api/v1/projects/" + projectId + "/monitors", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }, 0);
+  }
+
+  async updateUptimeMonitor(
+    projectId: string,
+    monitorId: string,
+    input: Partial<{
+      name: string;
+      target_url: string;
+      check_interval_sec: number;
+      timeout_ms: number;
+      expected_status: number;
+      alert_email: string;
+      alert_webhook_url: string;
+      consecutive_failures_threshold: number;
+      enabled: boolean;
+    }>
+  ): Promise<UptimeMonitor> {
+    if (this.demoMode) {
+      await sleep(80);
+      const idx = demoUptimeMonitors.findIndex((m) => m.id === monitorId && m.project_id === projectId);
+      if (idx < 0) throw new Error("Monitor not found");
+      const next: UptimeMonitor = { ...demoUptimeMonitors[idx], ...input, updated_at: stamp() };
+      demoUptimeMonitors[idx] = next;
+      return { ...next };
+    }
+    return this.request<UptimeMonitor>("/api/v1/projects/" + projectId + "/monitors/" + monitorId, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }, 0);
+  }
+
+  async deleteUptimeMonitor(projectId: string, monitorId: string): Promise<{ deleted: boolean; id: string }> {
+    if (this.demoMode) {
+      await sleep(80);
+      const idx = demoUptimeMonitors.findIndex((m) => m.id === monitorId && m.project_id === projectId);
+      if (idx >= 0) demoUptimeMonitors.splice(idx, 1);
+      for (let i = demoUptimeIncidents.length - 1; i >= 0; i--) {
+        if (demoUptimeIncidents[i].monitor_id === monitorId) demoUptimeIncidents.splice(i, 1);
+      }
+      return { deleted: true, id: monitorId };
+    }
+    return this.request<{ deleted: boolean; id: string }>("/api/v1/projects/" + projectId + "/monitors/" + monitorId, {
+      method: "DELETE",
+    }, 0);
+  }
+
+  async runUptimeMonitorCheck(projectId: string, monitorId: string): Promise<UptimeMonitorCheckResponse> {
+    if (this.demoMode) {
+      await sleep(140);
+      const idx = demoUptimeMonitors.findIndex((m) => m.id === monitorId && m.project_id === projectId);
+      if (idx < 0) throw new Error("Monitor not found");
+      const m = { ...demoUptimeMonitors[idx] };
+      const now = stamp();
+      const simulate5xx = /500|5xx|fail|down/i.test(m.target_url);
+      const latency = 28 + Math.floor(Math.random() * 45);
+      m.last_checked_at = now;
+      m.last_latency_ms = latency;
+      m.updated_at = now;
+      let incident: UptimeIncident | null = null;
+      if (simulate5xx) {
+        m.last_status = "down";
+        m.last_http_status = 500;
+        m.last_error = "endpoint returned HTTP 500 (5xx server error)";
+        m.consecutive_failures += 1;
+        if (m.consecutive_failures >= m.consecutive_failures_threshold) {
+          const existing = demoUptimeIncidents.find((i) => i.monitor_id === m.id && i.status === "open");
+          if (existing) {
+            incident = { ...existing };
+          } else {
+            incident = {
+              id: uid("inc"),
+              monitor_id: m.id,
+              project_id: projectId,
+              monitor_name: m.name,
+              target_url: m.target_url,
+              status: "open",
+              reason: "5xx_error",
+              http_status: 500,
+              error_message: m.last_error,
+              alert_delivered_email: Boolean(m.alert_email),
+              alert_delivered_webhook: Boolean(m.alert_webhook_url),
+              opened_at: now,
+            };
+            demoUptimeIncidents.unshift(incident);
+            m.last_alerted_at = now;
+          }
+        }
+      } else {
+        m.last_status = "up";
+        m.last_http_status = 200;
+        m.last_error = "";
+        m.consecutive_failures = 0;
+        const existing = demoUptimeIncidents.find((i) => i.monitor_id === m.id && i.status === "open");
+        if (existing) {
+          existing.status = "resolved";
+          existing.resolved_at = now;
+          incident = { ...existing };
+        }
+      }
+      demoUptimeMonitors[idx] = m;
+      return {
+        monitor: { ...m },
+        check: {
+          monitor_id: m.id,
+          healthy: !simulate5xx,
+          status: m.last_status,
+          http_status: m.last_http_status,
+          latency_ms: latency,
+          reason: simulate5xx ? "5xx_error" : undefined,
+          error: simulate5xx ? m.last_error : undefined,
+          checked_at: now,
+        },
+        incident,
+      };
+    }
+    return this.request<UptimeMonitorCheckResponse>("/api/v1/projects/" + projectId + "/monitors/" + monitorId + "/check", {
+      method: "POST",
+    }, 0);
+  }
+
+  async listUptimeIncidents(projectId: string): Promise<UptimeIncidentsResponse> {
+    if (this.demoMode) {
+      const incidents = demoUptimeIncidents.filter((i) => i.project_id === projectId).map((i) => ({ ...i }));
+      const openCount = incidents.filter((i) => i.status === "open").length;
+      return { incidents, total: incidents.length, open_count: openCount, project_id: projectId };
+    }
+    return this.request<UptimeIncidentsResponse>("/api/v1/projects/" + projectId + "/monitors/incidents");
   }
 }
 

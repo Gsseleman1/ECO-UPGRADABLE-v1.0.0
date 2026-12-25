@@ -46,8 +46,9 @@ type Deps struct {
 	R2   storage.R2Client
 	Jobs *jobs.Manager
 	// Batch 4 (optional; created if nil)
-	Obs      *observability.Hub
-	Webhooks *webhooks.Dispatcher
+	Obs            *observability.Hub
+	MonitorService *observability.MonitorService
+	Webhooks       *webhooks.Dispatcher
 	// Batch 5 (optional; built from cfg.EncryptionKey if nil)
 	Cipher envvars.Cipher
 	// Batch 6 (optional)
@@ -320,9 +321,20 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/webhook-deliveries", guard.RequireProjectRole(domain.RoleViewer, whH.ProjectDeliveries))
 
 	// Observability (Batch 4 + Phase 2 Batch 4 + Production Batch 2 retention policies)
+	monSvc := deps.MonitorService
+	if monSvc == nil {
+		monSvc = &observability.MonitorService{
+			Store:                     st,
+			Hub:                       obs,
+			Mailer:                    mailer,
+			Logger:                    logger,
+			AllowPrivateNetworkProbes: cfg.AllowPrivateNetworkProbes,
+		}
+	}
 	obsH := &observability.Handler{
-		Hub:   obs,
-		Store: st,
+		Hub:      obs,
+		Store:    st,
+		Monitors: monSvc,
 		RetentionDefaults: &observability.RetentionDefaults{
 			LogRetentionDays:     cfg.LogRetentionDays,
 			MetricRetentionDays:  cfg.MetricRetentionDays,
@@ -331,6 +343,13 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 		},
 	}
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/logs", guard.RequireProjectRole(domain.RoleViewer, obsH.ProjectLogs))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/logs/stream", guard.RequireProjectRole(domain.RoleViewer, obsH.StreamProjectLogs))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/monitors", guard.RequireProjectRole(domain.RoleViewer, obsH.ListMonitors))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/monitors", guard.RequireProjectRole(domain.RoleDeveloper, obsH.CreateMonitor))
+	mux.HandleFunc("PATCH /api/v1/projects/{projectId}/monitors/{monitorId}", guard.RequireProjectRole(domain.RoleDeveloper, obsH.UpdateMonitor))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/monitors/{monitorId}", guard.RequireProjectRole(domain.RoleDeveloper, obsH.DeleteMonitor))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/monitors/{monitorId}/check", guard.RequireProjectRole(domain.RoleDeveloper, obsH.RunMonitorCheck))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/monitors/incidents", guard.RequireProjectRole(domain.RoleViewer, obsH.ListMonitorIncidents))
 	mux.HandleFunc("GET /api/v1/observability/logs", guard.RequireAuth(obsH.GlobalLogs))
 	mux.HandleFunc("GET /api/v1/observability/logs/history", guard.RequireAnyOrgRole(domain.RoleViewer, obsH.LogsHistory))
 	mux.HandleFunc("POST /api/v1/observability/logs/prune", guard.RequireAnyOrgRole(domain.RoleAdmin, obsH.PruneLogs))
@@ -470,6 +489,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 			AllowPrivateNetworkProbes: cfg.AllowPrivateNetworkProbes,
 		}, logger)
 	}
+	workersH.Obs = obs
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/workers/metrics", guard.RequireProjectRole(domain.RoleViewer, workersH.GetMetrics))
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/workers/logs", guard.RequireProjectRole(domain.RoleViewer, workersH.ListLogs))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/workers/logs/probe", guard.RequireProjectRole(domain.RoleDeveloper, workersH.ProbeWorker))

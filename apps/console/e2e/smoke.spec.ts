@@ -732,4 +732,42 @@ test.describe("Upgrade 13: One-Click Starter Templates", () => {
     await page.goto("/deployments");
     await expect(page.getByRole("heading", { name: /Deployments/i }).first()).toBeVisible();
   });
+
+  test("30. Upgrade 14: Live Log Stream (SSE) & Uptime / 5xx Alerts on /observability", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/observability");
+
+    // Live Log Stream panel renders & connects
+    await expect(page.getByTestId("live-log-stream-panel")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("live-stream-badge")).toContainText(/LIVE/i, { timeout: 15_000 });
+
+    // Emit a live probe log and verify it appears in the real-time terminal
+    await page.getByTestId("emit-test-log-btn").click();
+    await expect(page.getByTestId("live-log-stream-terminal")).toContainText("/live-stream-probe", { timeout: 15_000 });
+
+    // Pause / Resume toggle works cleanly
+    await page.getByTestId("live-stream-pause-btn").click();
+    await expect(page.getByTestId("live-stream-badge")).toContainText(/PAUSED/i);
+    await page.getByTestId("live-stream-pause-btn").click();
+    await expect(page.getByTestId("live-stream-badge")).toContainText(/LIVE/i);
+
+    // Uptime & 5xx Monitors card: create a monitor, run check, and verify status & incidents timeline
+    await expect(page.getByTestId("uptime-monitors-card")).toBeVisible();
+    const monName = "E2E 5xx Guard " + Date.now().toString().slice(-6);
+    await page.getByTestId("monitor-name-input").fill(monName);
+    await page.getByTestId("monitor-url-input").fill("https://popdeploy.dev/healthz-500");
+    await page.getByTestId("monitor-threshold-input").fill("1");
+    await page.getByTestId("monitor-email-input").fill("alerts@popdeploy.dev");
+    await page.getByTestId("create-monitor-submit").click();
+
+    const monRow = page.getByTestId("uptime-monitor-row").filter({ hasText: monName }).first();
+    await expect(monRow).toBeVisible({ timeout: 15_000 });
+
+    await monRow.getByTestId("run-monitor-check-btn").click();
+    await expect(monRow.getByText(/^(up|down)$/i).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("uptime-incidents-timeline")).toBeVisible();
+    if (await monRow.getByText(/^down$/i).isVisible().catch(() => false)) {
+      await expect(page.getByTestId("uptime-incident-row").filter({ hasText: monName }).first()).toBeVisible({ timeout: 10_000 });
+    }
+  });
 });

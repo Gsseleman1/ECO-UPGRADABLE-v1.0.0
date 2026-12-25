@@ -249,4 +249,16 @@ type Store interface {
 	// Upgrade 13: One-Click Starter Templates
 	ListTemplateLaunches(ctx context.Context, orgID string, limit int) ([]domain.TemplateLaunch, error)
 	InsertTemplateLaunch(ctx context.Context, launch domain.TemplateLaunch) (domain.TemplateLaunch, error)
+
+	// Upgrade 14: Uptime & 5xx monitors + incidents
+	ListUptimeMonitors(ctx context.Context, projectID string) ([]domain.UptimeMonitor, error)
+	ListEnabledUptimeMonitors(ctx context.Context) ([]domain.UptimeMonitor, error)
+	GetUptimeMonitor(ctx context.Context, projectID, monitorID string) (domain.UptimeMonitor, error)
+	CreateUptimeMonitor(ctx context.Context, m domain.UptimeMonitor) (domain.UptimeMonitor, error)
+	UpdateUptimeMonitor(ctx context.Context, m domain.UptimeMonitor) (domain.UptimeMonitor, error)
+	DeleteUptimeMonitor(ctx context.Context, projectID, monitorID string) error
+	ListUptimeIncidents(ctx context.Context, projectID string, limit int) ([]domain.UptimeIncident, error)
+	GetOpenUptimeIncident(ctx context.Context, monitorID string) (domain.UptimeIncident, bool, error)
+	CreateUptimeIncident(ctx context.Context, inc domain.UptimeIncident) (domain.UptimeIncident, error)
+	UpdateUptimeIncident(ctx context.Context, inc domain.UptimeIncident) (domain.UptimeIncident, error)
 }

@@ -866,3 +866,43 @@ type TemplateLaunch struct {
 	ProjectName string `json:"project_name,omitempty"`
 	ProjectSlug string `json:"project_slug,omitempty"`
 }
+
+// Upgrade 14: Live Log Streaming (SSE) & Automatic Downtime / 5xx Alerts
+type UptimeMonitor struct {
+	ID                           string     `json:"id"`
+	ProjectID                    string     `json:"project_id"`
+	Name                         string     `json:"name"`
+	TargetURL                    string     `json:"target_url"`
+	CheckIntervalSec             int        `json:"check_interval_sec"`
+	TimeoutMs                    int        `json:"timeout_ms"`
+	ExpectedStatus               int        `json:"expected_status"`
+	AlertEmail                   string     `json:"alert_email"`
+	AlertWebhookURL              string     `json:"alert_webhook_url"`
+	ConsecutiveFailuresThreshold int        `json:"consecutive_failures_threshold"`
+	ConsecutiveFailures          int        `json:"consecutive_failures"`
+	Enabled                      bool       `json:"enabled"`
+	LastStatus                   string     `json:"last_status"` // pending | up | down
+	LastHTTPStatus               int        `json:"last_http_status"`
+	LastLatencyMs                int        `json:"last_latency_ms"`
+	LastError                    string     `json:"last_error"`
+	LastCheckedAt                *time.Time `json:"last_checked_at,omitempty"`
+	LastAlertedAt                *time.Time `json:"last_alerted_at,omitempty"`
+	CreatedAt                    time.Time  `json:"created_at"`
+	UpdatedAt                    time.Time  `json:"updated_at"`
+}
+
+type UptimeIncident struct {
+	ID                    string     `json:"id"`
+	MonitorID             string     `json:"monitor_id"`
+	ProjectID             string     `json:"project_id"`
+	MonitorName           string     `json:"monitor_name,omitempty"`
+	TargetURL             string     `json:"target_url,omitempty"`
+	Status                string     `json:"status"` // open | resolved
+	Reason                string     `json:"reason"` // 5xx_error | unexpected_status | network_error | timeout
+	HTTPStatus            int        `json:"http_status"`
+	ErrorMessage          string     `json:"error_message"`
+	AlertDeliveredEmail   bool       `json:"alert_delivered_email"`
+	AlertDeliveredWebhook bool       `json:"alert_delivered_webhook"`
+	OpenedAt              time.Time  `json:"opened_at"`
+	ResolvedAt            *time.Time `json:"resolved_at,omitempty"`
+}

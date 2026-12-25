@@ -139,6 +139,16 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
+func (w *statusWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 // Middleware records a usage event after a successful (2xx) metered request.
 // Recording happens after the response is written, so it never blocks the client path materially.
 func (r *Recorder) Middleware(st store.Store) func(http.Handler) http.Handler {
