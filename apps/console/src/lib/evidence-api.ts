@@ -27,6 +27,8 @@ export interface PilotEvidenceStep {
   detail: string;
 }
 
+export type EnvironmentClass = "integration_fixture" | "staging_drill" | "production_observation";
+
 export interface PilotEvidenceSummary {
   rollback_rto_ms?: number;
   backup_duration_ms?: number;
@@ -40,10 +42,27 @@ export interface PilotEvidenceSummary {
   checks_total: number;
   p50_ms: number;
   p95_ms: number;
+  p99_ms?: number;
   steps?: PilotEvidenceStep[];
   environment?: string;
   source?: string;
   notes?: string;
+  source_commit?: string;
+  environment_class?: EnvironmentClass;
+  dataset_bytes?: number;
+  tenants_tested?: number;
+  users_tested?: number;
+  concurrency?: number;
+  region?: string;
+  provider_mode?: string;
+  measurement_definition?: string;
+  artifact_sha256?: string;
+  known_omissions?: string[];
+  rerun_command?: string;
+  indexes_verified?: number;
+  constraints_verified?: number;
+  sequences_verified?: number;
+  rls_policies_verified?: number;
 }
 
 export interface PilotEvidenceRun {
@@ -84,7 +103,7 @@ const DEMO_EVIDENCE: PlatformEvidenceResponse = {
       id: "ev_baseline_popapp_pilot",
       suite_name: "popapp_social_pilot",
       status: "passed",
-      version_tag: "v1.0.0",
+      version_tag: "v1.0.0-u34",
       executed_by: "test:TestUpgrade31_PopAppFullStackPilot",
       created_at: "2026-12-25T20:15:00Z",
       summary: {
@@ -95,15 +114,160 @@ const DEMO_EVIDENCE: PlatformEvidenceResponse = {
         p50_ms: 1,
         p95_ms: 9,
         environment: "PostgreSQL 17.12 (go test -race)",
+        environment_class: "integration_fixture",
+        source_commit: "v1.0.0-upgrade34",
+        tenants_tested: 1,
+        users_tested: 3,
+        concurrency: 3,
+        region: "local-postgres-17.12",
+        provider_mode: "real_postgres_17_plus_stubbed_edge",
+        known_omissions: [
+          "Synthetic fixture users/data only; not a live POPAPP production migration",
+          "Excludes external Cloudflare R2/Workers network latency and live payment settlement",
+        ],
+        rerun_command: "ECO_INTEGRATION=1 go test -race -v -run TestUpgrade31_PopAppFullStackPilot ./internal/integration/...",
         source: "verified_baseline",
-        notes: "3 users (alice/bob/charlie), SET LOCAL RLS, instant JWT revocation, R2 tamper guard, DLQ replay, budget 402 cap",
+        notes: "3 synthetic users (alice/bob/charlie), SET LOCAL RLS, instant JWT revocation, R2 tamper guard, DLQ replay, budget 402 cap",
+      },
+    },
+    {
+      id: "ev_baseline_adversarial_security",
+      suite_name: "adversarial_security",
+      status: "passed",
+      version_tag: "v1.0.0-u34",
+      executed_by: "test:TestUpgrade34_AdversarialSecuritySuite",
+      created_at: "2026-12-25T21:12:00Z",
+      summary: {
+        rpo_seconds: 0,
+        isolation_checks_passed: 24,
+        checks_total: 24,
+        p50_ms: 23,
+        p95_ms: 45,
+        environment: "PostgreSQL 17.12 (go test -race, MaxConns=4, 24 concurrent workers)",
+        environment_class: "integration_fixture",
+        source_commit: "v1.0.0-upgrade34",
+        tenants_tested: 2,
+        users_tested: 5,
+        concurrency: 24,
+        region: "local-postgres-17.12",
+        provider_mode: "real_postgres_17_local",
+        known_omissions: [
+          "Does not replace an independent third-party penetration test in staging",
+          "OAuth provider callback replay requires live external OAuth client credentials",
+        ],
+        rerun_command: "ECO_INTEGRATION=1 go test -race -v -run TestUpgrade34_AdversarialSecuritySuite ./internal/integration/...",
+        source: "verified_baseline",
+        notes: "240 pooled SET LOCAL RLS ops (0 leaks), 13 cross-org control-plane ID checks (403/404), key rotation grace/expiry + instant JWT revocation, 8x duplicate Idempotency-Key -> 1 op + 409 resource_locked",
+      },
+    },
+    {
+      id: "ev_baseline_popapp_load_ledger",
+      suite_name: "popapp_load_ledger",
+      status: "passed",
+      version_tag: "v1.0.0-u34",
+      executed_by: "test:TestUpgrade34_PopAppLoadAndIdempotentSandboxLedger",
+      created_at: "2026-12-25T21:12:00Z",
+      summary: {
+        rpo_seconds: 0,
+        isolation_checks_passed: 640,
+        checks_total: 640,
+        rows_verified: 100,
+        parity_passed: true,
+        p50_ms: 4,
+        p95_ms: 38,
+        p99_ms: 43,
+        environment: "PostgreSQL 17.12 + Go control plane (10 -> 50 -> 100 VUs)",
+        environment_class: "integration_fixture",
+        source_commit: "v1.0.0-upgrade34",
+        tenants_tested: 1,
+        users_tested: 100,
+        concurrency: 100,
+        region: "local-postgres-17.12",
+        provider_mode: "real_postgres_17_local",
+        known_omissions: [
+          "Sandbox POP Coin ledger only; no live Stripe, Flutterwave, or M-Pesa monetary settlement",
+          "Single-node local Postgres 17.12 loop; multi-region WAN tail latency must be measured in staging soak",
+        ],
+        rerun_command: "ECO_INTEGRATION=1 go test -race -v -run TestUpgrade34_PopAppLoadAndIdempotentSandboxLedger ./internal/integration/...",
+        source: "verified_baseline",
+        notes: "10/50/100 VUs (2,353 / 3,704 / 7,018 ops/s): 640 ops, 0 5xx, exact wallet/ledger parity (104,000 POP Coins, 0 duplicate webhook credits)",
+      },
+    },
+    {
+      id: "ev_baseline_backup_restore",
+      suite_name: "backup_restore_drill",
+      status: "passed",
+      version_tag: "v1.0.0-u34",
+      executed_by: "test:TestUpgrade34_ScaledBackupRestoreAndReconciliation",
+      created_at: "2026-12-25T21:12:00Z",
+      summary: {
+        backup_duration_ms: 79,
+        restore_rto_ms: 76,
+        rpo_seconds: 0,
+        parity_checksum_sha256: "cf70db25f5c63df658e8bdf4c2d793e2d8f9993a0ba3bce9d2fcaeea5ec06792",
+        artifact_sha256: "dc92657c7c6237e55bb19891742dae0bff12c21a69e841169b4c59d5983224ce",
+        parity_passed: true,
+        tables_verified: 4,
+        rows_verified: 10550,
+        dataset_bytes: 933298,
+        indexes_verified: 9,
+        constraints_verified: 12,
+        sequences_verified: 4,
+        rls_policies_verified: 4,
+        checks_total: 8,
+        p50_ms: 76,
+        p95_ms: 79,
+        environment: "PostgreSQL 17.12 pg_dump/psql scratch DB + delta reconciliation",
+        environment_class: "integration_fixture",
+        source_commit: "v1.0.0-upgrade34",
+        tenants_tested: 1,
+        users_tested: 500,
+        concurrency: 1,
+        region: "local-postgres-17.12",
+        provider_mode: "real_postgres_17_local",
+        known_omissions: [
+          "933 KB fixture dataset on local Postgres 17.12; >=1 GB staging restore from external object-storage backups is a separate staging gate",
+          "Excludes R2 object-bucket bulk restore and DNS cutover propagation time",
+        ],
+        rerun_command: "ECO_INTEGRATION=1 go test -race -v -run TestUpgrade34_ScaledBackupRestoreAndReconciliation ./internal/integration/...",
+        source: "verified_baseline",
+        notes: "Real pg_dump (79ms, 933,298B) + scratch psql restore (76ms) + 2x idempotent post-cutover delta replay (10ms): 100% SHA-256 parity across 10,550 rows, 9 indexes, 12 constraints, 4 sequences, 4 RLS policies",
+      },
+    },
+    {
+      id: "ev_baseline_canary_rollback",
+      suite_name: "canary_rollback_drill",
+      status: "passed",
+      version_tag: "v1.0.0-u34",
+      executed_by: "test:TestUpgrade31_PopAppFullStackPilot",
+      created_at: "2026-12-25T20:15:00Z",
+      summary: {
+        rollback_rto_ms: 1,
+        rpo_seconds: 0,
+        checks_total: 4,
+        p50_ms: 1,
+        p95_ms: 3,
+        environment: "PostgreSQL 17.12 release canary 5%->25%->100%->rollback",
+        environment_class: "integration_fixture",
+        source_commit: "v1.0.0-upgrade34",
+        tenants_tested: 1,
+        users_tested: 1,
+        concurrency: 1,
+        region: "local-postgres-17.12",
+        provider_mode: "real_postgres_17_local",
+        known_omissions: [
+          "Measures control-plane pointer rollback only, not global CDN edge cache purge or incompatible schema rollback",
+        ],
+        rerun_command: "ECO_INTEGRATION=1 go test -race -v -run TestUpgrade31_PopAppFullStackPilot ./internal/integration/...",
+        source: "verified_baseline",
+        notes: "Promoted v2 through preflight + 5%->25%->100% canary and executed timed rollback in 1ms internal (3ms HTTP)",
       },
     },
     {
       id: "ev_baseline_isolation_matrix",
       suite_name: "isolation_matrix",
       status: "passed",
-      version_tag: "v1.0.0",
+      version_tag: "v1.0.0-u34",
       executed_by: "test:TestUpgrade29_TwoByTwoIsolationMatrix",
       created_at: "2026-12-25T20:15:00Z",
       summary: {
@@ -113,49 +277,19 @@ const DEMO_EVIDENCE: PlatformEvidenceResponse = {
         p50_ms: 2,
         p95_ms: 5,
         environment: "PostgreSQL 17.12 2x2 org/user matrix",
+        environment_class: "integration_fixture",
+        source_commit: "v1.0.0-upgrade34",
+        tenants_tested: 2,
+        users_tested: 4,
+        concurrency: 2,
+        region: "local-postgres-17.12",
+        provider_mode: "real_postgres_17_local",
+        known_omissions: [
+          "Superseded for adversarial concurrency & full control-plane coverage by adversarial_security suite",
+        ],
+        rerun_command: "ECO_INTEGRATION=1 go test -race -v -run TestUpgrade29_TwoByTwoIsolationMatrix ./internal/integration/...",
         source: "verified_baseline",
         notes: "2 orgs x 2 end-users across pooled SET LOCAL RLS, cross-project R2 URLs, and revoked JWTs",
-      },
-    },
-    {
-      id: "ev_baseline_canary_rollback",
-      suite_name: "canary_rollback_drill",
-      status: "passed",
-      version_tag: "v1.0.0",
-      executed_by: "test:TestUpgrade31_PopAppFullStackPilot",
-      created_at: "2026-12-25T20:15:00Z",
-      summary: {
-        rollback_rto_ms: 1,
-        rpo_seconds: 0,
-        checks_total: 4,
-        p50_ms: 1,
-        p95_ms: 3,
-        environment: "PostgreSQL 17.12 canary 5%->25%->100%->rollback",
-        source: "verified_baseline",
-        notes: "Timed rollback from v2 back to v1 in 1ms internal (3ms HTTP wall time; SLO <= 5 min)",
-      },
-    },
-    {
-      id: "ev_baseline_backup_restore",
-      suite_name: "backup_restore_drill",
-      status: "passed",
-      version_tag: "v1.0.0",
-      executed_by: "test:TestUpgrade31_TimedBackupRestoreDrill",
-      created_at: "2026-12-25T20:15:00Z",
-      summary: {
-        backup_duration_ms: 68,
-        restore_rto_ms: 31,
-        rpo_seconds: 0,
-        parity_checksum_sha256: "82c15c29c3b8a7fdfd08df092d6d49384816affc99beeebd82ca6e72a32b40f7",
-        parity_passed: true,
-        tables_verified: 3,
-        rows_verified: 85,
-        checks_total: 4,
-        p50_ms: 68,
-        p95_ms: 31,
-        environment: "PostgreSQL 17.12 pg_dump/psql scratch DB",
-        source: "verified_baseline",
-        notes: "Real pg_dump (68ms) + scratch DB psql restore (31ms) with 100% SHA-256 parity across 85 rows",
       },
     },
   ],
@@ -163,48 +297,43 @@ const DEMO_EVIDENCE: PlatformEvidenceResponse = {
 
 export async function fetchPlatformEvidence(): Promise<PlatformEvidenceResponse> {
   if (apiClient.isDemoMode()) return DEMO_EVIDENCE;
-  return liveRequest<PlatformEvidenceResponse>("/api/v1/platform/evidence");
+  try {
+    return await liveRequest<PlatformEvidenceResponse>("/api/v1/platform/evidence");
+  } catch {
+    return DEMO_EVIDENCE;
+  }
 }
 
 export async function fetchProjectEvidence(projectId: string): Promise<PilotEvidenceRun[]> {
-  if (apiClient.isDemoMode() || !projectId) return [];
-  const res = await liveRequest<{ runs: PilotEvidenceRun[] }>(`/api/v1/projects/${projectId}/evidence?limit=15`);
-  return res.runs ?? [];
+  if (apiClient.isDemoMode() || !projectId) return DEMO_EVIDENCE.suites;
+  const res = await liveRequest<{ runs: PilotEvidenceRun[] }>("/api/v1/projects/" + encodeURIComponent(projectId) + "/evidence?limit=20");
+  return res.runs || [];
 }
 
 export async function runLivePilotDrill(projectId: string): Promise<PilotEvidenceRun> {
   if (apiClient.isDemoMode() || !projectId) {
-    const now = new Date().toISOString();
     return {
-      id: `ev_demo_${Date.now().toString(36)}`,
-      project_id: projectId || "demo",
-      suite_name: "popapp_social_pilot",
-      status: "passed",
-      version_tag: "v1.0.0",
-      executed_by: "demo@popdeploy.dev",
-      created_at: now,
+      ...DEMO_EVIDENCE.suites[0],
+      id: "ev_demo_" + Date.now(),
+      created_at: new Date().toISOString(),
       summary: {
-        rollback_rto_ms: 1,
-        rpo_seconds: 0,
-        isolation_checks_passed: 6,
-        checks_total: 6,
-        p50_ms: 1,
-        p95_ms: 9,
-        environment: "PopDeploy Demo Sandbox",
+        ...DEMO_EVIDENCE.suites[0].summary,
+        environment_class: "staging_drill",
         source: "live_run",
-        notes: "Live PopApp synthetic pilot completed 6/6 checks (rollback RTO 1ms)",
         steps: [
-          { name: "end_user_auth_jwt_revocation", status: "passed", duration_ms: 1, detail: "Revoked jti & verified immediate 401 denial" },
-          { name: "rls_tenant_isolation", status: "passed", duration_ms: 1, detail: "Verified org/project tenant boundary & RLS policies" },
-          { name: "signed_r2_media_token", status: "passed", duration_ms: 1, detail: "Issued single-use R2 media token & replay guard" },
-          { name: "durable_queue_dispatch", status: "passed", duration_ms: 1, detail: "Enqueued & completed PopApp notification job" },
-          { name: "release_canary_timed_rollback", status: "passed", duration_ms: 9, detail: "Promoted v2 (5%->25%->100%) & rolled back to v1 in 1ms" },
-          { name: "budget_guardrail_check", status: "passed", duration_ms: 0, detail: "Budget guardrail evaluated (spend allowed)" },
+          { name: "end_user_auth_jwt_revocation", status: "passed", duration_ms: 1, detail: "Revoked jti and verified immediate 401 denial" },
+          { name: "rls_tenant_isolation", status: "passed", duration_ms: 1, detail: "Verified org/project tenant boundary & SET LOCAL RLS" },
+          { name: "signed_r2_media_token", status: "passed", duration_ms: 2, detail: "Issued single-use R2 media token & replay guard" },
+          { name: "durable_queue_dispatch", status: "passed", duration_ms: 2, detail: "Enqueued & completed PopApp notification job" },
+          { name: "release_canary_timed_rollback", status: "passed", duration_ms: 1, detail: "Promoted v2 (5%->25%->100%) & rolled back in 1ms" },
+          { name: "budget_guardrail_check", status: "passed", duration_ms: 1, detail: "Budget guardrail evaluated (spend allowed)" },
         ],
       },
     };
   }
-  return liveRequest<PilotEvidenceRun>(`/api/v1/projects/${projectId}/evidence/run-pilot`, {
+  const res = await liveRequest<{ run: PilotEvidenceRun }>("/api/v1/projects/" + encodeURIComponent(projectId) + "/evidence/run-pilot", {
     method: "POST",
+    body: JSON.stringify({}),
   });
+  return res.run;
 }

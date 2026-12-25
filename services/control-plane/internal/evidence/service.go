@@ -78,18 +78,32 @@ func (s *Service) PlatformEvidence(ctx context.Context) (PlatformEvidenceRespons
 	baselines := VerifiedBaselineRuns()
 	order := []string{
 		domain.SuitePopAppSocialPilot,
-		domain.SuiteIsolationMatrix,
-		domain.SuiteCanaryRollbackDrill,
+		domain.SuiteAdversarialSecurity,
+		domain.SuitePopAppLoadLedger,
 		domain.SuiteBackupRestoreDrill,
+		domain.SuiteCanaryRollbackDrill,
+		domain.SuiteIsolationMatrix,
 	}
 	suites := make([]domain.PilotEvidenceRun, 0, len(order))
 	for _, name := range order {
+		base, hasBase := baselines[name]
 		if run, ok := latest[name]; ok {
 			if run.Summary.Source == "" {
 				run.Summary.Source = "live_run"
 			}
+			if hasBase {
+				if run.Summary.EnvironmentClass == "" {
+					run.Summary.EnvironmentClass = base.Summary.EnvironmentClass
+				}
+				if len(run.Summary.KnownOmissions) == 0 {
+					run.Summary.KnownOmissions = base.Summary.KnownOmissions
+				}
+				if run.Summary.RerunCommand == "" {
+					run.Summary.RerunCommand = base.Summary.RerunCommand
+				}
+			}
 			suites = append(suites, run)
-		} else if base, ok := baselines[name]; ok {
+		} else if hasBase {
 			suites = append(suites, base)
 		}
 	}
@@ -354,13 +368,17 @@ func (s *Service) RunLivePilot(ctx context.Context, orgID, projectID, executedBy
 		ExecutedBy: executedBy,
 		CreatedAt:  time.Now().UTC(),
 		Summary: domain.PilotEvidenceSummary{
-			RollbackRTOMs: rollbackRTOMs,
-			ChecksTotal:   4,
-			P50Ms:         percentile(durations, 0.50),
-			P95Ms:         percentile(durations, 0.95),
-			Environment:   "PopDeploy live control plane",
-			Source:        "live_run",
-			Notes:         fmt.Sprintf("Canary 5%% -> 25%% -> 100%% -> timed rollback in %dms", rollbackRTOMs),
+			RollbackRTOMs:         rollbackRTOMs,
+			ChecksTotal:           4,
+			P50Ms:                 percentile(durations, 0.50),
+			P95Ms:                 percentile(durations, 0.95),
+			Environment:           "PopDeploy live control plane",
+			EnvironmentClass:      "staging_drill",
+			ProviderMode:          "real_postgres_17_plus_control_plane",
+			MeasurementDefinition: "Control-plane release manifest pointer rollback duration from HTTP request to restored active release",
+			KnownOmissions:        []string{"Does not include external CDN edge cache purge propagation or incompatible schema rollback"},
+			Source:                "live_run",
+			Notes:                 fmt.Sprintf("Canary 5%% -> 25%% -> 100%% -> timed rollback in %dms", rollbackRTOMs),
 		},
 	})
 
@@ -381,6 +399,10 @@ func (s *Service) RunLivePilot(ctx context.Context, orgID, projectID, executedBy
 			P95Ms:                 percentile(durations, 0.95),
 			Steps:                 steps,
 			Environment:           "PopDeploy live control plane",
+			EnvironmentClass:      "staging_drill",
+			ProviderMode:          "real_postgres_17_plus_control_plane",
+			MeasurementDefinition: "Timed 6-step in-process control-plane pilot drill (JWT revocation, RLS check, signed R2 token, queue dispatch, canary rollback, budget cap)",
+			KnownOmissions:        []string{"Uses synthetic project fixture; excludes live payment processor settlement and external CDN edge propagation"},
 			Source:                "live_run",
 			Notes:                 fmt.Sprintf("Live PopApp synthetic pilot completed %d/%d checks (rollback RTO %dms)", passedCount, len(steps), rollbackRTOMs),
 		},

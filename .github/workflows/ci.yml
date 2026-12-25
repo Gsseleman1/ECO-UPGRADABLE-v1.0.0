@@ -53,6 +53,13 @@ jobs:
           ECO_INTEGRATION: "1"
           ECO_REPO_ROOT: ${{ github.workspace }}
         run: go test -race -count=1 ./...
+      - name: Upgrade 34 Adversarial Security, Scaled Recovery & 10/50/100 Load Gate
+        working-directory: services/control-plane
+        env:
+          DATABASE_URL: postgres://eco:eco_dev_password@127.0.0.1:5432/eco_upgradable?sslmode=disable
+          ECO_INTEGRATION: "1"
+          ECO_REPO_ROOT: ${{ github.workspace }}
+        run: go test -race -v -run TestUpgrade34 ./internal/integration/...
 
   cli-and-sdk:
     name: "@popdeploy/cli Tests & @popdeploy/sdk Typecheck"
@@ -89,3 +96,4 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npx playwright test
+

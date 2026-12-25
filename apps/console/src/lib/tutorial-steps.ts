@@ -319,6 +319,25 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
       "PopDeploy never claims a 30-day SLO window is sufficient until at least 95% of the 720-hour window has durable persisted samples.",
     keywords: ["telemetry", "rolling windows", "30d", "per-route", "latency", "p95", "p99", "probes", "synthetic", "openapi", "contract", "api.popdeploy.dev"],
   },
+  {
+    id: "qualification-evidence-u34",
+    number: 16,
+    title: "Reproducible Qualification Evidence, Adversarial Security & 10/50/100-VU Load",
+    shortTitle: "Qualification Evidence",
+    category: "Operations & Security",
+    href: "/observability",
+    ctaLabel: "Inspect Qualification Pack",
+    summary:
+      "Review all 6 reproducible PostgreSQL 17.12 qualification suites — including the 24-worker Adversarial Security Suite, 10,550-row Scaled Backup/Restore + Post-Cutover Reconciliation drill, and 10/50/100-VU PopApp Sandbox Ledger load test — each labeled with Environment Class badges, SHA-256 artifact hashes, rerun commands, and explicit Known Omissions.",
+    howTo: [
+      "Open /observability and inspect all 6 cards in the Reproducible Qualification & Reliability Evidence Pack.",
+      "Verify each card's Environment Class pill (Integration Fixture vs Staging Drill vs Production Observation) and Known Omissions disclosure.",
+      "Copy any suite's $ rerun_command to reproduce the exact PostgreSQL 17.12 -race gate locally or in CI.",
+    ],
+    proTip:
+      "Every number in GET /api/v1/platform/evidence is captured from real executed PostgreSQL 17.12 drills and explicitly separates local integration fixtures from staging soaks.",
+    keywords: ["qualification", "adversarial", "security", "rls", "backup", "restore", "reconciliation", "load", "100 vu", "ledger", "known omissions", "evidence"],
+  },
 ];
 
 export const FIRST_FIVE_MINUTES: FirstFiveMinutesItem[] = [

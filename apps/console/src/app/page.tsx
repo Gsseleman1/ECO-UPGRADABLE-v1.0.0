@@ -331,6 +331,28 @@ function OverviewPage() {
           </span>
         </Link>
         <Link
+          href="/observability"
+          data-testid="overview-upgrade34-strip"
+          className="group relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-xl border border-red-500/35 bg-[#0b0b0e] px-4 py-3 transition hover:border-red-500/60"
+        >
+          <div className="flex items-center gap-3">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-500/40 bg-red-600/15 text-xs font-bold text-red-400">
+              Q34
+            </span>
+            <div>
+              <div className="text-sm font-semibold text-white">
+                Adversarial Security, 10,550-Row Recovery &amp; 10/50/100-VU Qualification Evidence
+              </div>
+              <div className="text-xs text-zinc-400">
+                24-worker pooled RLS (0 leaks), 76ms scaled pg_dump/restore + delta replay, 100-VU idempotent ledger (0 5xx) &amp; honest Known Omissions metadata
+              </div>
+            </div>
+          </div>
+          <span className="text-xs font-semibold text-red-400 group-hover:text-red-300">
+            Inspect Evidence →
+          </span>
+        </Link>
+        <Link
           href="/status"
           data-testid="overview-upgrade33-strip"
           className="group relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-xl border border-red-500/35 bg-[#0b0b0e] px-4 py-3 transition hover:border-red-500/60"

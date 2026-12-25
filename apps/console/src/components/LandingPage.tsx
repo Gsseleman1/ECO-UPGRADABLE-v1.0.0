@@ -602,7 +602,7 @@ export function LandingPage() {
               </span>
             </div>
             <p className="mt-1 text-xs text-zinc-400">
-              PopApp social pilot (6/6 checks), 2×2 pooled SET LOCAL RLS isolation (8/8), canary rollback RTO <strong className="text-white">1ms</strong>, and timed <code className="text-zinc-200">pg_dump</code> / <code className="text-zinc-200">psql</code> scratch restore RTO <strong className="text-white">31ms</strong> with 100% SHA-256 parity.
+              Adversarial 24-worker pooled SET LOCAL RLS (0 leaks, 13 cross-org blocks), 10,550-row <code className="text-zinc-200">pg_dump</code> / <code className="text-zinc-200">psql</code> restore RTO <strong className="text-white">76ms</strong> (9 indexes, 12 constraints, 4 sequences, 4 RLS policies + delta reconciliation), and 10/50/100-VU load (640 ops, 0 5xx, exact sandbox ledger parity) — labeled with honest <code className="text-zinc-200">Integration Fixture</code> &amp; Known Omissions metadata.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

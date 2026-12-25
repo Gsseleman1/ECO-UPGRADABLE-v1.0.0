@@ -1536,3 +1536,38 @@ test.describe("PopDeploy Upgrade 33: Durable Rolling-Window Telemetry, Per-Route
     await expect(page.getByTestId("overview-upgrade33-strip")).toBeVisible({ timeout: 15_000 });
   });
 });
+
+
+test.describe("PopDeploy Upgrade 34: Reproducible Qualification Evidence, Adversarial Security & 10/50/100-VU Load", () => {
+  test("49. /observability PilotEvidencePanel renders all 6 qualification suites, Integration Fixture badges, Known Omissions, and /guide + / showcase", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/observability");
+    await expect(page.getByTestId("pilot-evidence-panel")).toBeVisible({ timeout: 15_000 });
+
+    // All 6 qualification suite cards must render
+    for (const suite of [
+      "popapp_social_pilot",
+      "adversarial_security",
+      "popapp_load_ledger",
+      "backup_restore_drill",
+      "canary_rollback_drill",
+      "isolation_matrix",
+    ]) {
+      await expect(page.getByTestId("evidence-card-" + suite)).toBeVisible({ timeout: 15_000 });
+    }
+
+    // Reproducible metadata: Integration Fixture pill + honest Known Omissions disclosures
+    await expect(page.getByTestId("evidence-env-pill-adversarial_security")).toContainText("Integration Fixture", { timeout: 15_000 });
+    await expect(page.getByTestId("evidence-env-pill-popapp_load_ledger")).toContainText("Integration Fixture", { timeout: 15_000 });
+    await expect(page.getByTestId("evidence-omissions-adversarial_security")).toContainText("Known Omissions", { timeout: 15_000 });
+    await expect(page.getByTestId("evidence-omissions-backup_restore_drill")).toContainText("Known Omissions", { timeout: 15_000 });
+    await expect(page.getByTestId("evidence-card-backup_restore_drill")).toContainText("10,550", { timeout: 15_000 });
+
+    // Verify /guide and / Overview Upgrade 34 highlights
+    await page.goto("/guide");
+    await expect(page.getByTestId("guide-upgrade34-highlight")).toBeVisible({ timeout: 15_000 });
+
+    await page.goto("/");
+    await expect(page.getByTestId("overview-upgrade34-strip")).toBeVisible({ timeout: 15_000 });
+  });
+});
