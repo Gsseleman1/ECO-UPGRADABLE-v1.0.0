@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { statusApi, PlatformStatusResponse } from "@/lib/status-api";
 import { useConsole } from "@/components/ConsoleProvider";
+import { StatusTelemetryPanel } from "@/components/StatusTelemetryPanel";
 
 const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
   operational: { label: "Operational", cls: "border-emerald-500/40 bg-emerald-500/10 text-emerald-300" },
@@ -28,6 +29,7 @@ export default function PlatformStatusPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sweepBusy, setSweepBusy] = useState(false);
 
   // Admin incident form
   const [showForm, setShowForm] = useState(false);
@@ -84,6 +86,18 @@ export default function PlatformStatusPage() {
       setError(err instanceof Error ? err.message : "Failed to resolve incident");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleRunProbeSweep = async () => {
+    setSweepBusy(true);
+    try {
+      await statusApi.runProbeSweep();
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to run probe sweep");
+    } finally {
+      setSweepBusy(false);
     }
   };
 
@@ -350,6 +364,16 @@ export default function PlatformStatusPage() {
             </div>
           )}
         </section>
+
+        {/* Upgrade 33: Durable Rolling SLO Windows, Per-Route Latency & Synthetic Probes */}
+        <StatusTelemetryPanel
+          rollingWindows={data?.rolling_windows || []}
+          perRouteLatency={data?.per_route_latency || []}
+          probeSummary={data?.journey_probes?.summary || []}
+          canManage={canManage}
+          sweepBusy={sweepBusy}
+          onRunSweep={handleRunProbeSweep}
+        />
 
         {/* Subprocessor Transparency & Security Disclosure */}
         <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-6 space-y-4">

@@ -873,10 +873,13 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/evidence", guard.RequireProjectRole(domain.RoleViewer, evidenceH.ListProjectEvidence))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/evidence/run-pilot", guard.RequireProjectRole(domain.RoleDeveloper, evidenceH.RunProjectPilot))
 
-	// Upgrade 32: Public Platform Status, Incident Management & SLO Error-Budget Burn Rate
-	statusH := &platformstatus.Handler{Store: st, Metrics: obs.Metrics}
+	// Upgrade 32 & 33: Public Platform Status, Durable Telemetry, Probes, Incidents & SLO Burn Rate
+	statusH := &platformstatus.Handler{Store: st, Metrics: obs.Metrics, Hub: obs, Region: "eu-west"}
 	mux.HandleFunc("OPTIONS /api/v1/platform/status", statusH.PublicPreflight)
 	mux.HandleFunc("GET /api/v1/platform/status", statusH.GetPlatformStatus)
+	mux.HandleFunc("OPTIONS /api/v1/platform/probes", statusH.PublicPreflight)
+	mux.HandleFunc("GET /api/v1/platform/probes", statusH.GetPlatformProbes)
+	mux.HandleFunc("POST /api/v1/platform/probes/run", guard.RequireAnyOrgRole(domain.RoleDeveloper, statusH.RunPlatformProbes))
 	mux.HandleFunc("POST /api/v1/platform/incidents", guard.RequireAnyOrgRole(domain.RoleAdmin, statusH.CreateIncident))
 	mux.HandleFunc("PATCH /api/v1/platform/incidents/{incidentId}", guard.RequireAnyOrgRole(domain.RoleAdmin, statusH.UpdateIncident))
 

@@ -332,6 +332,28 @@ function OverviewPage() {
         </Link>
         <Link
           href="/status"
+          data-testid="overview-upgrade33-strip"
+          className="group relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-xl border border-red-500/35 bg-[#0b0b0e] px-4 py-3 transition hover:border-red-500/60"
+        >
+          <div className="flex items-center gap-3">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-500/40 bg-red-600/15 text-xs font-bold text-red-400">
+              30D
+            </span>
+            <div>
+              <div className="text-sm font-semibold text-white">
+                Durable Rolling SLO Windows, Per-Route Latency &amp; Canonical OpenAPI 3.1
+              </div>
+              <div className="text-xs text-zinc-400">
+                Postgres-persisted 1h/24h/7d/30d availability windows, 5-journey control/data-plane probes &amp; CI-verified api.popdeploy.dev OpenAPI contract
+              </div>
+            </div>
+          </div>
+          <span className="text-xs font-semibold text-red-400 group-hover:text-red-300">
+            Inspect /status →
+          </span>
+        </Link>
+        <Link
+          href="/status"
           data-testid="overview-upgrade32-strip"
           className="group relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-xl border border-red-500/35 bg-[#0b0b0e] px-4 py-3 transition hover:border-red-500/60"
         >

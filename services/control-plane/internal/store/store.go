@@ -439,4 +439,10 @@ type Store interface {
 	GetPlatformIncident(ctx context.Context, incidentID string) (domain.PlatformIncident, error)
 	CreatePlatformIncident(ctx context.Context, inc domain.PlatformIncident) (domain.PlatformIncident, error)
 	UpdatePlatformIncident(ctx context.Context, inc domain.PlatformIncident) (domain.PlatformIncident, error)
+	// Upgrade 33: Durable Rolling-Window Telemetry, Per-Route Latency & Synthetic Journey Probes
+	UpsertTelemetryRouteBucket(ctx context.Context, bucket domain.TelemetryRouteBucket) error
+	QueryRollingSLOReport(ctx context.Context, windowHours int) (domain.RollingSLOWindow, error)
+	ListPerRouteTelemetry(ctx context.Context, windowHours int, limit int) ([]domain.RouteLatencySummary, error)
+	RecordSyntheticJourneyProbe(ctx context.Context, probe domain.SyntheticJourneyProbe) (domain.SyntheticJourneyProbe, error)
+	ListSyntheticJourneyProbes(ctx context.Context, plane string, limit int) ([]domain.SyntheticJourneyProbe, error)
 }

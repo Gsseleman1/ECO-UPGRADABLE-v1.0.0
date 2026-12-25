@@ -1,6 +1,7 @@
 package platformstatus
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +20,8 @@ import (
 type Handler struct {
 	Store   store.Store
 	Metrics *observability.Metrics
+	Hub     *observability.Hub
+	Region  string
 }
 
 func setPublicCORS(w http.ResponseWriter) {
@@ -153,14 +156,36 @@ func (h *Handler) GetPlatformStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if h.Hub != nil {
+		flushCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		_ = h.Hub.FlushTelemetry(flushCtx)
+		cancel()
+	}
+	rollingWindows := observability.QueryAllRollingWindows(r.Context(), h.Store)
+	perRouteLatency, err := h.Store.ListPerRouteTelemetry(r.Context(), 24, 20)
+	if err != nil {
+		perRouteLatency = []domain.RouteLatencySummary{}
+	}
+	recentProbes, err := h.Store.ListSyntheticJourneyProbes(r.Context(), "", 50)
+	if err != nil {
+		recentProbes = []domain.SyntheticJourneyProbe{}
+	}
+	probeSummary := observability.SummarizeJourneyProbes(recentProbes)
+
 	resp := map[string]any{
-		"status":           overall,
-		"checked_at":       time.Now().UTC().Format(time.RFC3339),
-		"active_incidents": activeCount,
-		"components":       components,
-		"slo":              slo,
-		"incidents":        incidents,
-		"subprocessors":    defaultSubprocessors(),
+		"status":            overall,
+		"checked_at":        time.Now().UTC().Format(time.RFC3339),
+		"active_incidents":  activeCount,
+		"components":        components,
+		"slo":               slo,
+		"rolling_windows":   rollingWindows,
+		"per_route_latency": perRouteLatency,
+		"journey_probes": map[string]any{
+			"summary": probeSummary,
+			"recent":  recentProbes,
+		},
+		"incidents":     incidents,
+		"subprocessors": defaultSubprocessors(),
 		"contacts": map[string]string{
 			"security": "security@popdeploy.dev",
 			"incident": "incidents@popdeploy.dev",

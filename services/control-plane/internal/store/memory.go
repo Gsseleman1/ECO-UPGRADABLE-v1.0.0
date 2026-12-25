@@ -172,6 +172,10 @@ type MemoryStore struct {
 
 	// Upgrade 32: Public Platform Status & Incident Management
 	platformIncidents map[string]domain.PlatformIncident
+
+	// Upgrade 33: Durable Rolling-Window Telemetry & Synthetic Journey Probes
+	telemetryBuckets       map[string]domain.TelemetryRouteBucket
+	syntheticJourneyProbes []domain.SyntheticJourneyProbe
 }
 
 type memberEntry struct {
@@ -252,6 +256,7 @@ func NewMemoryStore() *MemoryStore {
 		migrationSafetyRuns:   make(map[string]domain.MigrationSafetyRun),
 		projectBudgets:        make(map[string]domain.ProjectBudget),
 		platformIncidents:     make(map[string]domain.PlatformIncident),
+		telemetryBuckets:      make(map[string]domain.TelemetryRouteBucket),
 	}
 	s.seedDemoData()
 	return s

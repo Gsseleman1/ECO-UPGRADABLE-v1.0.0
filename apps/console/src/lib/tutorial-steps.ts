@@ -300,6 +300,25 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
       "Every incident posted by an Admin automatically updates GET /api/v1/platform/status (with ETag/304) and returns to operational immediately upon resolution.",
     keywords: ["status", "incidents", "slo", "error budget", "burn rate", "key rotation", "grace window", "subprocessors", "runbooks", "cli", "sdk"],
   },
+  {
+    id: "durable-telemetry-openapi",
+    number: 15,
+    title: "Durable Rolling SLO Windows, Synthetic Probes & Canonical OpenAPI 3.1",
+    shortTitle: "Durable Telemetry & OpenAPI",
+    category: "Operations & Security",
+    href: "/status",
+    ctaLabel: "Open Durable Telemetry",
+    summary:
+      "Inspect PostgreSQL-persisted 1h, 24h, 7d, and 30d rolling SLO windows that survive deploys, drill into per-route p50/p95/p99 latency without high-cardinality UUID noise, run 5-journey control-plane & data-plane synthetic probes, and consume the CI-verified canonical https://api.popdeploy.dev OpenAPI 3.1.0 contract.",
+    howTo: [
+      "Open /status and switch between the 1h, 24h, 7d, and 30d rolling SLO window tabs to verify durable request counts and honest Window Verified vs Observation Building badges.",
+      "Inspect the Per-Route Latency Breakdown table to spot slow endpoints across p50, p95, and p99.",
+      "Click Run Probe Sweep to execute all 5 synthetic customer journeys (Control Plane Health, Auth/JTI, DB R/W, Signed R2, Realtime SSE) and persist results to PostgreSQL.",
+    ],
+    proTip:
+      "PopDeploy never claims a 30-day SLO window is sufficient until at least 95% of the 720-hour window has durable persisted samples.",
+    keywords: ["telemetry", "rolling windows", "30d", "per-route", "latency", "p95", "p99", "probes", "synthetic", "openapi", "contract", "api.popdeploy.dev"],
+  },
 ];
 
 export const FIRST_FIVE_MINUTES: FirstFiveMinutesItem[] = [

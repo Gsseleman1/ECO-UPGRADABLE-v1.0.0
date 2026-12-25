@@ -21,6 +21,10 @@ type Hub struct {
 	Logs    *LogBuffer
 	Metrics *Metrics
 	Broker  *LogBroker
+	Region  string
+
+	telemetryMu      sync.Mutex
+	telemetryPending map[string]*pendingRouteBucket
 
 	persistMu     sync.RWMutex
 	persistStore  store.Store
@@ -146,6 +150,11 @@ func (h *Hub) Middleware(next http.Handler) http.Handler {
 			return // do not let scrapes or SSE streams pollute request logs
 		}
 		h.Metrics.ObserveHTTP(r.Method, route, rec.status, dur)
+		cacheHdr := w.Header().Get("X-Cache")
+		if cacheHdr == "" {
+			cacheHdr = w.Header().Get("CF-Cache-Status")
+		}
+		h.RecordRouteTelemetry(r.Method, route, rec.status, dur, cacheHdr)
 		if r.Method == http.MethodOptions {
 			return
 		}
@@ -287,7 +296,42 @@ func (h *Handler) MetricsJSON(w http.ResponseWriter, r *http.Request) {
 
 // SLOJSON handles GET /api/v1/observability/slo.
 func (h *Handler) SLOJSON(w http.ResponseWriter, r *http.Request) {
-	httputil.WriteJSON(w, http.StatusOK, h.Hub.Metrics.SLOReport(99.9))
+	if h.Hub != nil {
+		flushCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		_ = h.Hub.FlushTelemetry(flushCtx)
+		cancel()
+	}
+	rep := h.Hub.Metrics.SLOReport(99.9)
+	rolling := QueryAllRollingWindows(r.Context(), h.Store)
+	perRoute, err := h.Store.ListPerRouteTelemetry(r.Context(), 24, 20)
+	if err != nil {
+		perRoute = []domain.RouteLatencySummary{}
+	}
+	probes, err := h.Store.ListSyntheticJourneyProbes(r.Context(), "", 50)
+	if err != nil {
+		probes = []domain.SyntheticJourneyProbe{}
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"generated_at":               rep.GeneratedAt,
+		"slo_target_pct":             rep.SLOTargetPct,
+		"availability_pct":           rep.AvailabilityPct,
+		"total_requests":             rep.TotalRequests,
+		"error_5xx_requests":         rep.Error5xxRequests,
+		"error_budget_total_pct":     rep.ErrorBudgetTotalPct,
+		"error_budget_remaining_pct": rep.ErrorBudgetRemainingPct,
+		"burn_rate":                  rep.BurnRate,
+		"burn_status":                rep.BurnStatus,
+		"p50_ms":                     rep.P50Ms,
+		"p95_ms":                     rep.P95Ms,
+		"p99_ms":                     rep.P99Ms,
+		"uptime_seconds":             rep.UptimeSeconds,
+		"rolling_windows":            rolling,
+		"per_route_latency":          perRoute,
+		"journey_probes": map[string]any{
+			"summary": SummarizeJourneyProbes(probes),
+			"recent":  probes,
+		},
+	})
 }
 
 // Prometheus handles GET /metrics.

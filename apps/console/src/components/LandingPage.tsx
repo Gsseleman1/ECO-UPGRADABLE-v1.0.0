@@ -598,7 +598,7 @@ export function LandingPage() {
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 rounded-full bg-[#ef4444]" />
               <span className="text-sm font-semibold text-white">
-                Published Reliability Evidence Pack (Measured on PostgreSQL 17.12)
+                Durable 1h/24h/7d/30d SLO Telemetry, Synthetic Journey Probes & Canonical OpenAPI 3.1 (PostgreSQL 17.12)
               </span>
             </div>
             <p className="mt-1 text-xs text-zinc-400">

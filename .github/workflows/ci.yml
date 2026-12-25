@@ -43,6 +43,9 @@ jobs:
               psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f" >/dev/null
             done
           done
+      - name: OpenAPI 3.1 Contract Lint & Route Conformance Gate
+        working-directory: services/control-plane
+        run: go test -race -v ./internal/openapi/...
       - name: Run Go Unit + Integration + 2x2 Isolation Matrix (-race)
         working-directory: services/control-plane
         env:

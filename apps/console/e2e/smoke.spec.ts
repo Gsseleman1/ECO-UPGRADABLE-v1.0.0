@@ -1497,3 +1497,42 @@ test.describe("PopDeploy Upgrade 32: Public Status Page, SLO Burn Rate & Zero-Do
     await expect(page.getByTestId("landing-status-link")).toBeVisible({ timeout: 15_000 });
   });
 });
+
+
+test.describe("PopDeploy Upgrade 33: Durable Rolling-Window Telemetry, Per-Route Latency, Synthetic Probes & Canonical OpenAPI 3.1", () => {
+  test("48. /status rolling 1h/24h/7d/30d SLO tabs, per-route latency table, 5-journey synthetic probe sweep, and /guide + / showcase", async ({ page }) => {
+    // 1. Public /status displays durable rolling windows, per-route latency, and journey probes
+    await page.goto("/status");
+    await expect(page.getByTestId("status-rolling-slo-section")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("slo-window-tab-1h")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("slo-window-tab-24h")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("slo-window-tab-7d")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("slo-window-tab-30d")).toBeVisible({ timeout: 15_000 });
+
+    // Switch to 30d tab and verify honest observation sufficiency badge
+    await page.getByTestId("slo-window-tab-30d").click();
+    await expect(page.getByTestId("slo-window-sufficiency-badge")).toContainText(/Observation Building|Window Verified/, { timeout: 15_000 });
+
+    // Per-route latency table & synthetic journey probes section visible
+    await expect(page.getByTestId("status-per-route-latency")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("status-journey-probes")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("journey-probe-control_plane_health")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("journey-probe-realtime_sse")).toBeVisible({ timeout: 15_000 });
+
+    // 2. Sign in and run a live 5-journey probe sweep
+    await signIn(page);
+    await page.goto("/status");
+    await page.getByTestId("run-probe-sweep-btn").click();
+    await expect(page.getByTestId("journey-probe-control_plane_health")).toContainText("pass", { timeout: 15_000 });
+    await expect(page.getByTestId("journey-probe-authenticated_db_rw")).toContainText("pass", { timeout: 15_000 });
+    await expect(page.getByTestId("journey-probe-private_storage_signed")).toContainText("pass", { timeout: 15_000 });
+    await expect(page.getByTestId("journey-probe-realtime_sse")).toContainText("pass", { timeout: 15_000 });
+
+    // 3. Verify /guide and / Overview highlights
+    await page.goto("/guide");
+    await expect(page.getByTestId("guide-upgrade33-highlight")).toBeVisible({ timeout: 15_000 });
+
+    await page.goto("/");
+    await expect(page.getByTestId("overview-upgrade33-strip")).toBeVisible({ timeout: 15_000 });
+  });
+});

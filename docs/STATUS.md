@@ -6,6 +6,21 @@
 
 ---
 
+## Upgrade 33 — Durable Rolling-Window Telemetry, Per-Route Latency, Synthetic Journey Probes & Canonical OpenAPI 3.1 (December 25, 2026)
+
+- **Database Migration (`migrations/047_durable_telemetry_and_probes.sql`):** Adds idempotent `telemetry_route_buckets` (1-minute UTC route/region buckets) and `synthetic_journey_probes` tables with descending time indexes (verified twice idempotently on PostgreSQL 17.12).
+- **Durable Rolling-Window Telemetry & Per-Route Latency (`internal/domain/telemetry.go`, `internal/store/telemetry_*.go`, `internal/observability/telemetry_durable.go`):**
+  - Normalizes HTTP route patterns (no high-cardinality raw UUIDs) and flushes 1-minute buckets asynchronously every 5 seconds and on `FlushTelemetry(ctx)` into PostgreSQL so deploys/restarts never wipe availability history.
+  - Upgraded `GET /api/v1/platform/status` and `GET /api/v1/observability/slo` with durable `rolling_windows` (`1h`, `24h`, `7d`, `30d`) carrying explicit `request_based` denominator definitions, `observation_hours`, and honest `window_sufficient` booleans, plus `per_route_latency` (`p50`/`p95`/`p99`, sample counts, 5xx rate).
+- **Synthetic Customer-Journey Probes (`internal/platformstatus/probes.go`):**
+  - Public `GET /api/v1/platform/probes` and authenticated `POST /api/v1/platform/probes/run` executing and persisting 5 real probes separating `control_plane` (`control_plane_health`) from `data_plane` (`auth_session`, `authenticated_db_rw`, `private_storage_signed`, `realtime_sse`).
+- **Canonical OpenAPI 3.1.0 Contract & CI Conformance Gate (`internal/openapi/{spec,schemas,paths_core,paths_platform,compatibility,conformance_test}.go`, `.github/workflows/ci.yml`):**
+  - Replaced legacy `api.popdeploy.io` with canonical `https://api.popdeploy.dev` (+ `http://localhost:8080`), declared every path template `{param}`, `Idempotency-Key`, typed schemas, `ErrorEnvelope` 4xx/5xx responses, and explicit `security` (`BearerAuth`, `EndUserJWT`, `ProjectAPIKey`, or `[]` public) on every route.
+  - Added strict structural OpenAPI 3.1 linter + live HTTP auth conformance test suite wired into CI.
+- **Console UI & Showcase (`/status`, `StatusTelemetryPanel.tsx`, `/guide`, `/welcome`, `/`, Tutorial Step 15, E2E Test 48):** Added interactive `1h`/`24h`/`7d`/`30d` rolling SLO tabs with honest sufficiency badges, per-route latency table, and Control Plane vs Customer Data Plane probe dashboard with **Run Probe Sweep**.
+
+---
+
 ## Upgrade 32 — Complete 13-Page Engineering Advisory Gap-Closure Audit & Hardening Pass (December 25, 2026)
 
 - **Database Migration (`migrations/046_status_incidents_and_key_rotation.sql`):** Adds idempotent `platform_incidents` table plus `expires_at` and `rotated_from_key_id` columns on `project_api_keys` (verified twice idempotently on PostgreSQL 17.12).
