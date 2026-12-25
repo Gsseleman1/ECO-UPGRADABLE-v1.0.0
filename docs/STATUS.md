@@ -6,6 +6,19 @@
 
 ---
 
+## Upgrade 25 — On-the-Fly Edge Image Optimization & Signed R2 Storage SDK (December 25, 2026)
+
+- **Database Migration (`migrations/041_edge_image_opt_and_signed_r2.sql`):** Adds idempotent `image_opt_settings`, `storage_signed_tokens`, and `image_transform_events` tables with indexes (verified twice idempotently on Postgres 17.12 with `psql -v ON_ERROR_STOP=1`).
+- **Go Control Plane (`internal/mediaopt`, `internal/domain/mediaopt.go`, `internal/store/mediaopt_*.go`, `internal/sites/router_gen.go`, `internal/server/server.go`):**
+  - Pure-Go bilinear image decoder/resizer/encoder (`image/png`, `image/jpeg`, `scale-down`/`contain`/`cover` fit modes, 4096px decompression-bomb guard) with in-memory LRU/TTL cache (`X-PopDeploy-Image-Cache: HIT|MISS`, `ETag`, `Cache-Control`, original/transformed byte headers) and Postgres transform telemetry.
+  - Real HMAC-SHA256 signed upload/download token service (SHA-256 token hash persistence, expiry enforcement, single-use upload protection, `max_bytes` cap, content-type allowlist, live R2 forwarding + local blob store).
+  - Edge Router Worker `/_popdeploy/img/<bucket>/<key>` reverse proxy wired into `GenerateEdgeRouterWorkerWithOptions`.
+- **`@popdeploy/sdk` (`packages/sdk/src/storage.ts`):** Added `pop.storage.createSignedUploadUrl`, `createSignedUrl`, `upload`, and `getOptimizedImageUrl`.
+- **Console UI & Showcase (`apps/console`):** Enhanced `/storage` with tabbed **Edge Image Optimizer** (KPI strip, policy settings, Interactive Transform Tester with live `MISS -> HIT` cache badge & preview) and **Signed R2 SDK** (signed URL generator, 1-click sample PNG upload tester, token status table) working in both Demo and Live modes; updated `/guide`, `LandingPage`, Overview `/`, and onboarding checklist (13 steps).
+- **Verified:** 31/31 Go packages passed with `-race` (unit + Postgres 17.12 integration), `@popdeploy/sdk` `tsc --noEmit` clean, 31/31 Next.js pages built, and 42/42 Playwright E2E tests passed in both Demo Mode and Live Mode (Postgres 17.12).
+
+---
+
 ## Upgrade 21 — Full-Stack PR Preview Branches (Edge Preview + Isolated Postgres DB Branch, Schema Diff & Auto-Teardown) (December 25, 2026)
 
 - **Database Migration (`migrations/037_preview_db_branches.sql`):** Adds idempotent `preview_db_branches` and `preview_branch_events` tables (verified twice with `ON_ERROR_STOP=1` on Postgres 17.12).

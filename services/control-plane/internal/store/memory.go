@@ -146,6 +146,11 @@ type MemoryStore struct {
 	queueMessages   map[string]domain.QueueMessage
 	emailTemplates  map[string]domain.EmailTemplate
 	emailDeliveries []domain.EmailDelivery
+
+	// Upgrade 25: Edge Image Optimization & Signed R2 Storage SDK
+	imageOptSettings     map[string]domain.ImageOptSettings
+	storageSignedTokens  map[string]domain.StorageSignedToken // tokenHash -> token
+	imageTransformEvents []domain.ImageTransformEvent
 }
 
 type memberEntry struct {
@@ -216,6 +221,8 @@ func NewMemoryStore() *MemoryStore {
 		jobQueues:             make(map[string]domain.JobQueue),
 		queueMessages:         make(map[string]domain.QueueMessage),
 		emailTemplates:        make(map[string]domain.EmailTemplate),
+		imageOptSettings:      make(map[string]domain.ImageOptSettings),
+		storageSignedTokens:   make(map[string]domain.StorageSignedToken),
 	}
 	s.seedDemoData()
 	return s

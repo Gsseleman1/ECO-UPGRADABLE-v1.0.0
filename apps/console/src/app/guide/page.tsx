@@ -184,6 +184,10 @@ export default function GuidePage() {
             <div className="font-semibold text-white">AI Edge Gateway, Semantic Cache &amp; pgvector Studio</div>
             <p className="text-zinc-400">OpenAI-compatible LLM proxy across xAI, OpenAI, Anthropic, and Gemini with Redis semantic prompt caching ($0.00 on HIT), automatic fallback, hard monthly spend caps, and built-in Postgres <code className="text-zinc-200">pgvector</code> similarity search via <code className="text-zinc-200">pop.ai</code> on <Link href="/ai" className="text-red-400 underline">/ai</Link>.</p>
           </div>
+          <div data-testid="guide-mediaopt-highlight" className="rounded-xl border border-red-500/30 bg-black/60 p-3.5 space-y-1">
+            <div className="font-semibold text-white">On-the-Fly Edge Image Optimization &amp; Signed R2 Storage SDK</div>
+            <p className="text-zinc-400">Replace Vercel Image Optimization ($5/1k source images) and Supabase Storage egress fees with built-in bilinear Edge resizing (<code className="text-zinc-200">/_popdeploy/img/&lt;bucket&gt;/&lt;key&gt;?w=640&amp;q=80&amp;fmt=auto</code>), LRU edge caching, and HMAC-SHA256 signed zero-egress R2 uploads via <code className="text-zinc-200">pop.storage</code> on <Link href="/storage" className="text-red-400 underline">/storage</Link>.</p>
+          </div>
           <div data-testid="guide-queues-highlight" className="rounded-xl border border-red-500/30 bg-black/60 p-3.5 space-y-1">
                 <div className="font-semibold text-white">Durable Background Queues (with DLQ Replay) &amp; Transactional Email Studio</div>
                 <p className="text-zinc-400">Replace Upstash QStash, Inngest, and external email dashboards with HMAC-SHA256 signed HTTP job queues, exponential backoff retries, 1-click Dead-Letter Queue (DLQ) replay, and reusable <code className="text-zinc-200">{"{{variable}}"}</code> transactional email templates callable from <code className="text-zinc-200">pop.queues.enqueue</code> and <code className="text-zinc-200">pop.emails.send</code> on <Link href="/queues" className="text-red-400 underline">/queues</Link>.</p>

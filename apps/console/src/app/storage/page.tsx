@@ -15,6 +15,8 @@ import { apiClient } from "@/lib/api";
 import { formatBytes } from "@/lib/demo-data";
 import { useConsole } from "@/components/ConsoleProvider";
 import { BucketInsights } from "@/components/BucketInsights";
+import { EdgeImageOptimizerPanel } from "@/components/storage/EdgeImageOptimizerPanel";
+import { SignedR2Panel } from "@/components/storage/SignedR2Panel";
 import {
   ActionButton,
   CopyButton,
@@ -26,7 +28,9 @@ import {
 } from "@/components/ui";
 
 export default function StoragePage() {
-  const { activeProject, notify, handleError } = useConsole();
+  const { activeOrg, activeProject, notify, handleError } = useConsole();
+  const [activeTab, setActiveTab] = useState<"buckets" | "images" | "signed">("buckets");
+  const [lastUploaded, setLastUploaded] = useState<{ bucket: string; key: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [buckets, setBuckets] = useState<R2Bucket[]>([]);
@@ -175,9 +179,71 @@ export default function StoragePage() {
         </ActionButton>
       </div>
 
-      {error && <ErrorBanner message={error} onRetry={loadBuckets} />}
+      <div className="flex flex-wrap gap-2 border-b border-[#27272a] pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab("buckets")}
+          data-testid="storage-tab-buckets"
+          className={
+            "rounded-lg px-3 py-1.5 text-xs font-medium transition " +
+            (activeTab === "buckets"
+              ? "bg-red-600 text-white"
+              : "border border-[#27272a] bg-[#111113] text-zinc-300 hover:border-zinc-600")
+          }
+        >
+          R2 Buckets &amp; Objects
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("images")}
+          data-testid="storage-tab-images"
+          className={
+            "rounded-lg px-3 py-1.5 text-xs font-medium transition " +
+            (activeTab === "images"
+              ? "bg-red-600 text-white"
+              : "border border-[#27272a] bg-[#111113] text-zinc-300 hover:border-zinc-600")
+          }
+        >
+          Edge Image Optimizer
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("signed")}
+          data-testid="storage-tab-signed"
+          className={
+            "rounded-lg px-3 py-1.5 text-xs font-medium transition " +
+            (activeTab === "signed"
+              ? "bg-red-600 text-white"
+              : "border border-[#27272a] bg-[#111113] text-zinc-300 hover:border-zinc-600")
+          }
+        >
+          Signed R2 SDK
+        </button>
+      </div>
 
-      {loading ? (
+      {activeTab === "images" && activeProject && (
+        <EdgeImageOptimizerPanel
+          orgId={activeOrg?.id || activeProject.org_id}
+          projectId={activeProject.id}
+          defaultBucket={lastUploaded?.bucket || selectedBucket?.name || "media-assets"}
+          defaultKey={lastUploaded?.key || "hero/sample-banner.png"}
+          onNotify={(m, tone) => notify(m, tone)}
+        />
+      )}
+
+      {activeTab === "signed" && activeProject && (
+        <SignedR2Panel
+          orgId={activeOrg?.id || activeProject.org_id}
+          projectId={activeProject.id}
+          defaultBucket={selectedBucket?.name || "media-assets"}
+          onUploaded={(b, k) => setLastUploaded({ bucket: b, key: k })}
+          onNotify={(m, tone) => notify(m, tone)}
+        />
+      )}
+
+      {activeTab === "buckets" && error && <ErrorBanner message={error} onRetry={loadBuckets} />}
+
+      {activeTab !== "buckets" ? null : loading ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <SkeletonCard />
           <SkeletonCard />

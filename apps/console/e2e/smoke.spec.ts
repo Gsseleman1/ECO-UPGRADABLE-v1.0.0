@@ -319,9 +319,9 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
     await expect(page.getByTestId("guide-card-databases")).toBeHidden();
 
     await page.getByTestId("checklist-toggle-first-deploy").click();
-    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 12 completed (8%)");
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 13 completed (8%)");
     await page.reload();
-    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 12 completed (8%)");
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 13 completed (8%)");
   });
 
   test("19. /welcome displays Why PopDeploy Replaces Vercel + Supabase comparison table", async ({ page }) => {
@@ -1248,5 +1248,45 @@ test.describe("PopDeploy Upgrade 24: Durable Background Queues, DLQ Replay & Tra
     // 4. Verify /guide showcase highlight
     await page.goto("/guide");
     await expect(page.getByTestId("guide-queues-highlight")).toBeVisible({ timeout: 15_000 });
+  });
+});
+
+test.describe("PopDeploy Upgrade 25: On-the-Fly Edge Image Optimization & Signed R2 Storage SDK", () => {
+  test("42. /storage saves Edge Image Optimizer policy, issues signed R2 upload URL + uploads sample PNG, verifies MISS -> HIT transform cache, and renders /guide showcase", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/storage");
+
+    // 1. Open Signed R2 SDK tab, issue signed upload URL, and upload sample PNG
+    await page.getByTestId("storage-tab-signed").click();
+    await expect(page.getByTestId("signed-r2-panel")).toBeVisible({ timeout: 15_000 });
+    const objKey = "hero/e2e-" + Math.floor(1000 + Math.random() * 8999) + ".png";
+    await page.getByTestId("mediaopt-signed-bucket-input").fill("media-assets");
+    await page.getByTestId("mediaopt-signed-key-input").fill(objKey);
+    await page.getByTestId("mediaopt-signed-action-select").selectOption("upload");
+    await page.getByTestId("mediaopt-issue-signed-btn").click();
+    await expect(page.getByTestId("mediaopt-signed-result")).toBeVisible({ timeout: 15_000 });
+
+    await page.getByTestId("mediaopt-test-upload-btn").click();
+    await expect(page.getByTestId("mediaopt-upload-success")).toBeVisible({ timeout: 15_000 });
+
+    // 2. Open Edge Image Optimizer tab, save settings, and run transform twice (MISS -> HIT)
+    await page.getByTestId("storage-tab-images").click();
+    await expect(page.getByTestId("edge-image-optimizer-panel")).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId("mediaopt-default-quality-input").fill("78");
+    await page.getByTestId("mediaopt-save-settings-btn").click();
+
+    await page.getByTestId("mediaopt-test-bucket-input").fill("media-assets");
+    await page.getByTestId("mediaopt-test-key-input").fill(objKey);
+    await page.getByTestId("mediaopt-run-transform-btn").click();
+    await expect(page.getByTestId("mediaopt-cache-badge")).toContainText("MISS", { timeout: 15_000 });
+
+    await page.getByTestId("mediaopt-run-transform-btn").click();
+    await expect(page.getByTestId("mediaopt-cache-badge")).toContainText("HIT", { timeout: 15_000 });
+
+    // 3. Verify /guide showcase highlight & Overview strip
+    await page.goto("/guide");
+    await expect(page.getByTestId("guide-mediaopt-highlight")).toBeVisible({ timeout: 15_000 });
+    await page.goto("/");
+    await expect(page.getByTestId("overview-mediaopt-strip")).toBeVisible({ timeout: 15_000 });
   });
 });

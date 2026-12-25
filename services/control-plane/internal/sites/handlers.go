@@ -83,19 +83,18 @@ func (h *Handler) PromoteManifest(w http.ResponseWriter, r *http.Request) {
 		rules = nil
 	}
 
-	var routerOpts EdgeRouterOptions
+	apiBase := strings.TrimRight(h.APIPublicURL, "/")
+	if apiBase == "" {
+		apiBase = "https://api.popdeploy.dev"
+	}
+	routerOpts := EdgeRouterOptions{
+		FlagsAPIBaseURL: apiBase,
+	}
 	if settings, sErr := h.Store.GetAnalyticsSettings(r.Context(), project.ID); sErr == nil && settings.Enabled && settings.AutoInjectBeacon {
-		apiBase := strings.TrimRight(h.APIPublicURL, "/")
-		if apiBase == "" {
-			apiBase = "https://api.popdeploy.dev"
-		}
-		routerOpts = EdgeRouterOptions{
-			AnalyticsAutoInject:    true,
-			AnalyticsCollectURL:    apiBase + "/api/v1/projects/" + project.ID + "/analytics/collect",
-			AnalyticsVitalsEnabled: settings.VitalsEnabled,
-			AnalyticsSampleRate:    settings.SampleRate,
-			FlagsAPIBaseURL:        apiBase,
-		}
+		routerOpts.AnalyticsAutoInject = true
+		routerOpts.AnalyticsCollectURL = apiBase + "/api/v1/projects/" + project.ID + "/analytics/collect"
+		routerOpts.AnalyticsVitalsEnabled = settings.VitalsEnabled
+		routerOpts.AnalyticsSampleRate = settings.SampleRate
 	}
 	workerScript := GenerateEdgeRouterWorkerWithOptions(target, rules, nil, routerOpts)
 	adapter := h.Adapter

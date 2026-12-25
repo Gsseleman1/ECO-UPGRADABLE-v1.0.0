@@ -98,7 +98,7 @@ func MaxBodySize(defaultMax, uploadMax int64) func(http.Handler) http.Handler {
 			}
 			limit := defaultMax
 			p := r.URL.Path
-			if strings.Contains(p, "/bundles") || strings.Contains(p, "/objects") {
+			if strings.Contains(p, "/bundles") || strings.Contains(p, "/objects") || strings.Contains(p, "/signed-upload/") {
 				limit = uploadMax
 			}
 			if r.ContentLength > limit {

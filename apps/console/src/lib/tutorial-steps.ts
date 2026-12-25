@@ -335,6 +335,14 @@ export const FIRST_FIVE_MINUTES: FirstFiveMinutesItem[] = [
     estimatedTime: "1 min",
   },
   {
+    id: "edge-image-r2-sdk",
+    title: "Optimize Edge Images & Issue a Signed R2 Upload URL",
+    description: "Configure allowed widths on /storage, upload a sample PNG via HMAC-signed R2 URL, and verify Edge cache MISS -> HIT savings.",
+    href: "/storage",
+    actionLabel: "Open Storage & Images",
+    estimatedTime: "1 min",
+  },
+  {
     id: "check-security",
     title: "Review your Production Readiness Score",
     description: "Inspect your 0–100 hardening checklist and set up a security alert email or webhook.",

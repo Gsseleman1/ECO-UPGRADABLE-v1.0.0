@@ -281,6 +281,30 @@ function OverviewPage() {
         </span>
       </Link>
 
+      {/* Upgrade 25: On-the-Fly Edge Image Optimization & Signed R2 Storage SDK quick-access strip */}
+      <Link
+        href="/storage"
+        data-testid="overview-mediaopt-strip"
+        className="group relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-xl border border-white/10 bg-[#0b0b0e] px-4 py-3 transition hover:border-red-500/45"
+      >
+        <div className="flex items-center gap-3">
+          <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-500/40 bg-red-600/15 text-xs font-bold text-red-400">
+            R2
+          </span>
+          <div>
+            <div className="text-sm font-semibold text-white">
+              Edge Image Optimization &amp; Signed R2 Storage SDK
+            </div>
+            <div className="text-xs text-zinc-400">
+              On-the-fly bilinear resizing (<code className="text-zinc-200">/_popdeploy/img</code>), LRU cache telemetry, and HMAC-SHA256 signed zero-egress uploads via <code className="text-zinc-200">pop.storage</code>.
+            </div>
+          </div>
+        </div>
+        <span className="text-xs font-medium text-red-400 group-hover:translate-x-0.5 transition">
+          Open Storage &rarr;
+        </span>
+      </Link>
+
       {/* Upgrade 24: Durable Background Queues & Transactional Email Studio quick-access strip */}
       <Link
         href="/queues"

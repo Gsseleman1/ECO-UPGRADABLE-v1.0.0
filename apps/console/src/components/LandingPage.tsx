@@ -138,6 +138,12 @@ const COMPARE_ROWS: CompareRow[] = [
     supabase: "Manual pgmq + external SMTP",
   },
   {
+    capability: "On-the-Fly Edge Image Optimization & Zero-Egress Signed R2 SDK",
+    popdeploy: "Built-in (/_popdeploy/img + $0 R2 Egress)",
+    vercel: "$5 / 1k source images",
+    supabase: "Pro add-on + egress fees",
+  },
+  {
     capability: "Edge Feature Flags, A/B Experiments & Instant Kill Switches",
     popdeploy: "Built-in (Sticky Edge + LCP Lift)",
     vercel: "Enterprise add-on",

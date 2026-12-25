@@ -223,6 +223,27 @@ export default {
       return new Response(JSON.stringify({ ok: true, manifest: MANIFEST, analytics: ANALYTICS, paths: Object.keys(ASSETS) }), { status: 200, headers });
     }
 
+    if (pathname.startsWith("/_popdeploy/img/")) {
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, OPTIONS", "Access-Control-Allow-Headers": "Accept, If-None-Match" } });
+      }
+      const rest = pathname.slice("/_popdeploy/img/".length);
+      const target = FLAGS_API_BASE + "/api/v1/img/" + MANIFEST.project_id + "/" + rest + (url.search || "");
+      const fwd = new Headers();
+      const accept = request.headers.get("Accept");
+      if (accept) fwd.set("Accept", accept);
+      const inm = request.headers.get("If-None-Match");
+      if (inm) fwd.set("If-None-Match", inm);
+      const upstream = await fetch(target, { method: "GET", headers: fwd });
+      const outHeaders = new Headers();
+      for (const hName of ["Content-Type", "Cache-Control", "ETag", "X-PopDeploy-Image-Cache", "X-PopDeploy-Original-Bytes", "X-PopDeploy-Transformed-Bytes", "X-PopDeploy-Width", "X-PopDeploy-Height"]) {
+        const v = upstream.headers.get(hName);
+        if (v) outHeaders.set(hName, v);
+      }
+      outHeaders.set("Access-Control-Allow-Origin", "*");
+      return new Response(upstream.body, { status: upstream.status, headers: outHeaders });
+    }
+
     if (pathname === "/_popdeploy/flags") {
       if (request.method === "OPTIONS") {
         return new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type" } });

@@ -21,6 +21,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/domains"
 	"github.com/eco-upgradable/control-plane/internal/envvars"
 	"github.com/eco-upgradable/control-plane/internal/flags"
+	"github.com/eco-upgradable/control-plane/internal/mediaopt"
 	"github.com/eco-upgradable/control-plane/internal/messaging"
 	"github.com/eco-upgradable/control-plane/internal/gitint"
 	"github.com/eco-upgradable/control-plane/internal/httputil"
@@ -756,6 +757,33 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/email-templates/{templateId}", guard.RequireProjectRole(domain.RoleDeveloper, msgH.DeleteEmailTemplate))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/emails/send", guard.RequireProjectRole(domain.RoleDeveloper, msgH.SendEmail))
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/emails/deliveries", guard.RequireProjectRole(domain.RoleViewer, msgH.ListEmailDeliveries))
+
+	// Upgrade 25: On-the-Fly Edge Image Optimization & Signed R2 Storage SDK
+	mediaH := &mediaopt.Handler{
+		Store: st,
+		Signed: &mediaopt.SignedService{
+			Store:  st,
+			Secret: cfg.JWTSecret,
+		},
+		Blobs:        mediaopt.NewBlobStore(r2),
+		Cache:        mediaopt.NewTransformCache(512),
+		Tokens:       signer,
+		APIPublicURL: cfg.APIPublicURL,
+	}
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/media/image-settings", guard.RequireProjectRole(domain.RoleViewer, mediaH.ConsoleGetImageSettings))
+	mux.HandleFunc("PUT /api/v1/orgs/{orgId}/projects/{projectId}/media/image-settings", guard.RequireProjectRole(domain.RoleDeveloper, mediaH.ConsoleUpdateImageSettings))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/media/image-transforms/summary", guard.RequireProjectRole(domain.RoleViewer, mediaH.ConsoleGetTransformSummary))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/media/image-transforms/events", guard.RequireProjectRole(domain.RoleViewer, mediaH.ConsoleListTransformEvents))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/projects/{projectId}/media/signed-urls", guard.RequireProjectRole(domain.RoleDeveloper, mediaH.ConsoleCreateSignedURL))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/media/signed-tokens", guard.RequireProjectRole(domain.RoleViewer, mediaH.ConsoleListSignedTokens))
+	mux.HandleFunc("OPTIONS /api/v1/storage/{projectId}/signed-urls", mediaH.PublicPreflight)
+	mux.HandleFunc("POST /api/v1/storage/{projectId}/signed-urls", mediaH.SDKCreateSignedURL)
+	mux.HandleFunc("OPTIONS /api/v1/storage/{projectId}/signed-upload/{token}", mediaH.PublicPreflight)
+	mux.HandleFunc("PUT /api/v1/storage/{projectId}/signed-upload/{token}", mediaH.SignedUpload)
+	mux.HandleFunc("OPTIONS /api/v1/storage/{projectId}/signed-download/{token}", mediaH.PublicPreflight)
+	mux.HandleFunc("GET /api/v1/storage/{projectId}/signed-download/{token}", mediaH.SignedDownload)
+	mux.HandleFunc("OPTIONS /api/v1/img/{projectId}/{bucket}/{key...}", mediaH.PublicPreflight)
+	mux.HandleFunc("GET /api/v1/img/{projectId}/{bucket}/{key...}", mediaH.ServeOptimizedImage)
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)

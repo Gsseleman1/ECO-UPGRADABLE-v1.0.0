@@ -377,4 +377,15 @@ type Store interface {
 	DeleteEmailTemplate(ctx context.Context, projectID, templateID string) error
 	CreateEmailDelivery(ctx context.Context, d domain.EmailDelivery) (domain.EmailDelivery, error)
 	ListEmailDeliveries(ctx context.Context, projectID string, limit int) ([]domain.EmailDelivery, error)
+
+	// Upgrade 25: Edge Image Optimization & Signed R2 Storage SDK
+	GetImageOptSettings(ctx context.Context, projectID string) (domain.ImageOptSettings, error)
+	UpsertImageOptSettings(ctx context.Context, cfg domain.ImageOptSettings) (domain.ImageOptSettings, error)
+	CreateStorageSignedToken(ctx context.Context, tok domain.StorageSignedToken) (domain.StorageSignedToken, error)
+	GetStorageSignedTokenByHash(ctx context.Context, tokenHash string) (domain.StorageSignedToken, error)
+	MarkStorageSignedTokenUsed(ctx context.Context, tokenID string, usedAt time.Time) (domain.StorageSignedToken, error)
+	ListStorageSignedTokens(ctx context.Context, projectID string, limit int) ([]domain.StorageSignedToken, error)
+	RecordImageTransformEvent(ctx context.Context, ev domain.ImageTransformEvent) (domain.ImageTransformEvent, error)
+	ListImageTransformEvents(ctx context.Context, projectID string, limit int) ([]domain.ImageTransformEvent, error)
+	GetImageTransformSummary(ctx context.Context, projectID string) (domain.ImageTransformSummary, error)
 }
