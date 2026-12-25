@@ -21,6 +21,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/domains"
 	"github.com/eco-upgradable/control-plane/internal/envvars"
 	"github.com/eco-upgradable/control-plane/internal/flags"
+	"github.com/eco-upgradable/control-plane/internal/messaging"
 	"github.com/eco-upgradable/control-plane/internal/gitint"
 	"github.com/eco-upgradable/control-plane/internal/httputil"
 	"github.com/eco-upgradable/control-plane/internal/identity"
@@ -716,6 +717,45 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/flags/{flagId}", guard.RequireProjectRole(domain.RoleDeveloper, flagsH.Delete))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/flags/{flagId}/kill-switch", guard.RequireProjectRole(domain.RoleDeveloper, flagsH.ToggleKillSwitch))
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/flags/{flagId}/results", guard.RequireProjectRole(domain.RoleViewer, flagsH.GetResults))
+
+	// Upgrade 24: Durable Background Queues (with Dead-Letter Replay) & Transactional Email Studio
+	queueSvc := &messaging.QueueService{
+		Store:                     st,
+		Obs:                       obs,
+		Logger:                    logger,
+		AllowPrivateNetworkProbes: cfg.AllowPrivateNetworkProbes,
+	}
+	emailSvc := &messaging.EmailService{
+		Store:        st,
+		ResendAPIKey: cfg.ResendAPIKey,
+		EmailFrom:    cfg.EmailFrom,
+		Logger:       logger,
+	}
+	msgH := &messaging.Handler{
+		Store:                     st,
+		Queues:                    queueSvc,
+		Emails:                    emailSvc,
+		Tokens:                    signer,
+		AllowPrivateNetworkProbes: cfg.AllowPrivateNetworkProbes,
+	}
+	mux.HandleFunc("OPTIONS /api/v1/messaging/{projectId}/queues/{queueName}/enqueue", msgH.PublicPreflight)
+	mux.HandleFunc("POST /api/v1/messaging/{projectId}/queues/{queueName}/enqueue", msgH.SDKEnqueueByName)
+	mux.HandleFunc("OPTIONS /api/v1/messaging/{projectId}/emails/send", msgH.PublicPreflight)
+	mux.HandleFunc("POST /api/v1/messaging/{projectId}/emails/send", msgH.SDKSendEmail)
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/queues", guard.RequireProjectRole(domain.RoleViewer, msgH.ListQueues))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/queues", guard.RequireProjectRole(domain.RoleDeveloper, msgH.CreateQueue))
+	mux.HandleFunc("PATCH /api/v1/projects/{projectId}/queues/{queueId}", guard.RequireProjectRole(domain.RoleDeveloper, msgH.UpdateQueue))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/queues/{queueId}", guard.RequireProjectRole(domain.RoleDeveloper, msgH.DeleteQueue))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/queues/{queueId}/messages", guard.RequireProjectRole(domain.RoleViewer, msgH.ListMessages))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/queues/{queueId}/messages", guard.RequireProjectRole(domain.RoleDeveloper, msgH.EnqueueMessage))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/queues/{queueId}/dispatch", guard.RequireProjectRole(domain.RoleDeveloper, msgH.DispatchNow))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/queues/{queueId}/messages/{messageId}/replay", guard.RequireProjectRole(domain.RoleDeveloper, msgH.ReplayMessage))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/email-templates", guard.RequireProjectRole(domain.RoleViewer, msgH.ListEmailTemplates))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/email-templates", guard.RequireProjectRole(domain.RoleDeveloper, msgH.CreateEmailTemplate))
+	mux.HandleFunc("PUT /api/v1/projects/{projectId}/email-templates/{templateId}", guard.RequireProjectRole(domain.RoleDeveloper, msgH.UpdateEmailTemplate))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/email-templates/{templateId}", guard.RequireProjectRole(domain.RoleDeveloper, msgH.DeleteEmailTemplate))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/emails/send", guard.RequireProjectRole(domain.RoleDeveloper, msgH.SendEmail))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/emails/deliveries", guard.RequireProjectRole(domain.RoleViewer, msgH.ListEmailDeliveries))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)

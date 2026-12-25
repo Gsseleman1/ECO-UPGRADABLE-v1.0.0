@@ -327,6 +327,14 @@ export const FIRST_FIVE_MINUTES: FirstFiveMinutesItem[] = [
     estimatedTime: "1 min",
   },
   {
+    id: "queues-email-studio",
+    title: "Enqueue a Durable Background Job & Send a Template Email",
+    description: "Create an HMAC-signed queue with DLQ replay and send a {{variable}} transactional email on /queues.",
+    href: "/queues",
+    actionLabel: "Open Queues & Email",
+    estimatedTime: "1 min",
+  },
+  {
     id: "check-security",
     title: "Review your Production Readiness Score",
     description: "Inspect your 0–100 hardening checklist and set up a security alert email or webhook.",

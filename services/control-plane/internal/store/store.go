@@ -356,4 +356,25 @@ type Store interface {
 	DeleteFeatureFlag(ctx context.Context, projectID, flagID string) error
 	InsertFeatureFlagEvent(ctx context.Context, ev domain.FeatureFlagEvent) error
 	ListFeatureFlagEvents(ctx context.Context, projectID, flagKey string, since time.Time, limit int) ([]domain.FeatureFlagEvent, error)
+
+	// Upgrade 24: Durable Background Queues & Transactional Email Studio
+	ListJobQueues(ctx context.Context, projectID string) ([]domain.JobQueue, error)
+	GetJobQueue(ctx context.Context, projectID, queueID string) (domain.JobQueue, error)
+	GetJobQueueByName(ctx context.Context, projectID, name string) (domain.JobQueue, error)
+	CreateJobQueue(ctx context.Context, q domain.JobQueue) (domain.JobQueue, error)
+	UpdateJobQueue(ctx context.Context, q domain.JobQueue) (domain.JobQueue, error)
+	DeleteJobQueue(ctx context.Context, projectID, queueID string) error
+	CreateQueueMessage(ctx context.Context, msg domain.QueueMessage) (domain.QueueMessage, error)
+	GetQueueMessage(ctx context.Context, projectID, queueID, messageID string) (domain.QueueMessage, error)
+	ListQueueMessages(ctx context.Context, projectID, queueID, status string, limit int) ([]domain.QueueMessage, error)
+	ListDueQueueMessages(ctx context.Context, queueID string, now time.Time, limit int) ([]domain.QueueMessage, error)
+	UpdateQueueMessage(ctx context.Context, msg domain.QueueMessage) (domain.QueueMessage, error)
+	ListEmailTemplates(ctx context.Context, projectID string) ([]domain.EmailTemplate, error)
+	GetEmailTemplate(ctx context.Context, projectID, templateID string) (domain.EmailTemplate, error)
+	GetEmailTemplateBySlug(ctx context.Context, projectID, slug string) (domain.EmailTemplate, error)
+	CreateEmailTemplate(ctx context.Context, tpl domain.EmailTemplate) (domain.EmailTemplate, error)
+	UpdateEmailTemplate(ctx context.Context, tpl domain.EmailTemplate) (domain.EmailTemplate, error)
+	DeleteEmailTemplate(ctx context.Context, projectID, templateID string) error
+	CreateEmailDelivery(ctx context.Context, d domain.EmailDelivery) (domain.EmailDelivery, error)
+	ListEmailDeliveries(ctx context.Context, projectID string, limit int) ([]domain.EmailDelivery, error)
 }

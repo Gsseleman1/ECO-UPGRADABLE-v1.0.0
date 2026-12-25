@@ -140,6 +140,12 @@ type MemoryStore struct {
 	// Upgrade 23: Edge Feature Flags, A/B Experiments & Instant Kill Switches
 	featureFlags      map[string]domain.FeatureFlag
 	featureFlagEvents []domain.FeatureFlagEvent
+
+	// Upgrade 24: Durable Background Queues & Transactional Email Studio
+	jobQueues       map[string]domain.JobQueue
+	queueMessages   map[string]domain.QueueMessage
+	emailTemplates  map[string]domain.EmailTemplate
+	emailDeliveries []domain.EmailDelivery
 }
 
 type memberEntry struct {
@@ -207,6 +213,9 @@ func NewMemoryStore() *MemoryStore {
 		aiVectorCollections:   make(map[string]domain.AIVectorCollection),
 		aiVectorDocuments:     make(map[string][]domain.AIVectorDocument),
 		featureFlags:          make(map[string]domain.FeatureFlag),
+		jobQueues:             make(map[string]domain.JobQueue),
+		queueMessages:         make(map[string]domain.QueueMessage),
+		emailTemplates:        make(map[string]domain.EmailTemplate),
 	}
 	s.seedDemoData()
 	return s

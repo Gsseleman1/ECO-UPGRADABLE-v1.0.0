@@ -405,3 +405,8 @@ Built a real, end-to-end migration engine and 4-step Console Wizard wired direct
 - **Database:** `migrations/039_edge_feature_flags.sql` (`feature_flags`, `feature_flag_events`).
 - **Control Plane:** `internal/flags` deterministic SHA-256 sticky bucketing, targeting rules (`country`, `user_id`, `email_domain`, `device`), 1-click Instant Kill Switch with audit logging, A/B lift + Upgrade 20 Core Web Vitals LCP attribution, and Edge Router Worker `/_popdeploy/flags` route.
 - **SDK & Console:** `@popdeploy/sdk` `pop.flags`, `/flags` Console studio, and `/guide` + `LandingPage` + Overview `/` showcase updates.
+## Upgrade 24: Durable Background Queues (with Dead-Letter Replay) & Transactional Email Studio
+- **Database (`migrations/040_queues_and_email_studio.sql`):** Idempotent `job_queues`, `queue_messages`, `email_templates`, and `email_deliveries` tables.
+- **Control Plane (`internal/messaging`):** SSRF-safe HMAC-SHA256 signed HTTP job dispatcher, exponential backoff retries, Dead-Letter Queue (DLQ) with 1-click replay, reusable `{{variable}}` email template studio with HTML XSS escaping and Resend/sandbox delivery logging, plus `sk_live_*` SDK endpoints.
+- **SDK (`@popdeploy/sdk`):** Added `pop.queues.enqueue(...)` and `pop.emails.send(...)`.
+- **Console UI & Showcase:** Added `/queues` (`Queues & Email`), sidebar nav, `/guide` highlight, LandingPage comparison row, Overview strip, and onboarding checklist item.

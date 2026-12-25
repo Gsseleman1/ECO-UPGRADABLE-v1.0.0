@@ -281,6 +281,26 @@ function OverviewPage() {
         </span>
       </Link>
 
+      {/* Upgrade 24: Durable Background Queues & Transactional Email Studio quick-access strip */}
+      <Link
+        href="/queues"
+        data-testid="overview-queues-strip"
+        className="group relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-xl border border-white/10 bg-[#0b0b0e] px-4 py-3 transition hover:border-red-500/45"
+      >
+        <div className="flex items-center gap-3">
+          <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-500/40 bg-red-600/15 text-xs font-bold text-red-400">
+            QE
+          </span>
+          <span>
+            <span className="block text-sm font-semibold text-white">Durable Background Queues (DLQ Replay) &amp; Transactional Email Studio</span>
+            <span className="block text-xs text-zinc-400">HMAC-signed async job queues with exponential backoff, 1-click DLQ replay &amp; reusable {"{{variable}}"} email templates via @popdeploy/sdk.</span>
+          </span>
+        </div>
+        <span className="text-xs font-semibold text-red-400 group-hover:text-red-300">
+          Open Queues &amp; Email →
+        </span>
+      </Link>
+
       {/* Upgrade 23: Edge Feature Flags, A/B Experiments & Instant Kill Switches quick-access strip */}
       <Link
         href="/flags"

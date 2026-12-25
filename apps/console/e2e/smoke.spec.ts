@@ -319,9 +319,9 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
     await expect(page.getByTestId("guide-card-databases")).toBeHidden();
 
     await page.getByTestId("checklist-toggle-first-deploy").click();
-    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 11 completed (9%)");
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 12 completed (8%)");
     await page.reload();
-    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 11 completed (9%)");
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 12 completed (8%)");
   });
 
   test("19. /welcome displays Why PopDeploy Replaces Vercel + Supabase comparison table", async ({ page }) => {
@@ -1190,5 +1190,63 @@ test.describe("PopDeploy Upgrade 23: Edge Feature Flags, A/B Experiments & Insta
     // Verify /guide showcase highlight
     await page.goto("/guide");
     await expect(page.getByTestId("guide-flags-highlight")).toBeVisible({ timeout: 15_000 });
+  });
+});
+test.describe("PopDeploy Upgrade 24: Durable Background Queues, DLQ Replay & Transactional Email Studio", () => {
+  test("41. /queues creates durable queue, enqueues & dispatches job, replays DLQ message, creates email template with {{name}}, sends test email, and renders /guide showcase", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/queues");
+    await expect(page.getByTestId("queues-page")).toBeVisible({ timeout: 15_000 });
+
+    // 1. Create queue & enqueue test job
+    const qName = "e2e-q-" + Math.floor(1000 + Math.random() * 8999);
+    await page.getByTestId("open-create-queue-btn").click();
+    await page.getByTestId("queue-name-input").fill(qName);
+    await page.getByTestId("queue-target-input").fill("http://127.0.0.1:8080/api/v1/dlq-test-404");
+    await page.getByTestId("queue-retries-input").fill("1");
+    await page.getByTestId("submit-create-queue-btn").click();
+    await expect(page.getByTestId("queue-card-" + qName)).toBeVisible({ timeout: 15_000 });
+
+    await page.getByTestId("queue-card-" + qName).click();
+    await page.getByTestId("enqueue-job-btn").click();
+    await expect(page.getByTestId("queues-notice")).toContainText(/Enqueued job/i, { timeout: 15_000 });
+
+    await page.getByTestId("dispatch-queue-btn").click();
+    await expect(page.getByTestId("queues-notice")).toContainText(/Dispatched/i, { timeout: 15_000 });
+
+    // 2. 1-Click Replay on DLQ message
+    let replayBtn = page.locator('[data-testid^="replay-msg-btn-"]').first();
+    if (!(await replayBtn.isVisible().catch(() => false))) {
+      const demoCard = page.getByTestId("queue-card-invoice-webhooks");
+      if (await demoCard.isVisible().catch(() => false)) {
+        await demoCard.click();
+      }
+      replayBtn = page.locator('[data-testid^="replay-msg-btn-"]').first();
+    }
+    await expect(replayBtn).toBeVisible({ timeout: 10_000 });
+    await replayBtn.click();
+    await expect(page.getByTestId("queues-notice")).toContainText(/Replayed DLQ job/i, { timeout: 15_000 });
+
+    // 3. Switch to Transactional Email Studio, create {{name}} template, send test email
+    await page.getByTestId("messaging-tab-emails").click();
+    await expect(page.getByTestId("email-studio-panel")).toBeVisible({ timeout: 10_000 });
+    const tplSlug = "e2e-tpl-" + Math.floor(1000 + Math.random() * 8999);
+    await page.getByTestId("email-tpl-slug-input").fill(tplSlug);
+    await page.getByTestId("email-tpl-name-input").fill("E2E Welcome");
+    await page.getByTestId("email-tpl-subject-input").fill("Hello {{name}} from PopDeploy");
+    await page.getByTestId("email-tpl-html-input").fill("<p>Hi {{name}}, welcome to {{workspace}}!</p>");
+    await expect(page.getByTestId("email-live-preview")).toContainText("Hi Amara");
+    await page.getByTestId("save-email-tpl-btn").click();
+    await expect(page.getByTestId("email-studio-notice")).toContainText(/Saved email template/i, { timeout: 15_000 });
+
+    await page.getByTestId("send-email-to-input").fill("e2e@popdeploy.dev");
+    await page.getByTestId("send-test-email-btn").click();
+    await expect(page.getByTestId("email-studio-notice")).toContainText(/sandbox_logged|sent/i, { timeout: 15_000 });
+    await expect(page.getByTestId("email-deliveries-table")).toContainText("e2e@popdeploy.dev", { timeout: 10_000 });
+    await expect(page.getByTestId("email-deliveries-table")).toContainText("Hello Amara from PopDeploy");
+
+    // 4. Verify /guide showcase highlight
+    await page.goto("/guide");
+    await expect(page.getByTestId("guide-queues-highlight")).toBeVisible({ timeout: 15_000 });
   });
 });

@@ -132,6 +132,12 @@ const COMPARE_ROWS: CompareRow[] = [
     supabase: "Manual pg_cron + pg_net",
   },
   {
+    capability: "Durable Background Queues (DLQ Replay) & Transactional Email Studio",
+    popdeploy: "Built-in (HMAC Queues + {{var}} Templates)",
+    vercel: "External QStash + Resend",
+    supabase: "Manual pgmq + external SMTP",
+  },
+  {
     capability: "Edge Feature Flags, A/B Experiments & Instant Kill Switches",
     popdeploy: "Built-in (Sticky Edge + LCP Lift)",
     vercel: "Enterprise add-on",
