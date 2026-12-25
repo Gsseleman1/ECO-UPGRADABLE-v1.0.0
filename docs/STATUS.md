@@ -6,6 +6,18 @@
 
 ---
 
+## Upgrade 21 — Full-Stack PR Preview Branches (Edge Preview + Isolated Postgres DB Branch, Schema Diff & Auto-Teardown) (December 25, 2026)
+
+- **Database Migration (`migrations/037_preview_db_branches.sql`):** Adds idempotent `preview_db_branches` and `preview_branch_events` tables (verified twice with `ON_ERROR_STOP=1` on Postgres 17.12).
+- **Go Control Plane (`internal/previewbranches` + `internal/builds/runner.go` + `internal/gitint/handlers.go` + `internal/server/server.go`):**
+  - Supports both live Neon Branches API (`DATABASE_PROVISIONER_MODE=live` + `NEON_API_KEY`) and isolated Postgres schemas (`pr_<num>_<shortid>`) with credential masking.
+  - Live `information_schema` Schema Diff engine generating safe, copyable Promotion SQL (`CREATE TABLE IF NOT EXISTS` / `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`).
+  - 6 RBAC-protected REST endpoints (`GET/POST /preview-branches`, `GET /diff`, `POST /reseed`, `DELETE`, `GET /events`).
+  - Wired into `builds.Runner` (auto-provisions/reuses PR DB branch and streams injected `DATABASE_URL` in live SSE build logs) and GitHub `pull_request` `closed` webhook (automatic teardown when PR closes/merges).
+- **Console UI + Showcase:** Added modular `PreviewBranchesPanel`, `CreatePreviewBranchModal`, and `SchemaDiffModal` wired into both `/deployments` (Preview Environments tab) and `/databases` (PR Preview Branches tab), plus updated `/guide`, `LandingPage`, Overview `/`, and `tutorial-steps.ts`.
+
+---
+
 ## Upgrade 18 — Full Multi-File Static / SPA / SSR Edge Asset CDN, Custom Redirects/Headers & Atomic Rollbacks (December 25, 2026)
 
 - **Database Migration (`migrations/034_edge_site_bundles.sql`):** Adds `site_asset_manifests` (project asset manifest history with `files_json`, `r2_prefix`, `spa_fallback`, and `is_active`) and `site_routing_rules` (`redirect | rewrite | header` edge routing rules). Verified twice idempotently on Postgres 17.12.

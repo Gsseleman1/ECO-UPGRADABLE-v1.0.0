@@ -319,9 +319,9 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
     await expect(page.getByTestId("guide-card-databases")).toBeHidden();
 
     await page.getByTestId("checklist-toggle-first-deploy").click();
-    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 8 completed (13%)");
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 9 completed (11%)");
     await page.reload();
-    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 8 completed (13%)");
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 9 completed (11%)");
   });
 
   test("19. /welcome displays Why PopDeploy Replaces Vercel + Supabase comparison table", async ({ page }) => {
@@ -1070,5 +1070,42 @@ test.describe("Upgrade 20: Built-In Privacy-First Edge Web Analytics & Speed Ins
     await page.goto("/guide");
     await expect(page.getByTestId("guide-analytics-highlight")).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId("guide-analytics-highlight")).toContainText(/Edge Web Analytics & Speed Insights/i);
+  });
+});
+
+test.describe("PopDeploy Upgrade 21: Full-Stack PR Preview Branches", () => {
+  test("38. /deployments Preview Environments creates PR DB branch, views Schema Diff + Promotion SQL, reseeds, destroys & checks /guide", async ({ page }) => {
+    const prNum = String(300 + (Date.now() % 600));
+    await signIn(page);
+    await page.goto("/deployments");
+    await page.getByTestId("tab-preview-environments").click();
+    await expect(page.getByTestId("preview-db-branches-panel")).toBeVisible({ timeout: 15_000 });
+
+    // 1. Provision a new PR Preview DB Branch
+    await page.getByTestId("open-create-preview-branch-btn").click();
+    await expect(page.getByTestId("create-preview-branch-modal")).toBeVisible();
+    await page.getByTestId("preview-branch-pr-input").fill(prNum);
+    await page.getByTestId("preview-branch-git-input").fill("feat/upgrade21-e2e-" + prNum);
+    await page.getByTestId("submit-create-preview-branch-btn").click();
+    await expect(page.getByTestId("preview-branches-notice")).toContainText(new RegExp("PR #" + prNum, "i"), { timeout: 15_000 });
+    await expect(page.getByTestId("preview-branch-card-" + prNum).first()).toBeVisible({ timeout: 10_000 });
+
+    // 2. View Schema Diff + Promotion SQL modal
+    await page.getByTestId("diff-preview-branch-" + prNum).first().click();
+    await expect(page.getByTestId("schema-diff-modal")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("promotion-sql-code")).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId("close-schema-diff-btn").click();
+
+    // 3. Reseed from parent branch
+    await page.getByTestId("reseed-preview-branch-" + prNum).first().click();
+    await expect(page.getByTestId("preview-branches-notice")).toContainText(/Reseeded preview branch/i, { timeout: 15_000 });
+
+    // 4. Destroy branch
+    await page.getByTestId("destroy-preview-branch-" + prNum).first().click();
+    await expect(page.getByTestId("preview-branches-notice")).toContainText(/Destroyed isolated preview DB branch/i, { timeout: 15_000 });
+
+    // 5. Verify /guide showcases Full-Stack PR Preview Branches
+    await page.goto("/guide");
+    await expect(page.getByTestId("guide-preview-branches-highlight")).toBeVisible({ timeout: 10_000 });
   });
 });

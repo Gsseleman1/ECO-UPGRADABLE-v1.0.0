@@ -1,6 +1,7 @@
 "use client";
 
 import { PreviewEnvironmentsPanel } from "@/components/PreviewEnvironmentsPanel";
+import { PreviewBranchesPanel } from "@/components/preview-branches/PreviewBranchesPanel";
 import { GitAutoDeployPanel } from "@/components/GitAutoDeployPanel";
 import { BuildPipelinePanel } from "@/components/BuildPipelinePanel";
 import { EdgeAssetCdnPanel } from "@/components/EdgeAssetCdnPanel";
@@ -205,7 +206,7 @@ export default function DeploymentsPage() {
 
       <div className="flex flex-wrap items-center gap-2 border-b border-[#27272a] pb-2 text-xs">
         <button type="button" onClick={() => setTab("deployments")} className={"rounded-lg px-3 py-1.5 font-medium transition-colors " + (tab === "deployments" ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:text-zinc-200")}>All Deployments</button>
-        <button type="button" onClick={() => setTab("previews")} className={"rounded-lg px-3 py-1.5 font-medium transition-colors " + (tab === "previews" ? "bg-zinc-800 text-red-300" : "text-zinc-400 hover:text-zinc-200")}>Preview Environments</button>
+        <button type="button" data-testid="tab-preview-environments" onClick={() => setTab("previews")} className={"rounded-lg px-3 py-1.5 font-medium transition-colors " + (tab === "previews" ? "bg-zinc-800 text-red-300" : "text-zinc-400 hover:text-zinc-200")}>Preview Environments</button>
         <button type="button" onClick={() => setTab("git")} data-testid="tab-git-autodeploy" className={"rounded-lg px-3 py-1.5 font-medium transition-colors " + (tab === "git" ? "bg-red-600/20 text-red-300 border border-red-500/30" : "text-zinc-400 hover:text-zinc-200")}>Git Auto-Deploy</button>
       </div>
 
@@ -218,7 +219,10 @@ export default function DeploymentsPage() {
           }}
         />
       ) : tab === "previews" && activeProject ? (
-        <PreviewEnvironmentsPanel projectId={activeProject.id} />
+        <div className="space-y-6">
+          <PreviewBranchesPanel projectId={activeProject.id} />
+          <PreviewEnvironmentsPanel projectId={activeProject.id} />
+        </div>
       ) : (
       <>
       {activeProject && (

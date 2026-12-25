@@ -325,4 +325,12 @@ type Store interface {
 	ListAnalyticsVitals(ctx context.Context, projectID string, since time.Time, limit int) ([]domain.AnalyticsVital, error)
 	GetAnalyticsSettings(ctx context.Context, projectID string) (domain.AnalyticsSettings, error)
 	UpsertAnalyticsSettings(ctx context.Context, settings domain.AnalyticsSettings) (domain.AnalyticsSettings, error)
+
+	// Upgrade 21: Full-Stack PR Preview Branches (Isolated Postgres DB Branches)
+	CreatePreviewDBBranch(ctx context.Context, b domain.PreviewDBBranch) (domain.PreviewDBBranch, error)
+	GetPreviewDBBranch(ctx context.Context, projectID, branchID string) (domain.PreviewDBBranch, error)
+	ListPreviewDBBranches(ctx context.Context, projectID string) ([]domain.PreviewDBBranch, error)
+	UpdatePreviewDBBranch(ctx context.Context, b domain.PreviewDBBranch) (domain.PreviewDBBranch, error)
+	AppendPreviewBranchEvent(ctx context.Context, ev domain.PreviewBranchEvent) (domain.PreviewBranchEvent, error)
+	ListPreviewBranchEvents(ctx context.Context, projectID, branchID string, limit int) ([]domain.PreviewBranchEvent, error)
 }

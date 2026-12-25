@@ -126,6 +126,10 @@ type MemoryStore struct {
 	analyticsPageviews []domain.AnalyticsPageview
 	analyticsVitals    []domain.AnalyticsVital
 	analyticsSettings  map[string]domain.AnalyticsSettings
+
+	// Upgrade 21: Full-Stack PR Preview Branches
+	previewDBBranches   map[string]domain.PreviewDBBranch
+	previewBranchEvents map[string][]domain.PreviewBranchEvent
 }
 
 type memberEntry struct {
@@ -186,6 +190,8 @@ func NewMemoryStore() *MemoryStore {
 		cronJobRuns:           make(map[string][]domain.CronJobRun),
 		dbEventWebhooks:       make(map[string]domain.DBEventWebhook),
 		analyticsSettings:     make(map[string]domain.AnalyticsSettings),
+		previewDBBranches:     make(map[string]domain.PreviewDBBranch),
+		previewBranchEvents:   make(map[string][]domain.PreviewBranchEvent),
 	}
 	s.seedDemoData()
 	return s

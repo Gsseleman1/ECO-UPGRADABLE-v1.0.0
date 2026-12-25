@@ -40,6 +40,11 @@ type BuildTrigger interface {
 	TriggerFromWebhook(ctx context.Context, project domain.Project, repoURL, branch, commitSHA string, prNumber int, triggerSource string) (domain.BuildRun, error)
 }
 
+// PreviewBranchTeardown cleans up isolated PR preview DB branches when a GitHub PR closes or merges.
+type PreviewBranchTeardown interface {
+	TeardownForPR(ctx context.Context, projectID string, prNumber int, merged bool) (int, error)
+}
+
 type Handler struct {
 	Store            store.Store
 	Obs              *observability.Hub
@@ -49,6 +54,7 @@ type Handler struct {
 	Quotas           *billing.QuotaGuard
 	Jobs             *jobs.Manager
 	Builds           BuildTrigger
+	PreviewBranches  PreviewBranchTeardown
 	APIPublicURL     string
 	WorkersSubdomain string
 	DeployMode       string
@@ -574,6 +580,7 @@ func (h *Handler) GitHubWebhook(w http.ResponseWriter, r *http.Request) {
 			PullRequest *struct {
 				Number int    `json:"number"`
 				Title  string `json:"title"`
+				Merged bool   `json:"merged"`
 				Head   struct {
 					Ref string `json:"ref"`
 					SHA string `json:"sha"`
@@ -603,6 +610,26 @@ func (h *Handler) GitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		pusher := ""
 		if prPayload.Sender != nil {
 			pusher = prPayload.Sender.Login
+		}
+		if act == "closed" && prNum > 0 && h.PreviewBranches != nil {
+			merged := prPayload.PullRequest != nil && prPayload.PullRequest.Merged
+			destroyedCount, _ := h.PreviewBranches.TeardownForPR(r.Context(), project.ID, prNum, merged)
+			del, _ := h.Store.CreateGitHubWebhookDelivery(r.Context(), domain.GitHubWebhookDelivery{
+				ProjectID: project.ID, OrgID: project.OrgID, DeliveryID: deliveryID,
+				EventType: "pull_request", Branch: prBranch, CommitSHA: prSHA, CommitMessage: prTitle, Pusher: pusher,
+				Status: "processed",
+			})
+			httputil.WriteJSON(w, http.StatusOK, map[string]any{
+				"ok":                    true,
+				"event":                 "pull_request",
+				"action":                "closed",
+				"merged":                merged,
+				"pr_number":             prNum,
+				"status":                "teardown_complete",
+				"destroyed_db_branches": destroyedCount,
+				"delivery":              del,
+			})
+			return
 		}
 		if (act != "opened" && act != "synchronize" && act != "reopened") || !gc.PreviewDeploysEnabled || prNum <= 0 {
 			del, _ := h.Store.CreateGitHubWebhookDelivery(r.Context(), domain.GitHubWebhookDelivery{

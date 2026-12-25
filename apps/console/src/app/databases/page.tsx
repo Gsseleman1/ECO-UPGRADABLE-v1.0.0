@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Check, Code2, Copy, Database, Eye, EyeOff, GitFork, Pause, Play, Plus, Terminal, Trash2 } from "lucide-react";
+import { Check, Code2, GitBranch, Copy, Database, Eye, EyeOff, GitFork, Pause, Play, Plus, Terminal, Trash2 } from "lucide-react";
 import type { DatabaseConnectionInfo, DatabaseInstance, DatabaseProvisionerStatus, DatabaseTier, Job } from "@eco/shared-types";
 import { apiClient, NEON_REGIONS } from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
@@ -9,6 +9,7 @@ import { useConsole } from "@/components/ConsoleProvider";
 import { PollingControls } from "@/components/PollingControls";
 import { DatabaseBackupsPanel } from "@/components/DatabaseBackupsPanel";
 import { SqlStudioPanel } from "@/components/SqlStudioPanel";
+import { PreviewBranchesPanel } from "@/components/preview-branches/PreviewBranchesPanel";
 import { ActionButton, EmptyState, ErrorBanner, Modal, SkeletonTable } from "@/components/ui";
 
 type ConnMode = "pooled" | "direct";
@@ -250,7 +251,7 @@ export default function DatabasesPage() {
   const [branchName, setBranchName] = useState("");
   const [branchPIT, setBranchPIT] = useState("");
   const [branching, setBranching] = useState(false);
-  const [activeTab, setActiveTab] = useState<"manage" | "studio">("manage");
+  const [activeTab, setActiveTab] = useState<"manage" | "studio" | "pr-branches">("manage");
   const [studioDbId, setStudioDbId] = useState<string>("");
 
   const openSqlStudio = (dbId: string) => {
@@ -365,11 +366,26 @@ export default function DatabasesPage() {
         >
           <Code2 className="h-3.5 w-3.5" /> SQL Studio
         </button>
+        <button
+          type="button"
+          data-testid="tab-pr-preview-branches"
+          onClick={() => setActiveTab("pr-branches")}
+          className={
+            "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors " +
+            (activeTab === "pr-branches"
+              ? "bg-red-600 text-white"
+              : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100")
+          }
+        >
+          <GitBranch className="h-3.5 w-3.5" /> PR Preview Branches
+        </button>
       </div>
 
             {error && <ErrorBanner message={error} onRetry={load} />}
 
-      {activeTab === "studio" && activeProject ? (
+      {activeTab === "pr-branches" && activeProject ? (
+        <PreviewBranchesPanel projectId={activeProject.id} />
+      ) : activeTab === "studio" && activeProject ? (
         <SqlStudioPanel
           projectId={activeProject.id}
           databases={databases}

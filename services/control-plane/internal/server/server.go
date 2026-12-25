@@ -27,6 +27,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/middleware"
 	"github.com/eco-upgradable/control-plane/internal/migrations"
 	"github.com/eco-upgradable/control-plane/internal/observability"
+	"github.com/eco-upgradable/control-plane/internal/previewbranches"
 	"github.com/eco-upgradable/control-plane/internal/orgs"
 	"github.com/eco-upgradable/control-plane/internal/payments"
 	"github.com/eco-upgradable/control-plane/internal/projects"
@@ -73,6 +74,8 @@ type Deps struct {
 	BaaSBroker *baas.RealtimeBroker
 	// Upgrade 19 (optional; built from config if nil)
 	AutomationService *automation.Service
+	// Upgrade 21 (optional; built from config if nil)
+	PreviewBranchService *previewbranches.Service
 }
 
 // New builds the HTTP handler with explicit dependencies.
@@ -392,10 +395,27 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 
 	// Git integration, GitHub auto-deploy webhooks & preview environments (Batch 7 + Upgrade 2)
 	meterRec := metering.NewRecorder(st, logger)
+	// Upgrade 21: Full-Stack PR Preview Branches (Edge Preview + Isolated Postgres DB Branch)
+	previewBranchSvc := deps.PreviewBranchService
+	if previewBranchSvc == nil {
+		previewBranchSvc = &previewbranches.Service{
+			Store: st,
+			Adapter: &previewbranches.Adapter{
+				NeonMode:       cfg.DatabaseProvisionerMode,
+				NeonAPIKey:     cfg.NeonAPIKey,
+				NeonAPIBaseURL: cfg.NeonAPIBaseURL,
+			},
+			Cipher:           ring,
+			Obs:              obs,
+			WorkersSubdomain: cfg.CloudflareWorkersSubdomain,
+		}
+	}
+
 	// Upgrade 15: Real Git-to-Build Pipeline & Live Build Logs (SSE)
 	buildRunner := deps.BuildRunner
 	if buildRunner == nil {
 		buildRunner = &builds.Runner{
+			PreviewBranches:           previewBranchSvc,
 			Store:                     st,
 			Broker:                    builds.NewBuildLogBroker(),
 			Obs:                       obs,
@@ -424,6 +444,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 		Quotas:           quotaGuard,
 		Jobs:             deps.Jobs,
 		Builds:           buildRunner,
+		PreviewBranches:  previewBranchSvc,
 		APIPublicURL:     cfg.APIPublicURL,
 		WorkersSubdomain: cfg.CloudflareWorkersSubdomain,
 		DeployMode:       cfg.DeployMode,
@@ -647,6 +668,15 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/analytics/summary", guard.RequireProjectRole(domain.RoleViewer, analyticsH.GetSummary))
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/analytics/settings", guard.RequireProjectRole(domain.RoleViewer, analyticsH.GetSettings))
 	mux.HandleFunc("PUT /api/v1/projects/{projectId}/analytics/settings", guard.RequireProjectRole(domain.RoleDeveloper, analyticsH.UpdateSettings))
+
+	// Upgrade 21: Full-Stack PR Preview Branches (Isolated Postgres DB Branch + Schema Diff + Auto-Teardown)
+	previewBranchH := &previewbranches.Handler{Store: st, Service: previewBranchSvc}
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/preview-branches", guard.RequireProjectRole(domain.RoleViewer, previewBranchH.List))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/preview-branches", guard.RequireProjectRole(domain.RoleDeveloper, previewBranchH.Create))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/preview-branches/{branchId}/diff", guard.RequireProjectRole(domain.RoleViewer, previewBranchH.Diff))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/preview-branches/{branchId}/reseed", guard.RequireProjectRole(domain.RoleDeveloper, previewBranchH.Reseed))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/preview-branches/{branchId}", guard.RequireProjectRole(domain.RoleDeveloper, previewBranchH.Destroy))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/preview-branches/{branchId}/events", guard.RequireProjectRole(domain.RoleViewer, previewBranchH.Events))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)

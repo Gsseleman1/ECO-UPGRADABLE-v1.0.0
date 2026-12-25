@@ -295,6 +295,14 @@ export const FIRST_FIVE_MINUTES: FirstFiveMinutesItem[] = [
     estimatedTime: "1 min",
   },
   {
+    id: "pr-preview-branches",
+    title: "Provision a Full-Stack PR Preview DB Branch",
+    description: "Pair a Git PR Edge URL with an isolated Postgres branch, inspect Schema Diff + Promotion SQL, and test auto-teardown.",
+    href: "/deployments",
+    actionLabel: "Open Preview Branches",
+    estimatedTime: "1 min",
+  },
+  {
     id: "edge-analytics",
     title: "Inspect Edge Web Analytics & Core Web Vitals",
     description: "Send a cookieless test beacon and check your Real Experience Score (LCP, INP, CLS, FCP, TTFB).",

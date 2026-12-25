@@ -16,6 +16,7 @@ import {
   Sparkles,
   ArrowUpCircle,
   BarChart3,
+  GitBranch,
 } from "lucide-react";
 import type { DatabaseInstance, Deployment, R2Bucket } from "@eco/shared-types";
 import { apiClient } from "@/lib/api";
@@ -277,6 +278,26 @@ function OverviewPage() {
         </div>
         <span className="text-xs font-semibold text-red-400 group-hover:text-red-300">
           Open Cron &amp; Triggers →
+        </span>
+      </Link>
+
+      {/* Upgrade 21: Full-Stack PR Preview Branches quick-access strip */}
+      <Link
+        href="/deployments"
+        data-testid="overview-preview-branches-strip"
+        className="group relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-xl border border-white/10 bg-[#0b0b0e] px-4 py-3 transition hover:border-red-500/45"
+      >
+        <div className="flex items-center gap-3">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-red-500/35 bg-red-600/15 text-red-400">
+            <GitBranch className="h-4 w-4" />
+          </span>
+          <span>
+            <span className="block text-sm font-semibold text-white">Full-Stack PR Preview Branches</span>
+            <span className="block text-xs text-zinc-400">Pair every Git PR Edge URL with an isolated Postgres DB branch, auto-injected DATABASE_URL, live Schema Diff &amp; auto-teardown on merge.</span>
+          </span>
+        </div>
+        <span className="text-xs font-semibold text-red-400 group-hover:text-red-300">
+          Open Preview Branches →
         </span>
       </Link>
 

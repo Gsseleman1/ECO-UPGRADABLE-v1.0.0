@@ -52,8 +52,14 @@ type TriggerRequest struct {
 	InlineStarter bool
 }
 
+// PreviewBranchEnsurer provisions or reuses an isolated PR preview database branch during PR builds.
+type PreviewBranchEnsurer interface {
+	EnsureForPRBuild(ctx context.Context, project domain.Project, prNumber int, gitBranch string) (domain.PreviewDBBranch, bool, error)
+}
+
 // Runner executes Git-to-Build pipelines asynchronously in bounded, sandboxed workspaces.
 type Runner struct {
+	PreviewBranches           PreviewBranchEnsurer
 	Store                     store.Store
 	Broker                    *BuildLogBroker
 	Obs                       *observability.Hub
@@ -347,6 +353,20 @@ func (r *Runner) execute(run domain.BuildRun, project domain.Project, cfg domain
 				Message:   fmt.Sprintf("[%s] %s", step, line),
 				Fields:    map[string]any{"build_id": run.ID, "step": step, "seq": n},
 			})
+		}
+	}
+
+	// Upgrade 21: For PR builds, automatically provision or reuse an isolated Postgres DB branch and log injected DATABASE_URL.
+	if run.PRNumber > 0 && r.PreviewBranches != nil {
+		if prBranch, created, bErr := r.PreviewBranches.EnsureForPRBuild(ctx, project, run.PRNumber, run.Branch); bErr == nil {
+			verb := "Reused"
+			if created {
+				verb = "Provisioned"
+			}
+			logLine("db_branch", "stdout", fmt.Sprintf("%s isolated %s preview DB branch %s for PR #%d", verb, prBranch.Provider, prBranch.BranchName, run.PRNumber))
+			logLine("db_branch", "stdout", fmt.Sprintf("Injected DATABASE_URL=%s into preview runtime", prBranch.ConnectionURIMasked))
+		} else {
+			logLine("db_branch", "stderr", fmt.Sprintf("Preview DB branch skipped: %v", bErr))
 		}
 	}
 
