@@ -166,6 +166,9 @@ type MemoryStore struct {
 	migrationSafetyRuns map[string]domain.MigrationSafetyRun
 	projectBudgets      map[string]domain.ProjectBudget
 	projectBudgetEvents []domain.ProjectBudgetEvent
+
+	// Upgrade 31: PopApp Full-Stack Pilot & Reliability Evidence Packs
+	pilotEvidenceRuns []domain.PilotEvidenceRun
 }
 
 type memberEntry struct {

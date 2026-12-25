@@ -43,6 +43,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/templates"
 	"github.com/eco-upgradable/control-plane/internal/upgrades"
 	"github.com/eco-upgradable/control-plane/internal/budgets"
+	"github.com/eco-upgradable/control-plane/internal/evidence"
 	"github.com/eco-upgradable/control-plane/internal/migrationsafety"
 	"github.com/eco-upgradable/control-plane/internal/openapi"
 	"github.com/eco-upgradable/control-plane/internal/releases"
@@ -854,6 +855,20 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("GET /api/v1/openapi.json", openapiH.OpenAPIJSON)
 	mux.HandleFunc("OPTIONS /api/v1/platform/compatibility", openapiH.Preflight)
 	mux.HandleFunc("GET /api/v1/platform/compatibility", openapiH.CompatibilityMatrix)
+
+	// Upgrade 31: Synthetic PopApp Social App Pilot & Reliability Evidence Packs
+	evidenceH := &evidence.Handler{
+		Store: st,
+		Service: &evidence.Service{
+			Store:    st,
+			Releases: releasesH.Service,
+			Budgets:  budgetsH.Service,
+		},
+	}
+	mux.HandleFunc("OPTIONS /api/v1/platform/evidence", evidenceH.PublicPreflight)
+	mux.HandleFunc("GET /api/v1/platform/evidence", evidenceH.GetPlatformEvidence)
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/evidence", guard.RequireProjectRole(domain.RoleViewer, evidenceH.ListProjectEvidence))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/evidence/run-pilot", guard.RequireProjectRole(domain.RoleDeveloper, evidenceH.RunProjectPilot))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)

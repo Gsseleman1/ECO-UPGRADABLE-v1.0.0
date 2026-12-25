@@ -24,6 +24,7 @@ import { useConsole } from "@/components/ConsoleProvider";
 import { ActionButton, EmptyState, ErrorBanner, SkeletonTable } from "@/components/ui";
 import { LiveLogStreamPanel } from "@/components/LiveLogStreamPanel";
 import { UptimeMonitorsCard } from "@/components/UptimeMonitorsCard";
+import { PilotEvidencePanel } from "@/components/PilotEvidencePanel";
 
 const WINDOWS: { value: WorkerMetricsWindow; label: string }[] = [
   { value: "1h", label: "1h" },
@@ -305,7 +306,9 @@ export default function ObservabilityPage() {
             onError={handleError}
           />
 
-          <UptimeMonitorsCard
+          <PilotEvidencePanel projectId={activeProject?.id} />
+
+      <UptimeMonitorsCard
             projectId={activeProject.id}
             canWrite={canWrite}
             onNotify={notify}

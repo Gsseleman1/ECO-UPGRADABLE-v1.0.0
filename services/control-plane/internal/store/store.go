@@ -426,4 +426,9 @@ type Store interface {
 	UpsertProjectBudget(ctx context.Context, b domain.ProjectBudget) (domain.ProjectBudget, error)
 	RecordProjectBudgetEvent(ctx context.Context, ev domain.ProjectBudgetEvent) (domain.ProjectBudgetEvent, error)
 	ListProjectBudgetEvents(ctx context.Context, projectID string, limit int) ([]domain.ProjectBudgetEvent, error)
+
+	// Upgrade 31: PopApp Full-Stack Pilot & Reliability Evidence Packs
+	CreatePilotEvidenceRun(ctx context.Context, run domain.PilotEvidenceRun) (domain.PilotEvidenceRun, error)
+	ListPilotEvidenceRuns(ctx context.Context, projectID, suiteName string, limit int) ([]domain.PilotEvidenceRun, error)
+	LatestPilotEvidenceBySuite(ctx context.Context) (map[string]domain.PilotEvidenceRun, error)
 }

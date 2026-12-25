@@ -308,6 +308,28 @@ function OverviewPage() {
             Open Migration Safety →
           </span>
         </Link>
+        <Link
+          href="/observability"
+          data-testid="overview-upgrade31-strip"
+          className="group flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-[#0a0a0c] px-4 py-3 transition hover:border-red-500/60"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-red-500/30 bg-red-500/10 font-mono text-xs font-bold text-red-400">
+              RTO
+            </span>
+            <div>
+              <div className="text-sm font-semibold text-white">
+                PopApp Social Pilot, Timed Backup/Restore &amp; Reliability Evidence Pack
+              </div>
+              <div className="text-xs text-zinc-400">
+                Measured PG 17.12 drills: 6/6 PopApp pilot, 1ms canary rollback RTO, 31ms scratch-DB restore RTO (100% SHA-256 parity)
+              </div>
+            </div>
+          </div>
+          <span className="text-xs font-semibold text-red-400 group-hover:text-red-300">
+            Run Live Pilot Drill →
+          </span>
+        </Link>
         <CompatibilityMatrixPanel compact testId="overview-compatibility-matrix" />
       </div>
 

@@ -287,14 +287,14 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
     await page.getByTestId("open-guided-tour-btn").click();
     const modal = page.getByTestId("guided-tour-modal");
     await expect(modal).toBeVisible();
-    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 1 of 11");
+    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 1 of 13");
 
     await modal.getByTestId("guided-tour-next").click();
-    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 2 of 11");
+    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 2 of 13");
     await expect(modal).toContainText("Edge Deployments & GitHub Auto-Deploy");
 
     await modal.getByTestId("guided-tour-pill-observability").click();
-    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 6 of 11");
+    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 6 of 13");
     await expect(modal).toContainText("Live Worker Observability & Logs");
 
     await modal.getByTestId("guided-tour-take-me-there").click();
@@ -1420,5 +1420,34 @@ test.describe("PopDeploy Upgrade 30: Migration Safety System, Budget Guardrails,
     await page.goto("/welcome");
     await expect(page.getByTestId("landing-compatibility-matrix")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("landing-compatibility-matrix-openapi-link")).toHaveAttribute("href", /openapi\.json/);
+  });
+});
+
+
+test.describe("PopDeploy Upgrade 31: PopApp Social Pilot, Timed Backup/Restore & Published Reliability Evidence Pack", () => {
+  test("46. /observability PilotEvidencePanel live drill run + /guide, /, and /welcome reliability evidence highlights", async ({ page }) => {
+    await signIn(page);
+
+    // 1. /observability PilotEvidencePanel displays all 4 verified drill cards and runs a live pilot drill
+    await page.goto("/observability");
+    await expect(page.getByTestId("pilot-evidence-panel")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("evidence-card-popapp_social_pilot")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("evidence-card-isolation_matrix")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("evidence-card-canary_rollback_drill")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("evidence-card-backup_restore_drill")).toBeVisible({ timeout: 15_000 });
+
+    await page.getByTestId("run-live-pilot-btn").click();
+    await expect(page.getByTestId("pilot-runs-history")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("pilot-run-row").first()).toContainText("popapp_social_pilot", { timeout: 15_000 });
+
+    // 2. Verify /guide, / Overview, and /welcome highlights
+    await page.goto("/guide");
+    await expect(page.getByTestId("guide-upgrade31-highlight")).toBeVisible({ timeout: 15_000 });
+
+    await page.goto("/");
+    await expect(page.getByTestId("overview-upgrade31-strip")).toBeVisible({ timeout: 15_000 });
+
+    await page.goto("/welcome");
+    await expect(page.getByTestId("landing-evidence-highlight")).toBeVisible({ timeout: 15_000 });
   });
 });

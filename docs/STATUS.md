@@ -6,6 +6,19 @@
 
 ---
 
+## Upgrade 31 — Synthetic PopApp Social App Pilot, Timed Backup/Restore & Canary Rollback Drills, and Reliability Evidence Pack (December 25, 2026)
+
+- **Database Migration (`migrations/045_pilot_evidence_packs.sql`):** Adds idempotent `pilot_evidence_runs` table with JSONB measured telemetry and composite indexes (verified twice idempotently on PostgreSQL 17.12).
+- **Go Control Plane (`internal/domain/evidence.go`, `internal/store/evidence_*.go`, `internal/evidence/*`, `internal/openapi/spec.go`, `internal/server/server.go`):**
+  - Public `GET /api/v1/platform/evidence` (CORS, `Cache-Control: public, max-age=30`, deterministic SHA-256 `ETag` + `304 Not Modified`).
+  - Org-scoped `GET /api/v1/projects/{projectId}/evidence` (Viewer+) and `POST /api/v1/projects/{projectId}/evidence/run-pilot` (Developer+, executes 6 live timed checks + canary rollback and persists measured telemetry).
+- **Measured PostgreSQL 17.12 Drills (`internal/integration/upgrade31_popapp_pilot_test.go`, `docs/UPGRADE31_PILOT_EVIDENCE.md`):**
+  - `TestUpgrade31_PopAppFullStackPilot`: 3 end-users (`alice`, `bob`, `charlie`), native `SET LOCAL` RLS (public `feed_posts`, private `direct_messages` with 0-row leak for `bob`), instant `401 token_revoked` on logout, signed R2 tamper/cross-project guard, durable queue DLQ replay, release canary 5%→25%→100% + **1 ms** internal (**3 ms** HTTP) timed rollback, and 402 budget hard-cap enforcement.
+  - `TestUpgrade31_TimedBackupRestoreDrill`: Real `pg_dump` (**68 ms**) + scratch-DB `psql` restore RTO (**31 ms**), **0 s** RPO, **100% SHA-256 parity** across 3 tables / 85 rows (`82c15c29c3b8a7fdfd08df092d6d49384816affc99beeebd82ca6e72a32b40f7`).
+- **Console UI (`/observability`, `/guide`, `/`, `/welcome`, Tutorial Step 13, E2E Test 46):** `PilotEvidencePanel` displays all 4 verified drill cards with real measured numbers and an interactive **Run Live Pilot Drill** button.
+
+---
+
 ## Upgrade 25 — On-the-Fly Edge Image Optimization & Signed R2 Storage SDK (December 25, 2026)
 
 - **Database Migration (`migrations/041_edge_image_opt_and_signed_r2.sql`):** Adds idempotent `image_opt_settings`, `storage_signed_tokens`, and `image_transform_events` tables with indexes (verified twice idempotently on Postgres 17.12 with `psql -v ON_ERROR_STOP=1`).

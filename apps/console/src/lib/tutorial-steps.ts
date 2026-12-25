@@ -262,6 +262,25 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
       "Parity mismatch strictly blocks cutover (409 parity_not_passed), and every project can export a Portable Exit Bundle anytime with zero vendor lock-in.",
     keywords: ["migration", "safety", "supabase", "wedge", "parity", "checksum", "exit bundle", "budget", "hard cap", "openapi", "compatibility"],
   },
+  {
+    id: "popapp-pilot-evidence",
+    number: 13,
+    title: "PopApp Social Pilot, Timed Backup/Restore & Reliability Evidence Pack",
+    shortTitle: "Reliability Evidence",
+    category: "Operations & Security",
+    href: "/observability",
+    ctaLabel: "Open Reliability Evidence",
+    summary:
+      "Inspect real measured PostgreSQL 17.12 reliability proofs — PopApp full-stack social pilot (auth, SET LOCAL RLS, R2 signed media, DLQ queues, canary rollback, budget cap), 2×2 tenant isolation, and timed pg_dump/psql scratch-DB restore with SHA-256 parity — and run a live pilot drill on demand.",
+    howTo: [
+      "Open Observability (/observability) and inspect the 4 verified Reliability Evidence Pack cards (PopApp Pilot, 2×2 Isolation, Canary Rollback RTO, and pg_dump Backup/Restore RTO).",
+      "Click Run Live Pilot Drill to execute POST /api/v1/projects/{projectId}/evidence/run-pilot and inspect step-by-step millisecond timings.",
+      "Fetch GET /api/v1/platform/evidence (public with ETag/304) to embed verified SLO evidence in status pages or customer reviews.",
+    ],
+    proTip:
+      "Every metric in the Reliability Evidence Pack is captured from executed PostgreSQL 17.12 drills — never fabricated.",
+    keywords: ["popapp", "pilot", "evidence", "rto", "rpo", "backup", "restore", "pg_dump", "canary", "rollback", "reliability", "slo"],
+  },
 ];
 
 export const FIRST_FIVE_MINUTES: FirstFiveMinutesItem[] = [

@@ -101,6 +101,27 @@ func BuildSpec(serverURL string) map[string]any {
 			"/api/v1/projects/{projectId}/budget/record-spend":          map[string]any{"post": op("Budgets", "Record metered spend & evaluate threshold alerts / hard cap", bearer)},
 			"/api/v1/projects/{projectId}/budget/reset":                 map[string]any{"post": op("Budgets", "Reset monthly spend & clear hard cap", bearer)},
 			"/api/v1/openapi.json":                                      map[string]any{"get": op("Platform", "Machine-readable OpenAPI 3.1.0 specification (ETag cached)", nil)},
+			"/api/v1/platform/evidence": map[string]any{
+				"get": map[string]any{
+					"summary":   "Published reliability & pilot evidence pack (PopApp pilot, 2x2 isolation, canary rollback RTO, pg_dump backup/restore RTO)",
+					"tags":      []string{"Platform"},
+					"responses": map[string]any{"200": map[string]any{"description": "Verified reliability evidence summary"}, "304": map[string]any{"description": "Not Modified (ETag match)"}},
+				},
+			},
+			"/api/v1/projects/{projectId}/evidence": map[string]any{
+				"get": map[string]any{
+					"summary":   "List recorded reliability & pilot drill runs for a project",
+					"tags":      []string{"Reliability"},
+					"responses": map[string]any{"200": map[string]any{"description": "Project pilot evidence runs"}},
+				},
+			},
+			"/api/v1/projects/{projectId}/evidence/run-pilot": map[string]any{
+				"post": map[string]any{
+					"summary":   "Execute live PopApp social pilot & timed canary rollback drill and persist measured telemetry",
+					"tags":      []string{"Reliability"},
+					"responses": map[string]any{"201": map[string]any{"description": "Completed pilot evidence run"}},
+				},
+			},
 			"/api/v1/platform/compatibility":                            map[string]any{"get": op("Platform", "Honest GA / Beta / Experimental compatibility matrix", nil)},
 		},
 	}

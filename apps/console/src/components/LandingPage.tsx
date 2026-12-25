@@ -589,6 +589,32 @@ export function LandingPage() {
       </main>
 
       {/* Footer */}
+      <div className="mx-auto max-w-6xl px-6 pb-8">
+        <div
+          data-testid="landing-evidence-highlight"
+          className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-red-500/30 bg-[#0a0a0c] p-5"
+        >
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-[#ef4444]" />
+              <span className="text-sm font-semibold text-white">
+                Published Reliability Evidence Pack (Measured on PostgreSQL 17.12)
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-zinc-400">
+              PopApp social pilot (6/6 checks), 2×2 pooled SET LOCAL RLS isolation (8/8), canary rollback RTO <strong className="text-white">1ms</strong>, and timed <code className="text-zinc-200">pg_dump</code> / <code className="text-zinc-200">psql</code> scratch restore RTO <strong className="text-white">31ms</strong> with 100% SHA-256 parity.
+            </p>
+          </div>
+          <Link
+            href="/observability"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#ef4444] px-4 py-2 text-xs font-semibold text-white hover:bg-red-500"
+          >
+            Inspect Live Evidence Pack
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+      </div>
+
       <div className="mx-auto max-w-6xl px-6 pb-16">
         <CompatibilityMatrixPanel testId="landing-compatibility-matrix" />
       </div>
