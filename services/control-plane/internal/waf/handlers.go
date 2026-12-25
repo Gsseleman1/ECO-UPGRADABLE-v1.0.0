@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/eco-upgradable/control-plane/internal/domain"
@@ -21,6 +22,102 @@ import (
 type Handler struct {
 	Store  store.Store
 	Engine *Engine
+
+	// manifests is the Upgrade 27 15s write-invalidated cache for PublicManifestJSON (lazy-initialized).
+	manifests manifestSnapshotCache
+}
+
+// manifestCacheTTL is the Upgrade 27 in-memory TTL for public Edge manifest snapshots.
+const manifestCacheTTL = 15 * time.Second
+
+// manifestCacheMaxEntries bounds the per-isolate manifest cache.
+const manifestCacheMaxEntries = 10000
+
+type manifestCacheEntry struct {
+	body      []byte
+	etag      string
+	expiresAt time.Time
+}
+
+// manifestSnapshotCache is a thread-safe, lazily-initialized TTL cache keyed by projectID.
+// The zero value is ready to use, so &Handler{...} literals keep working unchanged.
+type manifestSnapshotCache struct {
+	mu      sync.RWMutex
+	entries map[string]manifestCacheEntry
+	gens    map[string]uint64
+}
+
+func (c *manifestSnapshotCache) get(projectID string) (manifestCacheEntry, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.entries == nil {
+		return manifestCacheEntry{}, false
+	}
+	e, ok := c.entries[projectID]
+	if !ok || !time.Now().Before(e.expiresAt) {
+		return manifestCacheEntry{}, false
+	}
+	return e, true
+}
+
+// generation returns the current invalidation generation for projectID; callers capture it
+// before loading from the store so a concurrent write cannot be overwritten by a stale fill.
+func (c *manifestSnapshotCache) generation(projectID string) uint64 {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.gens == nil {
+		return 0
+	}
+	return c.gens[projectID]
+}
+
+func (c *manifestSnapshotCache) put(projectID string, gen uint64, body []byte, etag string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]manifestCacheEntry)
+	}
+	if c.gens[projectID] != gen {
+		return
+	}
+	if len(c.entries) >= manifestCacheMaxEntries {
+		now := time.Now()
+		for k, e := range c.entries {
+			if !now.Before(e.expiresAt) {
+				delete(c.entries, k)
+			}
+		}
+		if len(c.entries) >= manifestCacheMaxEntries {
+			c.entries = make(map[string]manifestCacheEntry)
+		}
+	}
+	c.entries[projectID] = manifestCacheEntry{body: body, etag: etag, expiresAt: time.Now().Add(manifestCacheTTL)}
+}
+
+func (c *manifestSnapshotCache) invalidate(projectID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries != nil {
+		delete(c.entries, projectID)
+	}
+	if c.gens == nil {
+		c.gens = make(map[string]uint64)
+	}
+	c.gens[projectID]++
+}
+
+// serveManifestEntry writes a cached or freshly built manifest with ETag / 304 handling.
+func serveManifestEntry(w http.ResponseWriter, r *http.Request, entry manifestCacheEntry, cacheState string) {
+	w.Header().Set("X-PopDeploy-Manifest-Cache", cacheState)
+	w.Header().Set("ETag", entry.etag)
+	w.Header().Set("Cache-Control", "public, max-age=15")
+	if inm := strings.TrimSpace(r.Header.Get("If-None-Match")); inm != "" && inm == entry.etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(entry.body)
 }
 
 func setPublicCORS(w http.ResponseWriter) {
@@ -137,6 +234,7 @@ func (h *Handler) ConsoleUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to save WAF policy", nil)
 		return
 	}
+	h.manifests.invalidate(projectID)
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"policy": saved})
 }
 
@@ -237,6 +335,7 @@ func (h *Handler) ConsoleCreateRule(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to create WAF rule", nil)
 		return
 	}
+	h.manifests.invalidate(projectID)
 	httputil.WriteJSON(w, http.StatusCreated, map[string]any{"rule": created})
 }
 
@@ -290,6 +389,7 @@ func (h *Handler) ConsoleUpdateRule(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to update WAF rule", nil)
 		return
 	}
+	h.manifests.invalidate(projectID)
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"rule": updated})
 }
 
@@ -305,6 +405,7 @@ func (h *Handler) ConsoleDeleteRule(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to delete WAF rule", nil)
 		return
 	}
+	h.manifests.invalidate(projectID)
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": ruleID})
 }
 
@@ -467,6 +568,11 @@ func (h *Handler) PublicManifestJSON(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_project", "projectId is required", nil)
 		return
 	}
+	if cached, ok := h.manifests.get(projectID); ok {
+		serveManifestEntry(w, r, cached, "HIT")
+		return
+	}
+	gen := h.manifests.generation(projectID)
 	policy, err := h.Store.GetWafPolicy(r.Context(), projectID)
 	if err != nil {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to load WAF policy", nil)
@@ -502,15 +608,9 @@ func (h *Handler) PublicManifestJSON(w http.ResponseWriter, r *http.Request) {
 	raw, _ := json.Marshal(payload)
 	sum := sha256.Sum256(raw)
 	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Cache-Control", "public, max-age=15")
-	if strings.TrimSpace(r.Header.Get("If-None-Match")) == etag {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(raw)
+	entry := manifestCacheEntry{body: raw, etag: etag}
+	h.manifests.put(projectID, gen, raw, etag)
+	serveManifestEntry(w, r, entry, "MISS")
 }
 
 func extractClientIP(r *http.Request) string {

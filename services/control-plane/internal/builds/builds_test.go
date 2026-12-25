@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -345,5 +346,97 @@ func TestRunner_RejectsPathTraversalAndUnsafeInputs(t *testing.T) {
 		Branch:  "main",
 	}); !errors.Is(err, builds.ErrInvalidBuildInput) {
 		t.Fatalf("expected file:// repo to be rejected when AllowLocalRepoFixtures=false, got %v", err)
+	}
+}
+
+// captureDeployAdapter records the Worker bundle bytes uploaded by the build runner.
+type captureDeployAdapter struct {
+	inner   deployments.DeployAdapter
+	mu      sync.Mutex
+	bundles [][]byte
+}
+
+func (c *captureDeployAdapter) Mode() string { return c.inner.Mode() }
+func (c *captureDeployAdapter) Deploy(ctx context.Context, req deployments.DeployRequest) (deployments.DeployResult, error) {
+	c.mu.Lock()
+	c.bundles = append(c.bundles, append([]byte(nil), req.BundleBytes...))
+	c.mu.Unlock()
+	return c.inner.Deploy(ctx, req)
+}
+func (c *captureDeployAdapter) GetDeploymentStatus(ctx context.Context, externalID string) (deployments.DeployStatus, error) {
+	return c.inner.GetDeploymentStatus(ctx, externalID)
+}
+func (c *captureDeployAdapter) Rollback(ctx context.Context, req deployments.RollbackRequest) (deployments.DeployResult, error) {
+	return c.inner.Rollback(ctx, req)
+}
+
+// TestUpgrade27_RunnerPropagatesAPIPublicURLIntoEdgeRouter verifies builds embed the configured
+// API_PUBLIC_URL as the Edge Router Worker's FLAGS_API_BASE (instead of hard-coding api.popdeploy.dev).
+func TestUpgrade27_RunnerPropagatesAPIPublicURLIntoEdgeRouter(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		apiURL  string
+		wantURL string
+	}{
+		{"custom staging URL", "https://api.staging.example.test/", "https://api.staging.example.test"},
+		{"default production URL", "", "https://api.popdeploy.dev"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := store.NewMemoryStore()
+			proj, err := st.GetProject(context.Background(), "prj_edge_01")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = st.UpsertBuildConfig(context.Background(), domain.ProjectBuildConfig{
+				ProjectID:       proj.ID,
+				Framework:       "auto",
+				BuildCommand:    "mkdir -p dist && echo '<h1>Upgrade 27</h1>' > dist/index.html",
+				OutputDirectory: "dist",
+				AutoDetect:      false,
+			})
+			repoURL := initLocalGitRepo(t, "main", map[string]string{"index.html": "<h1>Source</h1>"})
+			cap := &captureDeployAdapter{inner: deployments.NewDeployAdapterWithSubdomain("stub", "", "", "popdeployhq")}
+			runner := &builds.Runner{
+				Store:                     st,
+				Broker:                    builds.NewBuildLogBroker(),
+				Obs:                       observability.NewHub(),
+				Adapter:                   cap,
+				WorkersSubdomain:          "popdeployhq",
+				APIPublicURL:              tc.apiURL,
+				AllowPrivateNetworkProbes: true,
+				AllowLocalRepoFixtures:    true,
+				BuildTimeout:              30 * time.Second,
+			}
+			runner.Start(context.Background())
+			defer runner.Stop()
+			run, err := runner.Trigger(context.Background(), builds.TriggerRequest{
+				Project: proj, ActorID: "usr_dev_03", ActorEmail: "dev@acmecloud.dev",
+				RepoURL: repoURL, Branch: "main", TriggerSource: "manual",
+			})
+			if err != nil {
+				t.Fatalf("Trigger failed: %v", err)
+			}
+			done := waitForBuildDone(t, st, run.ID)
+			if done.Status != "succeeded" {
+				logs, _ := st.ListBuildLogs(context.Background(), run.ID, 200)
+				t.Fatalf("build status = %q (err=%q), logs=%+v", done.Status, done.ErrorMessage, logs)
+			}
+			cap.mu.Lock()
+			defer cap.mu.Unlock()
+			if len(cap.bundles) == 0 {
+				t.Fatalf("no deployment captured")
+			}
+			script := string(cap.bundles[len(cap.bundles)-1])
+			want := `const FLAGS_API_BASE = "` + tc.wantURL + `";`
+			if !strings.Contains(script, want) {
+				t.Fatalf("generated worker missing %s", want)
+			}
+			if tc.apiURL != "" && strings.Contains(script, `const FLAGS_API_BASE = "https://api.popdeploy.dev"`) {
+				t.Fatalf("custom APIPublicURL build still points at api.popdeploy.dev")
+			}
+			if !strings.Contains(script, "Edge Asset CDN Router Worker") {
+				t.Fatalf("expected Edge Asset CDN router bundle, got %d bytes", len(script))
+			}
+		})
 	}
 }

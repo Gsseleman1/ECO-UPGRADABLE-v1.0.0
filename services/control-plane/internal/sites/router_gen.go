@@ -248,41 +248,150 @@ function matchEdgeRule(rule, ip, country, method, pathname, ua) {
   return false;
 }
 
+// Upgrade 27: isolate-scoped sliding-window rate limiter (bounded to 5,000 keys, oldest-key eviction).
+const EDGE_WAF_RATE_MAX_KEYS = 5000;
+const EDGE_WAF_RATE_WINDOWS = new Map();
+const EDGE_WAF_DECISIONS = new WeakMap();
+
+function edgeWafSlidingWindowAllow(key, limit, windowMs) {
+  const now = Date.now();
+  const cutoff = now - windowMs;
+  const prev = EDGE_WAF_RATE_WINDOWS.get(key);
+  const kept = [];
+  if (Array.isArray(prev)) {
+    for (let i = 0; i < prev.length; i++) {
+      if (prev[i] > cutoff) kept.push(prev[i]);
+    }
+  }
+  if (kept.length >= limit) {
+    EDGE_WAF_RATE_WINDOWS.delete(key);
+    EDGE_WAF_RATE_WINDOWS.set(key, kept);
+    let retryAfter = Math.ceil((kept[0] + windowMs - now) / 1000);
+    if (!Number.isFinite(retryAfter) || retryAfter < 1) retryAfter = 1;
+    return { allowed: false, limit: limit, remaining: 0, retryAfter: retryAfter };
+  }
+  kept.push(now);
+  // Re-insert so Map iteration order tracks recency; the first key is the oldest.
+  EDGE_WAF_RATE_WINDOWS.delete(key);
+  EDGE_WAF_RATE_WINDOWS.set(key, kept);
+  if (EDGE_WAF_RATE_WINDOWS.size > EDGE_WAF_RATE_MAX_KEYS) {
+    // Opportunistically drop fully expired windows first, then evict oldest keys.
+    for (const [k, ts] of EDGE_WAF_RATE_WINDOWS) {
+      if (EDGE_WAF_RATE_WINDOWS.size <= EDGE_WAF_RATE_MAX_KEYS) break;
+      if (k !== key && (!ts.length || ts[ts.length - 1] <= cutoff)) EDGE_WAF_RATE_WINDOWS.delete(k);
+    }
+    while (EDGE_WAF_RATE_WINDOWS.size > EDGE_WAF_RATE_MAX_KEYS) {
+      const oldestKey = EDGE_WAF_RATE_WINDOWS.keys().next().value;
+      if (oldestKey === undefined || oldestKey === key) break;
+      EDGE_WAF_RATE_WINDOWS.delete(oldestKey);
+    }
+  }
+  return { allowed: true, limit: limit, remaining: Math.max(0, limit - kept.length), retryAfter: Math.max(1, Math.ceil(windowMs / 1000)) };
+}
+
+function edgeWafRateLimitedResponse(ruleName, rl) {
+  return new Response(JSON.stringify({ error: "waf_rate_limited", rule: ruleName, retry_after: rl.retryAfter }), {
+    status: 429,
+    headers: {
+      "Content-Type": "application/json",
+      "Retry-After": String(rl.retryAfter),
+      "X-RateLimit-Limit": String(rl.limit),
+      "X-RateLimit-Remaining": "0",
+      "X-PopDeploy-WAF-Action": "rate_limited",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+function applyEdgeWafDecisionHeaders(response, decision) {
+  if (!decision || !response || (!decision.logged && decision.rlLimit === null)) return response;
+  const headers = new Headers(response.headers);
+  if (decision.logged) headers.set("X-PopDeploy-WAF-Action", "logged");
+  if (decision.rlLimit !== null) {
+    headers.set("X-RateLimit-Limit", String(decision.rlLimit));
+    headers.set("X-RateLimit-Remaining", String(decision.rlRemaining === null ? 0 : decision.rlRemaining));
+  }
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+// evaluateInlineEdgeWaf mirrors the control-plane 8-step WAF pipeline inline at the edge.
+// Returns { block: Response|null, logged: boolean, rlLimit, rlRemaining }.
 async function evaluateInlineEdgeWaf(request, pathname) {
+  const decision = { block: null, logged: false, rlLimit: null, rlRemaining: null };
   const manifest = await loadEdgeWafManifest();
-  if (!manifest || !manifest.policy || !manifest.policy.enabled) return null;
+  if (!manifest || !manifest.policy || !manifest.policy.enabled) return decision;
   const p = manifest.policy;
-  if ((p.mode || "enforce").toLowerCase() === "monitor") return null;
-  const ip = (request.headers.get("CF-Connecting-IP") || "").trim();
+  const monitor = String(p.mode || "enforce").toLowerCase() === "monitor";
+  const ip = (request.headers.get("CF-Connecting-IP") || "").trim() || "0.0.0.0";
   const country = (request.headers.get("CF-IPCountry") || "ZZ").trim().toUpperCase();
   const ua = (request.headers.get("User-Agent") || "").trim();
   const method = (request.method || "GET").toUpperCase();
+  const projectKey = MANIFEST.project_id || "";
 
-  if (Array.isArray(p.allowed_ips) && ip && p.allowed_ips.includes(ip)) return null;
+  // In monitor mode a would-be block/challenge/rate-limit is logged and allowed through.
+  const deny = (resp) => {
+    if (monitor) decision.logged = true;
+    else decision.block = resp;
+    return decision;
+  };
+
+  if (Array.isArray(p.allowed_ips) && ip && p.allowed_ips.includes(ip)) return decision;
   if (Array.isArray(p.blocked_ips) && ip && p.blocked_ips.includes(ip)) {
-    return new Response(JSON.stringify({ error: "waf_blocked", rule: "ip-blocklist" }), { status: 403, headers: { "Content-Type": "application/json", "X-PopDeploy-WAF-Action": "blocked" } });
+    return deny(new Response(JSON.stringify({ error: "waf_blocked", rule: "ip-blocklist" }), { status: 403, headers: { "Content-Type": "application/json", "X-PopDeploy-WAF-Action": "blocked" } }));
   }
   if (Array.isArray(p.blocked_countries) && p.blocked_countries.includes(country)) {
-    return new Response(JSON.stringify({ error: "waf_blocked", rule: "geo-shield", country }), { status: 403, headers: { "Content-Type": "application/json", "X-PopDeploy-WAF-Action": "blocked" } });
+    return deny(new Response(JSON.stringify({ error: "waf_blocked", rule: "geo-shield", country }), { status: 403, headers: { "Content-Type": "application/json", "X-PopDeploy-WAF-Action": "blocked" } }));
   }
-  if (p.block_known_bots && ua && BAD_BOT_SIGS.some((s) => ua.toLowerCase().includes(s))) {
+  if (p.block_known_bots && ua && BAD_BOT_SIGS.some((sig) => ua.toLowerCase().includes(sig))) {
     const action = p.turnstile_challenge_enabled ? "challenged" : "blocked";
-    return new Response(JSON.stringify({ error: "waf_" + action, rule: "bot-shield", challenge: p.turnstile_challenge_enabled ? { provider: "cloudflare-turnstile", mode: "managed" } : null }), { status: 403, headers: { "Content-Type": "application/json", "X-PopDeploy-WAF-Action": action } });
+    return deny(new Response(JSON.stringify({ error: "waf_" + action, rule: "bot-shield", challenge: p.turnstile_challenge_enabled ? { provider: "cloudflare-turnstile", mode: "managed" } : null }), { status: 403, headers: { "Content-Type": "application/json", "X-PopDeploy-WAF-Action": action } }));
   }
-  for (const r of (manifest.rules || [])) {
-    if (!r.enabled) continue;
+
+  const rules = Array.isArray(manifest.rules) ? manifest.rules.slice() : [];
+  rules.sort((a, b) => (Number(a && a.priority) || 0) - (Number(b && b.priority) || 0));
+  for (const r of rules) {
+    if (!r || !r.enabled) continue;
     if (!matchEdgeRule(r, ip, country, method, pathname, ua)) continue;
     const act = (r.action || "").toLowerCase();
-    if (act === "allow") return null;
+    if (act === "allow") return decision;
+    if (act === "log") {
+      decision.logged = true;
+      return decision;
+    }
     if (act === "block" || act === "challenge") {
       const lbl = act === "challenge" ? "challenged" : "blocked";
-      return new Response(JSON.stringify({ error: "waf_" + lbl, rule: r.name }), { status: 403, headers: { "Content-Type": "application/json", "X-PopDeploy-WAF-Action": lbl } });
+      return deny(new Response(JSON.stringify({ error: "waf_" + lbl, rule: r.name }), { status: 403, headers: { "Content-Type": "application/json", "X-PopDeploy-WAF-Action": lbl } }));
+    }
+    if (act === "rate_limit") {
+      let rpm = Number(r.rate_limit_rpm) || 0;
+      if (rpm <= 0) rpm = Number(p.rate_limit_requests) || 0;
+      if (rpm > 0) {
+        const rl = edgeWafSlidingWindowAllow("rule:" + projectKey + ":" + (r.id || r.name || "") + ":" + ip, rpm, 60000);
+        if (!rl.allowed) {
+          decision.rlLimit = rl.limit;
+          decision.rlRemaining = 0;
+          return deny(edgeWafRateLimitedResponse(r.name || "rate-limit-rule", rl));
+        }
+        decision.rlLimit = rl.limit;
+        decision.rlRemaining = rl.remaining;
+      }
     }
   }
-  return null;
+
+  const globalLimit = Number(p.rate_limit_requests) || 0;
+  const globalWindow = Number(p.rate_limit_window_seconds) || 0;
+  if (globalLimit > 0 && globalWindow > 0) {
+    const rl = edgeWafSlidingWindowAllow("global:" + projectKey + ":" + ip, globalLimit, globalWindow * 1000);
+    decision.rlLimit = rl.limit;
+    decision.rlRemaining = rl.remaining;
+    if (!rl.allowed) {
+      return deny(edgeWafRateLimitedResponse("sliding-window-rate-limit", rl));
+    }
+  }
+  return decision;
 }
 
-export default {
+const edgeRouter = {
   async fetch(request, env) {
     const url = new URL(request.url);
     let pathname = url.pathname || "/";
@@ -378,10 +487,11 @@ export default {
       return new Response(upstream.body, { status: upstream.status, headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" } });
     }
 
-    // 0. Inline Edge WAF Shield (cached /api/v1/waf/{projectId}/manifest.json)
+    // 0. Inline Edge WAF Shield (cached /api/v1/waf/{projectId}/manifest.json) + Upgrade 27 sliding-window 429s
     if (FLAGS_API_BASE && !pathname.startsWith("/_popdeploy/")) {
-      const wafRes = await evaluateInlineEdgeWaf(request, pathname);
-      if (wafRes) return wafRes;
+      const wafDecision = await evaluateInlineEdgeWaf(request, pathname);
+      EDGE_WAF_DECISIONS.set(request, wafDecision);
+      if (wafDecision && wafDecision.block) return wafDecision.block;
     }
 
     // 1. Evaluate redirects
@@ -428,6 +538,16 @@ export default {
     const notFoundHeaders = new Headers({ "Content-Type": "text/plain; charset=utf-8" });
     applyHeaders(notFoundHeaders, pathname);
     return new Response("Not Found", { status: 404, headers: notFoundHeaders });
+  }
+};
+
+export default {
+  async fetch(request, env, ctx) {
+    const response = await edgeRouter.fetch(request, env, ctx);
+    const decision = EDGE_WAF_DECISIONS.get(request) || null;
+    EDGE_WAF_DECISIONS.delete(request);
+    if (decision && decision.block) return response;
+    return applyEdgeWafDecisionHeaders(response, decision);
   }
 };
 `, manifest.ID, string(metaJSON), string(assetsJSON), string(rulesJSON), string(analyticsJSON), string(beaconJSON), string(flagsBaseJSON))

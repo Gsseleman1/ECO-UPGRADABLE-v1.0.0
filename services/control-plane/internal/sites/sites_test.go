@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -243,5 +244,170 @@ func TestHandlers_AtomicPromoteAndRuleValidation(t *testing.T) {
 	delRec := doReq(http.MethodDelete, "/api/v1/projects/"+proj.ID+"/sites/rules/"+created.Rule.ID, nil)
 	if delRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 on delete rule, got %d", delRec.Code)
+	}
+}
+
+func TestGenerateEdgeRouterWorker_ContainsInlineSlidingWindowRateLimiter(t *testing.T) {
+	man := domain.SiteAssetManifest{
+		ID: "man_u27", ProjectID: "prj_u27", Framework: "static", SPAFallback: true, FileCount: 1,
+		Files: []domain.SiteAssetFile{{Path: "/index.html", SHA256: strings.Repeat("c", 64), SizeBytes: 12, ContentType: "text/html; charset=utf-8"}},
+	}
+	script := string(sites.GenerateEdgeRouterWorkerWithOptions(man, nil, map[string][]byte{"/index.html": []byte("<h1>u27</h1>")}, sites.EdgeRouterOptions{FlagsAPIBaseURL: "https://api.staging.example.test"}))
+	for _, want := range []string{
+		"const EDGE_WAF_RATE_WINDOWS = new Map()",
+		"EDGE_WAF_RATE_MAX_KEYS = 5000",
+		"function edgeWafSlidingWindowAllow(",
+		`act === "rate_limit"`,
+		"r.rate_limit_rpm",
+		"p.rate_limit_requests",
+		"p.rate_limit_window_seconds",
+		"status: 429",
+		"Retry-After",
+		"X-RateLimit-Limit",
+		"X-RateLimit-Remaining",
+		`"X-PopDeploy-WAF-Action": "rate_limited"`,
+		`headers.set("X-PopDeploy-WAF-Action", "logged")`,
+		`const FLAGS_API_BASE = "https://api.staging.example.test"`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("generated worker missing %q", want)
+		}
+	}
+	if strings.Contains(script, `(p.mode || "enforce").toLowerCase() === "monitor") return null`) {
+		t.Fatalf("monitor mode must still evaluate and log inline WAF decisions")
+	}
+}
+
+// TestGenerateEdgeRouterWorker_NodeSlidingWindowRateLimit executes the generated Worker in Node.js
+// against a mock WAF manifest and verifies exact 50x200 + 50x429 enforcement (and monitor-mode pass-through).
+func TestGenerateEdgeRouterWorker_NodeSlidingWindowRateLimit(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	man := domain.SiteAssetManifest{
+		ID: "man_u27_node", ProjectID: "prj_u27_node", Framework: "static", SPAFallback: true, FileCount: 1,
+		Files: []domain.SiteAssetFile{{Path: "/index.html", SHA256: strings.Repeat("d", 64), SizeBytes: 12, ContentType: "text/html; charset=utf-8"}},
+	}
+	script := sites.GenerateEdgeRouterWorkerWithOptions(man, nil, map[string][]byte{"/index.html": []byte("<h1>u27</h1>")}, sites.EdgeRouterOptions{FlagsAPIBaseURL: "https://api.staging.example.test"})
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "worker.mjs"), script, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(nodeBin, "--check", filepath.Join(dir, "worker.mjs")).CombinedOutput(); err != nil {
+		t.Fatalf("node --check failed: %v\n%s", err, out)
+	}
+	harness := `
+import { pathToFileURL } from "node:url";
+const dir = process.argv[2];
+function manifest(mode) {
+  return {
+    project_id: "prj_u27_node",
+    policy: { enabled: true, mode, rate_limit_requests: 50, rate_limit_window_seconds: 60, turnstile_challenge_enabled: false, block_known_bots: true, blocked_countries: ["KP"], blocked_ips: [], allowed_ips: [] },
+    rules: [
+      { id: "r_admin", name: "block-admin", priority: 10, enabled: true, match_field: "path", match_op: "prefix", match_value: "/admin", action: "block" },
+      { id: "r_api", name: "api-rpm", priority: 20, enabled: true, match_field: "path", match_op: "prefix", match_value: "/api/", action: "rate_limit", rate_limit_rpm: 5 },
+    ],
+  };
+}
+let current = manifest("enforce");
+globalThis.fetch = async () => new Response(JSON.stringify(current), { status: 200, headers: { "Content-Type": "application/json" } });
+async function load(tag) {
+  return (await import(pathToFileURL(dir + "/worker.mjs").href + "?" + tag)).default;
+}
+async function burst(worker, n, path, ip, country) {
+  const counts = {};
+  let last = null;
+  let firstLimited = null;
+  let allowedWithHeaders = 0;
+  for (let i = 0; i < n; i++) {
+    const res = await worker.fetch(new Request("https://site.example.test" + path, { headers: { "CF-Connecting-IP": ip, "CF-IPCountry": country || "TZ", "User-Agent": "Mozilla/5.0" } }), {});
+    counts[res.status] = (counts[res.status] || 0) + 1;
+    if (res.status === 200 && res.headers.get("X-RateLimit-Limit")) allowedWithHeaders++;
+    if (res.status === 429 && !firstLimited) {
+      firstLimited = { retry: res.headers.get("Retry-After"), limit: res.headers.get("X-RateLimit-Limit"), remaining: res.headers.get("X-RateLimit-Remaining"), action: res.headers.get("X-PopDeploy-WAF-Action"), ct: res.headers.get("Content-Type") };
+    }
+    last = { status: res.status, action: res.headers.get("X-PopDeploy-WAF-Action") };
+  }
+  return { counts, firstLimited, last, allowedWithHeaders };
+}
+const out = {};
+const enforce = await load("enforce");
+out.global = await burst(enforce, 100, "/", "203.0.113.10");
+out.otherIP = await burst(enforce, 1, "/", "203.0.113.11");
+out.admin = await burst(enforce, 1, "/admin/panel", "198.51.100.1");
+out.kp = await burst(enforce, 1, "/", "198.51.100.2", "KP");
+out.rule = await burst(enforce, 8, "/api/items", "198.51.100.3");
+current = manifest("monitor");
+const monitor = await load("monitor");
+out.monitor = await burst(monitor, 100, "/", "203.0.113.10");
+out.monitorAdmin = await burst(monitor, 1, "/admin", "203.0.113.20");
+console.log(JSON.stringify(out));
+`
+	if err := os.WriteFile(filepath.Join(dir, "harness.mjs"), []byte(harness), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(nodeBin, filepath.Join(dir, "harness.mjs"), dir).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node harness failed: %v\n%s", err, out)
+	}
+	type burstResult struct {
+		Counts       map[string]int `json:"counts"`
+		FirstLimited *struct {
+			Retry     string `json:"retry"`
+			Limit     string `json:"limit"`
+			Remaining string `json:"remaining"`
+			Action    string `json:"action"`
+			CT        string `json:"ct"`
+		} `json:"firstLimited"`
+		Last struct {
+			Status int    `json:"status"`
+			Action string `json:"action"`
+		} `json:"last"`
+		AllowedWithHeaders int `json:"allowedWithHeaders"`
+	}
+	var res struct {
+		Global       burstResult `json:"global"`
+		OtherIP      burstResult `json:"otherIP"`
+		Admin        burstResult `json:"admin"`
+		KP           burstResult `json:"kp"`
+		Rule         burstResult `json:"rule"`
+		Monitor      burstResult `json:"monitor"`
+		MonitorAdmin burstResult `json:"monitorAdmin"`
+	}
+	line := strings.TrimSpace(string(out))
+	if idx := strings.LastIndex(line, "\n"); idx >= 0 {
+		line = line[idx+1:]
+	}
+	if err := json.Unmarshal([]byte(line), &res); err != nil {
+		t.Fatalf("decode node output: %v\n%s", err, out)
+	}
+	t.Logf("node worker results: %s", line)
+	if res.Global.Counts["200"] != 50 || res.Global.Counts["429"] != 50 {
+		t.Fatalf("enforce 50/60s: expected 50x200 + 50x429, got %v", res.Global.Counts)
+	}
+	if fl := res.Global.FirstLimited; fl == nil || fl.Limit != "50" || fl.Remaining != "0" || fl.Action != "rate_limited" || fl.Retry == "" || !strings.Contains(fl.CT, "application/json") {
+		t.Fatalf("unexpected 429 headers: %+v", res.Global.FirstLimited)
+	}
+	if res.Global.AllowedWithHeaders != 50 {
+		t.Fatalf("expected 50 allowed responses with X-RateLimit-Limit, got %d", res.Global.AllowedWithHeaders)
+	}
+	if res.OtherIP.Counts["200"] != 1 {
+		t.Fatalf("different IP should not share the window, got %v", res.OtherIP.Counts)
+	}
+	if res.Admin.Counts["403"] != 1 || res.KP.Counts["403"] != 1 {
+		t.Fatalf("expected /admin 403 and KP 403, got admin=%v kp=%v", res.Admin.Counts, res.KP.Counts)
+	}
+	if res.Rule.Counts["200"] != 5 || res.Rule.Counts["429"] != 3 {
+		t.Fatalf("per-rule rate_limit_rpm=5: expected 5x200 + 3x429, got %v", res.Rule.Counts)
+	}
+	if res.Monitor.Counts["200"] != 100 || res.Monitor.Counts["429"] != 0 {
+		t.Fatalf("monitor mode: expected 100x200, got %v", res.Monitor.Counts)
+	}
+	if res.Monitor.Last.Action != "logged" {
+		t.Fatalf("monitor mode over-limit response should carry X-PopDeploy-WAF-Action: logged, got %q", res.Monitor.Last.Action)
+	}
+	if res.MonitorAdmin.Counts["200"] != 1 || res.MonitorAdmin.Last.Action != "logged" {
+		t.Fatalf("monitor mode /admin should be 200 logged, got %v action=%q", res.MonitorAdmin.Counts, res.MonitorAdmin.Last.Action)
 	}
 }

@@ -538,19 +538,19 @@ func (r *Runner) execute(run domain.BuildRun, project domain.Project, cfg domain
 			if r.Store != nil {
 				rules, _ = r.Store.ListSiteRoutingRules(ctx, project.ID)
 			}
-			var routerOpts sites.EdgeRouterOptions
+			// Upgrade 27: point the Edge Router Worker's flags/WAF/image upstream at the configured
+			// control-plane URL (API_PUBLIC_URL), matching sites.Handler promote behavior.
+			apiBase := strings.TrimRight(strings.TrimSpace(r.APIPublicURL), "/")
+			if apiBase == "" {
+				apiBase = "https://api.popdeploy.dev"
+			}
+			routerOpts := sites.EdgeRouterOptions{FlagsAPIBaseURL: apiBase}
 			if r.Store != nil {
 				if settings, sErr := r.Store.GetAnalyticsSettings(ctx, project.ID); sErr == nil && settings.Enabled && settings.AutoInjectBeacon {
-					apiBase := strings.TrimRight(r.APIPublicURL, "/")
-					if apiBase == "" {
-						apiBase = "https://api.popdeploy.dev"
-					}
-					routerOpts = sites.EdgeRouterOptions{
-						AnalyticsAutoInject:    true,
-						AnalyticsCollectURL:    apiBase + "/api/v1/projects/" + project.ID + "/analytics/collect",
-						AnalyticsVitalsEnabled: settings.VitalsEnabled,
-						AnalyticsSampleRate:    settings.SampleRate,
-					}
+					routerOpts.AnalyticsAutoInject = true
+					routerOpts.AnalyticsCollectURL = apiBase + "/api/v1/projects/" + project.ID + "/analytics/collect"
+					routerOpts.AnalyticsVitalsEnabled = settings.VitalsEnabled
+					routerOpts.AnalyticsSampleRate = settings.SampleRate
 				}
 			}
 			scriptBytes = sites.GenerateEdgeRouterWorkerWithOptions(man, rules, collected.InlineAssets, routerOpts)

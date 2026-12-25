@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -303,4 +304,110 @@ func runFlagsEndToEnd(t *testing.T, st store.Store) {
 	if evalOut2.Flags[flagKey].Variant != "control" || evalOut2.Flags[flagKey].Reason != "kill_switch" {
 		t.Fatalf("expected kill_switch override to control, got %+v", evalOut2.Flags[flagKey])
 	}
+}
+
+// TestUpgrade27_FlagsManifestCacheMissHit304AndInvalidation verifies the 15s write-invalidated manifest cache.
+func TestUpgrade27_FlagsManifestCacheMissHit304AndInvalidation(t *testing.T) {
+	st := store.NewMemoryStore()
+	ctx := context.Background()
+	const projectID = "prj_u27_flags"
+	h := &flags.Handler{Store: st, Salt: "u27"} // zero-value cache must lazy-initialize
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/flags/{projectId}/manifest.json", h.ManifestJSON)
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/flags", h.Create)
+	mux.HandleFunc("PATCH /api/v1/projects/{projectId}/flags/{flagId}", h.Update)
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/flags/{flagId}", h.Delete)
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/flags/{flagId}/kill-switch", h.ToggleKillSwitch)
+
+	get := func(inm string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/flags/"+projectID+"/manifest.json", nil)
+		if inm != "" {
+			req.Header.Set("If-None-Match", inm)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	mutate := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	expect := func(step string, rec *httptest.ResponseRecorder, status int, cache string) {
+		t.Helper()
+		if rec.Code != status || rec.Header().Get("X-PopDeploy-Manifest-Cache") != cache {
+			t.Fatalf("%s: status=%d cache=%q, want status=%d cache=%q body=%s", step, rec.Code, rec.Header().Get("X-PopDeploy-Manifest-Cache"), status, cache, rec.Body.String())
+		}
+		if rec.Header().Get("ETag") == "" || rec.Header().Get("Cache-Control") != "public, max-age=15" {
+			t.Fatalf("%s: missing ETag or Cache-Control: %v", step, rec.Header())
+		}
+	}
+
+	miss := get("")
+	expect("first", miss, http.StatusOK, "MISS")
+	etag := miss.Header().Get("ETag")
+	hit := get("")
+	expect("second", hit, http.StatusOK, "HIT")
+	if hit.Body.String() != miss.Body.String() || hit.Header().Get("ETag") != etag {
+		t.Fatalf("HIT must serve the identical cached body and ETag")
+	}
+	nm := get(etag)
+	expect("conditional", nm, http.StatusNotModified, "HIT")
+	if nm.Body.Len() != 0 {
+		t.Fatalf("304 must have empty body")
+	}
+
+	// Concurrent readers exercise the RWMutex under -race.
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if rec := get(""); rec.Header().Get("X-PopDeploy-Manifest-Cache") != "HIT" {
+				t.Errorf("concurrent read expected HIT")
+			}
+		}()
+	}
+	wg.Wait()
+
+	created := mutate(http.MethodPost, "/api/v1/projects/"+projectID+"/flags", `{"key":"checkout-v2","name":"Checkout"}`)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create flag status=%d body=%s", created.Code, created.Body.String())
+	}
+	var flag domain.FeatureFlag
+	_ = json.Unmarshal(created.Body.Bytes(), &flag)
+	afterCreate := get("")
+	expect("after create", afterCreate, http.StatusOK, "MISS")
+	if !strings.Contains(afterCreate.Body.String(), "checkout-v2") {
+		t.Fatalf("manifest after create missing new flag: %s", afterCreate.Body.String())
+	}
+	expect("after create hit", get(""), http.StatusOK, "HIT")
+
+	if rec := mutate(http.MethodPatch, "/api/v1/projects/"+projectID+"/flags/"+flag.ID, `{"rollout_percent":25}`); rec.Code != http.StatusOK {
+		t.Fatalf("update status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	expect("after update", get(""), http.StatusOK, "MISS")
+	expect("after update hit", get(""), http.StatusOK, "HIT")
+
+	if rec := mutate(http.MethodPost, "/api/v1/projects/"+projectID+"/flags/"+flag.ID+"/kill-switch", `{"kill_switched":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("kill switch status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	afterKill := get("")
+	expect("after kill switch", afterKill, http.StatusOK, "MISS")
+	if !strings.Contains(afterKill.Body.String(), `"kill_switched":true`) {
+		t.Fatalf("manifest after kill switch is stale: %s", afterKill.Body.String())
+	}
+	expect("after kill hit", get(""), http.StatusOK, "HIT")
+
+	if rec := mutate(http.MethodDelete, "/api/v1/projects/"+projectID+"/flags/"+flag.ID, ""); rec.Code != http.StatusOK {
+		t.Fatalf("delete status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	afterDelete := get("")
+	expect("after delete", afterDelete, http.StatusOK, "MISS")
+	if strings.Contains(afterDelete.Body.String(), "checkout-v2") {
+		t.Fatalf("manifest after delete still contains flag: %s", afterDelete.Body.String())
+	}
+	_ = ctx
 }

@@ -426,6 +426,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 			Obs:                       obs,
 			Adapter:                   deployAdapter,
 			WorkersSubdomain:          cfg.CloudflareWorkersSubdomain,
+			APIPublicURL:              cfg.APIPublicURL,
 			GitHubToken:               cfg.GitHubToken,
 			GitHubAPIBaseURL:          cfg.GitHubAPIBaseURL,
 			AllowPrivateNetworkProbes: cfg.AllowPrivateNetworkProbes,
