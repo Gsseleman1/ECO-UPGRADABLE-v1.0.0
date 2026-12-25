@@ -422,7 +422,7 @@ function ProfileMenu() {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { ready, signedIn, sessionExpired } = useConsole();
-  const isLogin = pathname === "/login";
+  const isLogin = pathname === "/login" || pathname === "/auth/callback";
   const { demoMode } = useConsole();
   // Upgrade 1: public landing page renders without the console sidebar/top bar.
   const isPublicLanding =

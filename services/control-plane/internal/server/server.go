@@ -83,6 +83,13 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mailer := identity.NewMailer(cfg.ResendAPIKey, cfg.EmailFrom, logger)
 	idH := &identity.Handler{Store: st, Signer: signer, Cipher: ring}
 	idH.SetAuthOptions(mailer, cfg.DemoLoginAllowed(), cfg.ConsolePublicURL, logger)
+	idH.SetOAuthConfig(identity.OAuthConfig{
+		GitHubClientID:     cfg.GitHubOAuthClientID,
+		GitHubClientSecret: cfg.GitHubOAuthClientSecret,
+		GoogleClientID:     cfg.GoogleOAuthClientID,
+		GoogleClientSecret: cfg.GoogleOAuthClientSecret,
+		APIPublicURL:       cfg.APIPublicURL,
+	})
 	orgH := &orgs.Handler{Store: st}
 	// Upgrade 1: per-plan free-tier quota guardrails (QUOTA_ENFORCEMENT_ENABLED, default true)
 	quotaGuard := billing.NewQuotaGuard(st, cfg.QuotaEnforcement())
@@ -173,6 +180,10 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("POST /api/v1/auth/resend-verification", guard.RequireAuth(idH.ResendVerification))
 	mux.HandleFunc("POST /api/v1/auth/forgot-password", idH.ForgotPassword)
 	mux.HandleFunc("POST /api/v1/auth/reset-password", idH.ResetPassword)
+	// Upgrade 6: OAuth 2.0 sign-in (GitHub & Google)
+	mux.HandleFunc("GET /api/v1/auth/oauth/{provider}/start", idH.OAuthStart)
+	mux.HandleFunc("GET /api/v1/auth/oauth/{provider}/callback", idH.OAuthCallback)
+	mux.HandleFunc("POST /api/v1/auth/oauth/exchange", idH.OAuthExchange)
 	mux.HandleFunc("GET /api/v1/auth/me", guard.RequireAuth(idH.Me))
 	// Batch 7: Personal Access Tokens
 	mux.HandleFunc("GET /api/v1/auth/tokens", guard.RequireAuth(idH.ListTokens))

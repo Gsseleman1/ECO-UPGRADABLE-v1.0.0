@@ -19,7 +19,7 @@ async function signIn(page: import("@playwright/test").Page) {
   const emailInput = page.locator('input[type="email"]');
   if (await emailInput.isVisible()) {
     await emailInput.fill(DEMO_EMAIL);
-    await page.getByRole("button", { name: /sign in|continue|log in/i }).first().click();
+    await page.locator('form button[type="submit"]').first().click();
     await page.waitForURL("**/");
   }
 }
@@ -334,7 +334,7 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
     await expect(compare).toContainText("USD Cards + East Africa Mobile Money");
   });
 
-  test("20. Full-platform zero-error audit across all 17 Console routes", async ({ page }) => {
+  test("20. Full-platform zero-error audit across all 18 Console routes", async ({ page }) => {
     await signIn(page);
 
     const pageErrors: string[] = [];
@@ -374,6 +374,7 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
       "/guide",
       "/welcome",
       "/verify-email",
+      "/auth/callback",
       "/login",
     ];
 
@@ -386,5 +387,28 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
     expect(pageErrors, "Uncaught JS page errors").toEqual([]);
     expect(consoleErrors, "Console errors").toEqual([]);
     expect(serverErrors, "HTTP 5xx responses").toEqual([]);
+  });
+
+  test("21. OAuth 2.0 sign-in UI on /login and /auth/callback (GitHub & Google)", async ({ page }) => {
+    // 1. /login surfaces ?oauth_error cleanly
+    await page.goto("/login?oauth_error=access_denied");
+    await expect(page.getByText(/Sign-in was canceled at the provider/i)).toBeVisible();
+
+    // 2. /auth/callback without code renders clean error card with link back to /login
+    await page.goto("/auth/callback");
+    await expect(page.getByTestId("oauth-callback-error")).toBeVisible();
+    await expect(page.getByRole("link", { name: /Back to Sign In/i })).toBeVisible();
+
+    // 3. /login renders Continue with GitHub & Continue with Google buttons
+    await page.goto("/login");
+    await expect(page.getByTestId("oauth-btn-github")).toBeVisible();
+    await expect(page.getByTestId("oauth-btn-google")).toBeVisible();
+
+    if (USE_DEMO_MODE) {
+      // In demo mode, clicking Continue with GitHub completes /auth/callback -> /
+      await page.getByTestId("oauth-btn-github").click();
+      await expect(page).toHaveURL(/\/$/, { timeout: 15_000 });
+      await expect(page.getByRole("heading", { name: /Overview|Platform Overview/i }).first()).toBeVisible();
+    }
   });
 });

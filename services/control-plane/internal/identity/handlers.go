@@ -22,6 +22,9 @@ type Handler struct {
 	AllowDemoLogin   bool
 	ConsolePublicURL string
 	Logger           *slog.Logger
+
+	// Upgrade 6: OAuth 2.0 sign-in (GitHub & Google)
+	OAuth OAuthConfig
 }
 
 type loginRequest struct {

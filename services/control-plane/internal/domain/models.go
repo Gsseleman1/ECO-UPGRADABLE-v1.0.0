@@ -53,7 +53,20 @@ type User struct {
 const (
 	AuthTokenEmailVerify   = "email_verify"
 	AuthTokenPasswordReset = "password_reset"
+	AuthTokenOAuthExchange = "oauth_exchange"
 )
+
+// OAuthIdentity links an external OAuth 2.0 provider account (GitHub or Google) to a PopDeploy user.
+type OAuthIdentity struct {
+	ID             string    `json:"id"`
+	UserID         string    `json:"user_id"`
+	Provider       string    `json:"provider"`
+	ProviderUserID string    `json:"provider_user_id"`
+	Email          string    `json:"email"`
+	AvatarURL      string    `json:"avatar_url,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
 
 // AuthToken is a single-use, SHA-256 hashed email verification or password reset token.
 type AuthToken struct {

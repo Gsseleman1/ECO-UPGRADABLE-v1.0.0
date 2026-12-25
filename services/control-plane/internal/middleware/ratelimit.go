@@ -236,7 +236,11 @@ func ClassifyRoute(method, path string) string {
 		"/api/v1/auth/register",
 		"/api/v1/auth/forgot-password",
 		"/api/v1/auth/reset-password",
-		"/api/v1/auth/verify-email":
+		"/api/v1/auth/verify-email",
+		"/api/v1/auth/oauth/exchange":
+		return "auth"
+	}
+	if strings.HasPrefix(path, "/api/v1/auth/oauth/") {
 		return "auth"
 	}
 	if strings.HasPrefix(path, "/api/v1/webhooks/") || strings.HasPrefix(path, "/api/v1/billing/webhooks/") {

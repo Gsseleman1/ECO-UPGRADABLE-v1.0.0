@@ -1521,10 +1521,22 @@ export interface WorkerProbeResponse {
 
 // ---------- Upgrade 4: Production hardening, auth config & security alerts ----------
 
+export interface OAuthProvidersConfig {
+  github: boolean;
+  google: boolean;
+}
+
 export interface AuthConfig {
   demo_login_enabled: boolean;
   signup_enabled: boolean;
   email_delivery_mode: "resend_live" | "log";
+  oauth_providers?: OAuthProvidersConfig;
+}
+
+export interface OAuthExchangeResponse extends AuthSessionResponse {
+  org?: Organization;
+  project?: Project;
+  is_new?: boolean;
 }
 
 export interface SecurityRateLimits {

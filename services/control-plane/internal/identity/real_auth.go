@@ -214,35 +214,11 @@ func (h *Handler) Signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	orgName := strings.TrimSpace(req.OrgName)
-	if orgName == "" {
-		orgName = name + "'s Workspace"
-	}
-	base := slugifyAuth(orgName)
-	if base == "" {
-		base = "workspace"
-	}
-	var org domain.Organization
-	for attempt := 0; attempt < 5; attempt++ {
-		slug := base
-		if attempt > 0 {
-			slug = base + "-" + randomSuffix()
-		}
-		org, err = h.Store.CreateOrg(r.Context(), domain.Organization{Name: orgName, Slug: slug, Plan: "free"}, user.ID)
-		if err == nil || !errors.Is(err, store.ErrConflict) {
-			break
-		}
-	}
+	org, project, err := h.provisionStarterWorkspace(r.Context(), user, req.OrgName)
 	if err != nil {
-		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to create workspace", nil)
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to create starter workspace", nil)
 		return
 	}
-	project, err := h.Store.CreateProject(r.Context(), domain.Project{OrgID: org.ID, Name: "My First App", Slug: "my-first-app", Region: "auto"})
-	if err != nil {
-		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to create starter project", nil)
-		return
-	}
-	org.Role = domain.RoleOwner
 
 	rawVerify, mailErr := h.sendVerificationEmail(r.Context(), user)
 	_ = h.Store.AppendAuditLog(r.Context(), domain.AuditLog{
@@ -449,5 +425,9 @@ func (h *Handler) AuthConfig(w http.ResponseWriter, _ *http.Request) {
 		"demo_login_enabled":  h.AllowDemoLogin,
 		"signup_enabled":      true,
 		"email_delivery_mode": mode,
+		"oauth_providers": map[string]bool{
+			"github": h.OAuth.GitHubEnabled(),
+			"google": h.OAuth.GoogleEnabled(),
+		},
 	})
 }

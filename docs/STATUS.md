@@ -225,3 +225,19 @@
 - **Unified Vercel + Supabase Positioning (`apps/console/src/components/LandingPage.tsx`):** Updated hero badge/copy and added the dedicated **"Why PopDeploy Replaces Vercel + Supabase"** side-by-side comparison table (`#compare`) across 8 core platform capabilities (including USD cards + East Africa Mobile Money).
 - **Honest Signup Email-Delivery Reporting (`services/control-plane/internal/identity/real_auth.go`, `real_auth_test.go`):** `POST /api/v1/auth/signup` now inspects mailer errors, returning `verification_sent: mailErr == nil` and a safe `verification_error` hint (never leaking API keys) while logging the underlying error server-side; `EmailVerificationBanner` surfaces the notice when present.
 - **Full System Verification:** `gofmt` clean, `go vet ./...` clean, 16/16 Go test packages pass with `-race` + `ECO_INTEGRATION=1` against Postgres 17, Next.js 15 builds 20/20 pages, and 20/20 Playwright E2E tests pass in both **demo mode** and **live mode** — including a zero-error audit across all 17 Console routes (zero `pageerror`, zero `console.error`, zero HTTP 5xx).
+
+---
+
+## Upgrade 6 — Continue with GitHub & Continue with Google (OAuth 2.0 Sign-In) (December 25, 2026)
+
+- **Migration `026_oauth_identities.sql`** (idempotent): creates `user_oauth_identities` (`UNIQUE (provider, provider_user_id)`, indexed on `user_id`) and expands `auth_tokens.purpose` `CHECK` constraint to allow `'oauth_exchange'`.
+- **OAuth 2.0 Control Plane API (`services/control-plane/internal/identity/oauth.go`):**
+  - `GET /api/v1/auth/config` now includes `oauth_providers: { github: boolean, google: boolean }` so `/login` dynamically shows only configured providers.
+  - `GET /api/v1/auth/oauth/{provider}/start` validates provider (`github`|`google`), generates an HMAC-SHA256 signed CSRF `state` (10-minute TTL) stored in an `HttpOnly` `SameSite=Lax` cookie (`popdeploy_oauth_state`), and `302` redirects to GitHub (`read:user user:email`) or Google (`openid email profile`).
+  - `GET /api/v1/auth/oauth/{provider}/callback` verifies CSRF state + cookie, exchanges the authorization code, requires a verified email from GitHub (`/user/emails`) or Google (`userinfo`), finds/links an existing user or creates a brand-new verified user with an auto-provisioned free starter workspace + project, logs `auth.oauth_signup` / `auth.oauth_login`, and redirects to `<CONSOLE_PUBLIC_URL>/auth/callback?code=<single-use-code>&provider=<provider>&is_new=<true|false>` (never placing raw JWTs in redirect URLs).
+  - `POST /api/v1/auth/oauth/exchange` validates and consumes the 2-minute single-use `oauth_exchange` token (rejecting replays with `400 invalid_or_expired_token`) and returns `{ token, user, org, project, memberships, is_new }`.
+  - OAuth routes are automatically classified under the `auth` per-route rate limit class.
+- **Console UI (`/login` & `/auth/callback`):**
+  - Black/Red/White **Continue with GitHub** and **Continue with Google** buttons with inline brand SVGs on `/login` (Sign In & Create Account tabs), plus clean `?oauth_error=...` handling.
+  - Dedicated `/auth/callback` page (rendered without sidebar chrome) exchanges the single-use code, adopts the session, auto-launches the Guided Tour for new OAuth users (`is_new=true`), and navigates to `/`.
+- **Verification:** `gofmt -l .` clean, `go vet ./...`, 16/16 Go packages pass (`-race` + Postgres 17 integration), Next.js 15 builds 21/21 pages, and **21/21** Playwright E2E tests pass in both **demo mode** and **live mode** (including the 18-route zero-error audit).

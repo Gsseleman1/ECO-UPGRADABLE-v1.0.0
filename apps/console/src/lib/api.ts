@@ -112,6 +112,7 @@ import type {
   WorkerRuntimeLogsResponse,
   WorkerProbeResponse,
   AuthConfig,
+  OAuthExchangeResponse,
   OrgSecurityPolicy,
   SecurityAlert,
   SecurityOverview,
@@ -3787,9 +3788,50 @@ class EcoApiClient {
 
   async getAuthConfig(): Promise<AuthConfig> {
     if (this.demoMode) {
-      return { demo_login_enabled: true, signup_enabled: true, email_delivery_mode: "log" };
+      return {
+        demo_login_enabled: true,
+        signup_enabled: true,
+        email_delivery_mode: "log",
+        oauth_providers: { github: true, google: true },
+      };
     }
     return this.request<AuthConfig>("/api/v1/auth/config");
+  }
+
+  // ---------- Upgrade 6: OAuth 2.0 sign-in (GitHub & Google) ----------
+
+  oauthStartUrl(provider: "github" | "google"): string {
+    return API_BASE_URL + "/api/v1/auth/oauth/" + provider + "/start";
+  }
+
+  async exchangeOAuthCode(code: string, isNew?: boolean): Promise<OAuthExchangeResponse> {
+    if (this.demoMode || code.startsWith("demo_oauth_")) {
+      const user = DEMO_USERS.owner;
+      return {
+        token: "demo_jwt_owner",
+        user,
+        memberships: [
+          {
+            org_id: "org_acme_01",
+            org_name: "Acme Cloud",
+            org_slug: "acme-cloud",
+            role: "owner",
+            joined_at: user.created_at,
+          },
+        ],
+        is_new: Boolean(isNew),
+      };
+    }
+    const res = await this.request<OAuthExchangeResponse>(
+      "/api/v1/auth/oauth/exchange",
+      {
+        method: "POST",
+        body: JSON.stringify({ code, is_new: Boolean(isNew) }),
+      },
+      0
+    );
+    this.token = res.token;
+    return res;
   }
 
   async getSecurityOverview(orgId: string): Promise<SecurityOverview> {

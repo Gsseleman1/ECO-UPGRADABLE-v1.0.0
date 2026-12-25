@@ -208,6 +208,11 @@ type Store interface {
 	GetAuthTokenByHash(ctx context.Context, tokenHash, purpose string) (domain.AuthToken, error)
 	MarkAuthTokenUsed(ctx context.Context, tokenID string, usedAt time.Time) error
 	InvalidateAuthTokens(ctx context.Context, userID, purpose string, usedAt time.Time) error
+
+	// Upgrade 6: OAuth 2.0 identities
+	UpsertOAuthIdentity(ctx context.Context, ident domain.OAuthIdentity) (domain.OAuthIdentity, error)
+	GetOAuthIdentity(ctx context.Context, provider, providerUserID string) (domain.OAuthIdentity, error)
+	ListUserOAuthIdentities(ctx context.Context, userID string) ([]domain.OAuthIdentity, error)
 	MarkUserEmailVerified(ctx context.Context, userID string, verifiedAt time.Time) (domain.User, error)
 	RevokeUserSessions(ctx context.Context, userID string, validAfter time.Time) error
 

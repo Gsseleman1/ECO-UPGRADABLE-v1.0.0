@@ -75,7 +75,8 @@ type MemoryStore struct {
 	obsRetentionPolicies map[string]domain.ObservabilityRetentionPolicy
 
 	// Milestone 1: real auth tokens (token ID -> token)
-	authTokens map[string]domain.AuthToken
+	authTokens      map[string]domain.AuthToken
+	oauthIdentities map[string]domain.OAuthIdentity
 
 	// Milestone 4: custom domains (domain ID -> domain)
 	customDomains map[string]domain.CustomDomain
@@ -126,6 +127,7 @@ func NewMemoryStore() *MemoryStore {
 		paymentWebhookEvents: make(map[string]domain.PaymentWebhookEvent),
 		obsRetentionPolicies: make(map[string]domain.ObservabilityRetentionPolicy),
 		authTokens:           make(map[string]domain.AuthToken),
+		oauthIdentities:      make(map[string]domain.OAuthIdentity),
 		securityAlerts:       make(map[string][]domain.SecurityAlert),
 		securityPolicies:     make(map[string]domain.OrgSecurityPolicy),
 	}

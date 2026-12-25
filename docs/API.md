@@ -392,3 +392,24 @@ Configuration: `QUOTA_ENFORCEMENT_ENABLED` (default `true`).
 ### `POST /api/v1/orgs/{orgId}/security/alerts/{alertId}/ack`
 - **RBAC:** Admin/Owner
 - **Response (200):** Updated `SecurityAlert` with `acknowledged_at` and `acknowledged_by`.
+
+---
+
+## Upgrade 6 — OAuth 2.0 Sign-In (GitHub & Google)
+
+### `GET /api/v1/auth/config` (updated)
+- **Auth:** Public (no token required)
+- **Response (200):** `{ demo_login_enabled: boolean, signup_enabled: true, email_delivery_mode: "resend_live" | "log", oauth_providers: { github: boolean, google: boolean } }`
+
+### `GET /api/v1/auth/oauth/{provider}/start`
+- **Auth:** Public (`provider` is `github` or `google`; returns `503 oauth_not_configured` when env vars are unset)
+- **Behavior:** Sets `HttpOnly` `SameSite=Lax` `popdeploy_oauth_state` cookie (HMAC-SHA256 signed, 10m TTL) and `302` redirects to the provider's OAuth authorize URL.
+
+### `GET /api/v1/auth/oauth/{provider}/callback`
+- **Auth:** Public (OAuth redirect target: `https://api.popdeploy.dev/api/v1/auth/oauth/github/callback` and `.../google/callback`)
+- **Behavior:** Validates state cookie, exchanges code, verifies email, links or creates user + starter workspace, records `auth.oauth_signup` / `auth.oauth_login` audit event, mints a single-use 2-minute `oauth_exchange` code, and `302` redirects to `<CONSOLE_PUBLIC_URL>/auth/callback?code=...&provider=...&is_new=true|false`.
+
+### `POST /api/v1/auth/oauth/exchange`
+- **Auth:** Public (rate-limited under `auth` class)
+- **Body:** `{ "code": "<single-use-code>", "is_new": false }`
+- **Response (200):** `{ token, user, org, project, memberships, is_new }` (replay returns `400 invalid_or_expired_token`).

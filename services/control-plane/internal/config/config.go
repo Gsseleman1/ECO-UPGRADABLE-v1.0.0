@@ -105,6 +105,12 @@ type Config struct {
 	RateLimitAuthPerMin    int  // RATE_LIMIT_AUTH_PER_MIN (default 30)
 	RateLimitAPIPerMin     int  // RATE_LIMIT_API_PER_MIN (default 300)
 	RateLimitWebhookPerMin int  // RATE_LIMIT_WEBHOOK_PER_MIN (default 120)
+
+	// Upgrade 6: OAuth 2.0 sign-in (GitHub & Google)
+	GitHubOAuthClientID     string // GITHUB_OAUTH_CLIENT_ID
+	GitHubOAuthClientSecret string // GITHUB_OAUTH_CLIENT_SECRET
+	GoogleOAuthClientID     string // GOOGLE_OAUTH_CLIENT_ID
+	GoogleOAuthClientSecret string // GOOGLE_OAUTH_CLIENT_SECRET
 }
 
 func Load() Config {
@@ -181,6 +187,10 @@ func Load() Config {
 		RateLimitAuthPerMin:        getEnvInt("RATE_LIMIT_AUTH_PER_MIN", 30),
 		RateLimitAPIPerMin:         getEnvInt("RATE_LIMIT_API_PER_MIN", 0),
 		RateLimitWebhookPerMin:     getEnvInt("RATE_LIMIT_WEBHOOK_PER_MIN", 120),
+		GitHubOAuthClientID:        strings.TrimSpace(os.Getenv("GITHUB_OAUTH_CLIENT_ID")),
+		GitHubOAuthClientSecret:    strings.TrimSpace(os.Getenv("GITHUB_OAUTH_CLIENT_SECRET")),
+		GoogleOAuthClientID:        strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_ID")),
+		GoogleOAuthClientSecret:    strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_SECRET")),
 	}
 }
 

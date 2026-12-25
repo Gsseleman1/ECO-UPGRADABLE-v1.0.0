@@ -74,3 +74,25 @@ func (ts *TokenSigner) computeMAC(input string) string {
 	mac.Write([]byte(input))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
+
+// SignState produces a URL-safe HMAC-SHA256 signed state string from an opaque payload.
+func (ts *TokenSigner) SignState(payload string) string {
+	enc := base64.RawURLEncoding.EncodeToString([]byte(payload))
+	return enc + "." + ts.computeMAC("oauth-state:"+enc)
+}
+
+// VerifyState validates a signed state string and returns the original payload.
+func (ts *TokenSigner) VerifyState(state string) (string, bool) {
+	parts := strings.Split(state, ".")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", false
+	}
+	if !hmac.Equal([]byte(parts[1]), []byte(ts.computeMAC("oauth-state:"+parts[0]))) {
+		return "", false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return "", false
+	}
+	return string(raw), true
+}
