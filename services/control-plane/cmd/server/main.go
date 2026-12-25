@@ -141,6 +141,7 @@ func main() {
 		GitHubAPIBaseURL:          cfg.GitHubAPIBaseURL,
 		AllowPrivateNetworkProbes: cfg.AllowPrivateNetworkProbes,
 		AllowLocalRepoFixtures:    cfg.AllowLocalRepoFixtures,
+		APIPublicURL:              cfg.APIPublicURL,
 	}
 	buildRunner.Start(workerCtx)
 	defer buildRunner.Stop()
@@ -149,6 +150,8 @@ func main() {
 		Addr:              ":" + cfg.Port,
 		Handler:           server.New(cfg, st, logger, server.Deps{R2: r2, Jobs: manager, Cipher: cipher, Obs: obs, MonitorService: monSvc, DeployAdapter: deployAdapter, CloudflareService: cfSvc, BuildRunner: buildRunner, AutomationService: autoSvc}),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20, // 1 MB
 	}
 
 	go func() {

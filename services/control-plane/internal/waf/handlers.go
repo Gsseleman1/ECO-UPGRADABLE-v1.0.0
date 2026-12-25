@@ -589,25 +589,33 @@ func (h *Handler) PublicManifestJSON(w http.ResponseWriter, r *http.Request) {
 			enabledRules = append(enabledRules, rule)
 		}
 	}
+	policyPayload := map[string]any{
+		"enabled":                     policy.Enabled,
+		"mode":                        policy.Mode,
+		"rate_limit_requests":         policy.RateLimitRequests,
+		"rate_limit_window_seconds":   policy.RateLimitWindowSeconds,
+		"turnstile_challenge_enabled": policy.TurnstileChallengeEnabled,
+		"block_known_bots":            policy.BlockKnownBots,
+		"blocked_countries":           policy.BlockedCountries,
+		"blocked_ips":                 policy.BlockedIPs,
+		"allowed_ips":                 policy.AllowedIPs,
+	}
+	// Hash only deterministic content (excluding generated_at) so ETag remains
+	// stable across 15s cache TTL refreshes when neither policy nor rules changed.
+	etagRaw, _ := json.Marshal(map[string]any{
+		"project_id": projectID,
+		"policy":     policyPayload,
+		"rules":      enabledRules,
+	})
+	sum := sha256.Sum256(etagRaw)
+	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
 	payload := map[string]any{
 		"project_id":   projectID,
 		"generated_at": time.Now().UTC().Format(time.RFC3339),
-		"policy": map[string]any{
-			"enabled":                     policy.Enabled,
-			"mode":                        policy.Mode,
-			"rate_limit_requests":         policy.RateLimitRequests,
-			"rate_limit_window_seconds":   policy.RateLimitWindowSeconds,
-			"turnstile_challenge_enabled": policy.TurnstileChallengeEnabled,
-			"block_known_bots":            policy.BlockKnownBots,
-			"blocked_countries":           policy.BlockedCountries,
-			"blocked_ips":                 policy.BlockedIPs,
-			"allowed_ips":                 policy.AllowedIPs,
-		},
-		"rules": enabledRules,
+		"policy":       policyPayload,
+		"rules":        enabledRules,
 	}
 	raw, _ := json.Marshal(payload)
-	sum := sha256.Sum256(raw)
-	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
 	entry := manifestCacheEntry{body: raw, etag: etag}
 	h.manifests.put(projectID, gen, raw, etag)
 	serveManifestEntry(w, r, entry, "MISS")

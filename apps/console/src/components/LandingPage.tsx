@@ -290,7 +290,7 @@ function TerminalPreview() {
 
 export function LandingPage() {
   return (
-    <div data-testid="landing-page" className="min-h-screen bg-[#050506] text-white antialiased">
+    <div data-testid="landing-page" className="relative min-h-screen overflow-x-hidden bg-[#050506] text-white antialiased">
       {/* Ambient red glow */}
       <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-[640px] overflow-hidden">
         <div className="absolute left-1/2 top-[-260px] h-[520px] w-[900px] -translate-x-1/2 rounded-full bg-red-600/20 blur-[140px]" />

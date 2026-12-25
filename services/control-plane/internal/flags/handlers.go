@@ -154,6 +154,15 @@ func (h *Handler) ManifestJSON(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to load flags", nil)
 		return
 	}
+	// Hash only deterministic content (excluding generated_at) so ETag remains
+	// stable across 15s cache TTL refreshes when no flags have changed.
+	etagRaw, _ := json.Marshal(map[string]any{
+		"project_id": projectID,
+		"count":      len(flags),
+		"flags":      flags,
+	})
+	sum := sha256.Sum256(etagRaw)
+	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
 	payload := map[string]any{
 		"project_id":   projectID,
 		"generated_at": time.Now().UTC().Format(time.RFC3339),
@@ -161,8 +170,6 @@ func (h *Handler) ManifestJSON(w http.ResponseWriter, r *http.Request) {
 		"flags":        flags,
 	}
 	raw, _ := json.Marshal(payload)
-	sum := sha256.Sum256(raw)
-	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
 	entry := manifestCacheEntry{body: raw, etag: etag}
 	h.manifests.put(projectID, gen, raw, etag)
 	serveManifestEntry(w, r, entry, "MISS")

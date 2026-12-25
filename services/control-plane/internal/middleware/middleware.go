@@ -53,24 +53,50 @@ func RequestID(next http.Handler) http.Handler {
 	})
 }
 
+// isPublicSDKPath reports whether a request targets a public edge/SDK endpoint
+// designed to be called directly from customer-hosted web apps on any origin.
+func isPublicSDKPath(path string) bool {
+	if strings.Contains(path, "/analytics/collect") || strings.Contains(path, "/analytics/beacon.js") {
+		return true
+	}
+	for _, prefix := range []string{
+		"/api/v1/baas/",
+		"/api/v1/flags/",
+		"/api/v1/waf/",
+		"/api/v1/ai/",
+		"/api/v1/messaging/",
+		"/api/v1/storage/",
+		"/api/v1/img/",
+	} {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func CORS(allowedOrigins []string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			isPublicAnalytics := strings.Contains(r.URL.Path, "/analytics/collect") || strings.Contains(r.URL.Path, "/analytics/beacon.js")
+			isPublicSDK := isPublicSDKPath(r.URL.Path)
 			origin := strings.TrimSpace(r.Header.Get("Origin"))
-			if isPublicAnalytics {
+			if isPublicSDK {
 				w.Header().Set("Access-Control-Allow-Origin", "*")
-			} else if origin != "" {
-				w.Header().Set("Vary", "Origin")
-				if slices.Contains(allowedOrigins, origin) {
-					w.Header().Set("Access-Control-Allow-Origin", origin)
-				} else if slices.Contains(allowedOrigins, "*") {
-					// Never combine wildcard with Allow-Credentials.
-					w.Header().Set("Access-Control-Allow-Origin", "*")
+				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Request-Id, apikey, X-API-Key, X-PopDeploy-Key, CF-IPCountry, x-popdeploy-simulate-fail")
+				w.Header().Set("Access-Control-Expose-Headers", "ETag, Cache-Control, X-PopDeploy-Manifest-Cache, X-PopDeploy-Cache, X-PopDeploy-Provider, X-PopDeploy-Fallback, X-PopDeploy-Cost-USD, X-PopDeploy-Image-Cache, X-PopDeploy-Original-Bytes, X-PopDeploy-Transformed-Bytes, X-PopDeploy-Width, X-PopDeploy-Height")
+			} else {
+				if origin != "" {
+					w.Header().Set("Vary", "Origin")
+					if slices.Contains(allowedOrigins, origin) {
+						w.Header().Set("Access-Control-Allow-Origin", origin)
+					} else if slices.Contains(allowedOrigins, "*") {
+						// Never combine wildcard with Allow-Credentials.
+						w.Header().Set("Access-Control-Allow-Origin", "*")
+					}
 				}
+				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Request-Id, apikey, X-API-Key")
 			}
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Request-Id, apikey, X-API-Key")
 			w.Header().Set("Access-Control-Max-Age", "86400")
 
 			if r.Method == http.MethodOptions {

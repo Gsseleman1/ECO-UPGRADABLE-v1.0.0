@@ -711,6 +711,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	}
 	mux.HandleFunc("OPTIONS /api/v1/flags/{projectId}/evaluate", flagsH.PublicPreflight)
 	mux.HandleFunc("POST /api/v1/flags/{projectId}/evaluate", flagsH.Evaluate)
+	mux.HandleFunc("OPTIONS /api/v1/flags/{projectId}/manifest.json", flagsH.PublicPreflight)
 	mux.HandleFunc("GET /api/v1/flags/{projectId}/manifest.json", flagsH.ManifestJSON)
 	mux.HandleFunc("OPTIONS /api/v1/flags/{projectId}/convert", flagsH.PublicPreflight)
 	mux.HandleFunc("POST /api/v1/flags/{projectId}/convert", flagsH.Convert)
