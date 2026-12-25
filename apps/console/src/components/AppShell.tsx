@@ -27,6 +27,7 @@ import {
   ScrollText,
   Settings,
   ShieldCheck,
+  Sparkles,
   Terminal,
   Zap,
 } from "lucide-react";
@@ -44,6 +45,7 @@ const NAV_ITEMS = [
   { href: "/deployments", label: "Deployments", icon: Rocket },
   { href: "/databases", label: "Databases", icon: Database },
   { href: "/baas", label: "Backend & SDK", icon: Zap },
+  { href: "/ai", label: "AI Gateway", icon: Sparkles },
   { href: "/automation", label: "Cron & Triggers", icon: Clock },
   { href: "/storage", label: "Storage (R2)", icon: HardDrive },
   { href: "/domains", label: "Domains", icon: Globe },

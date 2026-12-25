@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/eco-upgradable/control-plane/internal/audit"
+	"github.com/eco-upgradable/control-plane/internal/aigateway"
 	"github.com/eco-upgradable/control-plane/internal/analytics"
 	"github.com/eco-upgradable/control-plane/internal/automation"
 	"github.com/eco-upgradable/control-plane/internal/baas"
@@ -677,6 +678,25 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/preview-branches/{branchId}/reseed", guard.RequireProjectRole(domain.RoleDeveloper, previewBranchH.Reseed))
 	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/preview-branches/{branchId}", guard.RequireProjectRole(domain.RoleDeveloper, previewBranchH.Destroy))
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/preview-branches/{branchId}/events", guard.RequireProjectRole(domain.RoleViewer, previewBranchH.Events))
+
+	// Upgrade 22: AI Edge Gateway, Semantic Cache & pgvector Studio
+	aiH := &aigateway.Handler{
+		Store:        st,
+		Cache:        aigateway.NewSemanticCache(cfg.RedisURL),
+		Cipher:       ring,
+		Tokens:       signer,
+		APIPublicURL: cfg.APIPublicURL,
+	}
+	mux.HandleFunc("OPTIONS /api/v1/ai/{projectId}/v1/chat/completions", aiH.ChatCompletionsPreflight)
+	mux.HandleFunc("POST /api/v1/ai/{projectId}/v1/chat/completions", aiH.ChatCompletions)
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/ai/config", guard.RequireProjectRole(domain.RoleViewer, aiH.GetConfig))
+	mux.HandleFunc("PUT /api/v1/projects/{projectId}/ai/config", guard.RequireProjectRole(domain.RoleDeveloper, aiH.UpdateConfig))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/ai/stats", guard.RequireProjectRole(domain.RoleViewer, aiH.GetStats))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/ai/vectors/collections", guard.RequireProjectRole(domain.RoleViewer, aiH.ListCollections))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/ai/vectors/collections", guard.RequireProjectRole(domain.RoleDeveloper, aiH.CreateCollection))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/ai/vectors/collections/{collectionId}", guard.RequireProjectRole(domain.RoleDeveloper, aiH.DeleteCollection))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/ai/vectors/collections/{collectionId}/upsert", guard.RequireProjectRole(domain.RoleDeveloper, aiH.UpsertDocument))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/ai/vectors/collections/{collectionId}/search", guard.RequireProjectRole(domain.RoleViewer, aiH.SearchDocuments))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)

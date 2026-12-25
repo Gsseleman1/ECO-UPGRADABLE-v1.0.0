@@ -319,9 +319,9 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
     await expect(page.getByTestId("guide-card-databases")).toBeHidden();
 
     await page.getByTestId("checklist-toggle-first-deploy").click();
-    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 9 completed (11%)");
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 10 completed (10%)");
     await page.reload();
-    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 9 completed (11%)");
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 10 completed (10%)");
   });
 
   test("19. /welcome displays Why PopDeploy Replaces Vercel + Supabase comparison table", async ({ page }) => {
@@ -1107,5 +1107,50 @@ test.describe("PopDeploy Upgrade 21: Full-Stack PR Preview Branches", () => {
     // 5. Verify /guide showcases Full-Stack PR Preview Branches
     await page.goto("/guide");
     await expect(page.getByTestId("guide-preview-branches-highlight")).toBeVisible({ timeout: 10_000 });
+  });
+
+  test("39. Upgrade 22: AI Edge Gateway, Semantic Cache & pgvector Studio", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/ai");
+    await expect(page.getByTestId("ai-gateway-page")).toBeVisible({ timeout: 15_000 });
+
+    // 1. Live Semantic Cache Playground: same prompt twice -> CACHE MISS then CACHE HIT
+    await page.getByTestId("ai-tab-playground").click();
+    await expect(page.getByTestId("ai-playground-panel")).toBeVisible();
+    const uniquePrompt = "PopDeploy E2E semantic cache check " + Date.now();
+    await page.getByTestId("ai-playground-prompt").fill(uniquePrompt);
+    await page.getByTestId("ai-playground-run-btn").click();
+    await expect(page.getByTestId("ai-playground-cache-badge")).toContainText("CACHE MISS", { timeout: 15_000 });
+
+    await page.getByTestId("ai-playground-run-btn").click();
+    await expect(page.getByTestId("ai-playground-cache-badge")).toContainText("CACHE HIT", { timeout: 15_000 });
+
+    // 2. Save AI Gateway routing & spend cap config
+    await page.getByTestId("ai-tab-config").click();
+    await expect(page.getByTestId("ai-config-panel")).toBeVisible();
+    await page.getByTestId("ai-config-budget").fill("40");
+    await page.getByTestId("ai-config-save-btn").click();
+    await expect(page.getByTestId("ai-config-notice")).toContainText(/Saved AI Gateway/i, { timeout: 15_000 });
+
+    // 3. pgvector Studio: create collection, upsert doc, similarity search
+    await page.getByTestId("ai-tab-pgvector").click();
+    await expect(page.getByTestId("pgvector-studio-panel")).toBeVisible();
+    const colName = "e2e-kb-" + Date.now().toString().slice(-5);
+    await page.getByTestId("pgvector-collection-name").fill(colName);
+    await page.getByTestId("pgvector-create-btn").click();
+    await expect(page.getByTestId("pgvector-notice")).toContainText(/Created pgvector collection/i, { timeout: 15_000 });
+
+    await page.getByTestId("pgvector-doc-content").fill("PopDeploy Redis semantic cache reduces LLM token cost and latency.");
+    await page.getByTestId("pgvector-upsert-btn").click();
+    await expect(page.getByTestId("pgvector-notice")).toContainText(/Embedded & upserted/i, { timeout: 15_000 });
+
+    await page.getByTestId("pgvector-search-input").fill("Redis semantic cache LLM cost");
+    await page.getByTestId("pgvector-search-btn").click();
+    await expect(page.getByTestId("pgvector-search-results")).toContainText(/PopDeploy Redis semantic cache/i, { timeout: 15_000 });
+    await expect(page.getByTestId("pgvector-generated-sql")).toContainText("CREATE EXTENSION IF NOT EXISTS vector");
+
+    // 4. Verify /guide showcases AI Edge Gateway & pgvector Studio
+    await page.goto("/guide");
+    await expect(page.getByTestId("guide-ai-gateway-highlight")).toBeVisible({ timeout: 10_000 });
   });
 });

@@ -281,6 +281,26 @@ function OverviewPage() {
         </span>
       </Link>
 
+      {/* Upgrade 22: AI Edge Gateway, Semantic Cache & pgvector Studio quick-access strip */}
+      <Link
+        href="/ai"
+        data-testid="overview-ai-gateway-strip"
+        className="group relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-xl border border-white/10 bg-[#0b0b0e] px-4 py-3 transition hover:border-red-500/45"
+      >
+        <div className="flex items-center gap-3">
+          <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-500/40 bg-red-600/15 text-xs font-bold text-red-400">
+            AI
+          </span>
+          <span>
+            <span className="block text-sm font-semibold text-white">AI Edge Gateway &amp; pgvector Studio</span>
+            <span className="block text-xs text-zinc-400">OpenAI-compatible multi-provider LLM proxy with Redis semantic caching, monthly spend caps &amp; built-in Postgres pgvector similarity search.</span>
+          </span>
+        </div>
+        <span className="text-xs font-semibold text-red-400 group-hover:text-red-300">
+          Open AI Gateway →
+        </span>
+      </Link>
+
       {/* Upgrade 21: Full-Stack PR Preview Branches quick-access strip */}
       <Link
         href="/deployments"

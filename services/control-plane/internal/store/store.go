@@ -333,4 +333,17 @@ type Store interface {
 	UpdatePreviewDBBranch(ctx context.Context, b domain.PreviewDBBranch) (domain.PreviewDBBranch, error)
 	AppendPreviewBranchEvent(ctx context.Context, ev domain.PreviewBranchEvent) (domain.PreviewBranchEvent, error)
 	ListPreviewBranchEvents(ctx context.Context, projectID, branchID string, limit int) ([]domain.PreviewBranchEvent, error)
+
+	// Upgrade 22: AI Edge Gateway, Semantic Cache & pgvector Studio
+	GetAIGatewayConfig(ctx context.Context, projectID string) (domain.AIGatewayConfig, error)
+	UpsertAIGatewayConfig(ctx context.Context, cfg domain.AIGatewayConfig) (domain.AIGatewayConfig, error)
+	InsertAIGatewayRequest(ctx context.Context, req domain.AIGatewayRequest) (domain.AIGatewayRequest, error)
+	ListAIGatewayRequests(ctx context.Context, projectID string, since time.Time, limit int) ([]domain.AIGatewayRequest, error)
+	SumAIGatewayMonthlySpend(ctx context.Context, projectID string, monthStart time.Time) (float64, error)
+	ListAIVectorCollections(ctx context.Context, projectID string) ([]domain.AIVectorCollection, error)
+	GetAIVectorCollection(ctx context.Context, projectID, collectionID string) (domain.AIVectorCollection, error)
+	CreateAIVectorCollection(ctx context.Context, col domain.AIVectorCollection) (domain.AIVectorCollection, error)
+	DeleteAIVectorCollection(ctx context.Context, projectID, collectionID string) error
+	UpsertAIVectorDocument(ctx context.Context, doc domain.AIVectorDocument) (domain.AIVectorDocument, error)
+	ListAIVectorDocuments(ctx context.Context, projectID, collectionID string, limit int) ([]domain.AIVectorDocument, error)
 }

@@ -132,6 +132,12 @@ const COMPARE_ROWS: CompareRow[] = [
     supabase: "Manual pg_cron + pg_net",
   },
   {
+    capability: "AI Edge Gateway, Semantic Cache & pgvector Similarity Studio",
+    popdeploy: "Built-in (Multi-Provider + Spend Caps)",
+    vercel: "Separate AI Gateway",
+    supabase: "Manual pgvector only",
+  },
+  {
     capability: "Full-Stack PR Preview Branches (Edge URL + Isolated Postgres DB + Schema Diff)",
     popdeploy: "Built-in (Auto-Inject + Auto-Teardown)",
     vercel: "Frontend preview only",

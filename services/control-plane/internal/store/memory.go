@@ -130,6 +130,12 @@ type MemoryStore struct {
 	// Upgrade 21: Full-Stack PR Preview Branches
 	previewDBBranches   map[string]domain.PreviewDBBranch
 	previewBranchEvents map[string][]domain.PreviewBranchEvent
+
+	// Upgrade 22: AI Edge Gateway & pgvector Studio
+	aiGatewayConfigs    map[string]domain.AIGatewayConfig
+	aiGatewayRequests   map[string][]domain.AIGatewayRequest
+	aiVectorCollections map[string]domain.AIVectorCollection
+	aiVectorDocuments   map[string][]domain.AIVectorDocument
 }
 
 type memberEntry struct {
@@ -192,6 +198,10 @@ func NewMemoryStore() *MemoryStore {
 		analyticsSettings:     make(map[string]domain.AnalyticsSettings),
 		previewDBBranches:     make(map[string]domain.PreviewDBBranch),
 		previewBranchEvents:   make(map[string][]domain.PreviewBranchEvent),
+		aiGatewayConfigs:      make(map[string]domain.AIGatewayConfig),
+		aiGatewayRequests:     make(map[string][]domain.AIGatewayRequest),
+		aiVectorCollections:   make(map[string]domain.AIVectorCollection),
+		aiVectorDocuments:     make(map[string][]domain.AIVectorDocument),
 	}
 	s.seedDemoData()
 	return s

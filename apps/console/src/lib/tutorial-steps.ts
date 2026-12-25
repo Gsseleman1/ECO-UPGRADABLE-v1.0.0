@@ -295,6 +295,14 @@ export const FIRST_FIVE_MINUTES: FirstFiveMinutesItem[] = [
     estimatedTime: "1 min",
   },
   {
+    id: "ai-gateway-pgvector",
+    title: "Test AI Edge Gateway Semantic Cache & pgvector Studio",
+    description: "Run a prompt twice on /ai to verify Cache MISS -> Cache HIT ($0.00) and search embedded documents in pgvector Studio.",
+    href: "/ai",
+    actionLabel: "Open AI Gateway",
+    estimatedTime: "1 min",
+  },
+  {
     id: "pr-preview-branches",
     title: "Provision a Full-Stack PR Preview DB Branch",
     description: "Pair a Git PR Edge URL with an isolated Postgres branch, inspect Schema Diff + Promotion SQL, and test auto-teardown.",
