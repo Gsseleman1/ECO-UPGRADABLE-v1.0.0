@@ -515,3 +515,134 @@ test.describe("Upgrade 10: TOTP QR SVG, popd_* PATs & CLI Quickstart", () => {
     }
   });
 });
+
+test.describe("Upgrade 11: /login never lets a stale Demo Mode flag hijack live sign-in", () => {
+  const staleDemo = async (page: import("@playwright/test").Page) => {
+    await page.addInitScript(() => {
+      try {
+        window.localStorage.setItem("eco_auth_demo", "1");
+        window.localStorage.setItem("eco_auth_token", "demo_jwt_owner");
+        window.localStorage.setItem(
+          "eco_auth_user",
+          JSON.stringify({ id: "usr_owner_01", email: "gidion@acmecloud.dev", name: "Gidion Seleman" })
+        );
+      } catch {
+        /* ignore */
+      }
+    });
+  };
+
+  test("25. Upgrade 11: stale demoMode in localStorage still reads live /auth/config and OAuth goes to the live API", async ({ page }) => {
+    await staleDemo(page);
+    const configRequests: string[] = [];
+    page.on("request", (req) => {
+      if (req.url().includes("/api/v1/auth/config")) configRequests.push(req.url());
+    });
+
+    await page.goto("/login");
+    await expect(page.getByText(/PopDeploy/i).first()).toBeVisible();
+    const liveBadge = page.getByText("Live API reachable");
+    const live = await liveBadge
+      .waitFor({ state: "visible", timeout: 10_000 })
+      .then(() => true)
+      .catch(() => false);
+
+    if (!live) {
+      // Offline / Demo Mode suite: the in-browser demo shortcut is preserved.
+      await expect(page.getByText(/API offline/i)).toBeVisible();
+      return;
+    }
+
+    await expect.poll(() => configRequests.length, { timeout: 10_000 }).toBeGreaterThan(0);
+
+    const google = page.getByTestId("oauth-btn-google");
+    if (await google.isVisible().catch(() => false)) {
+      // Stop the browser at the API's OAuth start redirect so the test never leaves for Google.
+      let startUrl = "";
+      await page.route(/\/api\/v1\/auth\/oauth\/google\/start/, async (route) => {
+        startUrl = route.request().url();
+        await route.fulfill({ status: 200, contentType: "text/html", body: "<html><body>oauth start intercepted</body></html>" });
+      });
+      await google.click();
+      await expect.poll(() => startUrl, { timeout: 10_000 }).toContain("/api/v1/auth/oauth/google/start");
+      expect(page.url()).not.toContain("demo_oauth_");
+      // The browser is now on the API origin; inspect the console origin's saved storage instead.
+      const consoleOrigin = new URL(process.env.ECO_E2E_BASE_URL || "http://127.0.0.1:3000").origin;
+      const state = await page.context().storageState();
+      const originState = state.origins.find((o) => o.origin === consoleOrigin);
+      const demoFlag = originState?.localStorage.find((e) => e.name === "eco_auth_demo")?.value ?? null;
+      expect(demoFlag === null || demoFlag === "0").toBeTruthy();
+    }
+  });
+
+  test("26. Upgrade 11: demo_login_enabled=false hides every demo control on /login", async ({ page }) => {
+    await staleDemo(page);
+    await page.route(/\/api\/v1\/auth\/config/, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          demo_login_enabled: false,
+          signup_enabled: true,
+          email_delivery_mode: "resend",
+          oauth_providers: { github: true, google: true },
+          turnstile_enabled: false,
+          turnstile_site_key: "",
+        }),
+      });
+    });
+
+    await page.goto("/login");
+    await expect(page.getByText(/PopDeploy/i).first()).toBeVisible();
+    const live = await page
+      .getByText("Live API reachable")
+      .waitFor({ state: "visible", timeout: 10_000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!live) {
+      // Without a reachable API the console is an offline demo; production hiding does not apply.
+      return;
+    }
+
+    await expect(page.getByTestId("oauth-btn-google")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("button", { name: /Continue with Demo Account/i })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Continue in Demo Mode/i })).toHaveCount(0);
+    await expect(page.getByText(/Demo personas/i)).toHaveCount(0);
+    await expect(page.getByText(/leave empty for demo accounts/i)).toHaveCount(0);
+    await expect(page.getByText("Password", { exact: true })).toBeVisible();
+
+    // The stale demo flag/session was cleared because production disabled demo logins.
+    await expect.poll(() => page.evaluate(() => window.localStorage.getItem("eco_auth_demo")), { timeout: 10_000 }).toBeNull();
+    const token = await page.evaluate(() => window.localStorage.getItem("eco_auth_token"));
+    expect(token === null || !token.startsWith("demo_jwt_")).toBeTruthy();
+  });
+
+  test("27. Upgrade 11: a real OAuth callback code is exchanged live even with stale Demo Mode", async ({ page }) => {
+    await staleDemo(page);
+    let exchanged = 0;
+    await page.route(/\/api\/v1\/auth\/oauth\/exchange/, async (route) => {
+      exchanged++;
+      await route.fulfill({
+        status: 400,
+        contentType: "application/json",
+        body: JSON.stringify({ error: { code: "invalid_code", message: "OAuth code rejected by test" } }),
+      });
+    });
+    await page.goto("/login");
+    const live = await page
+      .getByText("Live API reachable")
+      .waitFor({ state: "visible", timeout: 10_000 })
+      .then(() => true)
+      .catch(() => false);
+
+    await page.goto("/auth/callback?code=real_oauth_code_upgrade11&provider=google&is_new=false");
+    if (!live) {
+      // Offline demo callback cannot reach the API; nothing to assert about live exchange.
+      return;
+    }
+    // The callback must call the live exchange endpoint instead of adopting the Acme Cloud demo owner.
+    await expect.poll(() => exchanged, { timeout: 10_000 }).toBeGreaterThan(0);
+    await expect(page.getByTestId("oauth-callback-error")).toBeVisible({ timeout: 10_000 });
+    await expect(page).not.toHaveURL(/\/$/);
+  });
+});

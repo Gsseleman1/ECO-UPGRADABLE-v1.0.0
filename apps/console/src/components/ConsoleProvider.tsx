@@ -5,7 +5,9 @@ import type { Organization, OrgMembership, OrgRole, Project, User } from "@eco/s
 import {
   apiClient,
   ApiClientError,
+  clearStoredDemoMode,
   clearStoredSession,
+  hasStoredDemoSession,
   onUnauthorized,
   readStoredDemoFlag,
   readStoredToken,
@@ -43,6 +45,12 @@ interface ConsoleContextValue {
   refreshUser: () => Promise<void>;
   signOut: () => void;
   continueAsDemo: (role?: OrgRole) => Promise<void>;
+  /**
+   * Upgrade 11: leave Demo Mode and clear the persisted demo flag/session from localStorage
+   * so live sign-in and OAuth are never hijacked by a stale demo flag. When a demo session
+   * was active it is signed out locally.
+   */
+  exitDemoMode: () => void;
 }
 
 const ConsoleContext = createContext<ConsoleContextValue | null>(null);
@@ -282,14 +290,36 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     [loadWorkspace, notify]
   );
 
+  const exitDemoMode = useCallback(() => {
+    const wasDemoSession = hasStoredDemoSession() || apiClient.getToken().startsWith("demo_jwt_");
+    clearStoredDemoMode();
+    apiClient.setMode(false);
+    setDemoMode(false);
+    if (wasDemoSession && signedInRef.current) {
+      // The active session was an in-browser demo session; drop it so the console
+      // does not keep showing Acme Cloud demo data after leaving Demo Mode.
+      apiClient.setToken("");
+      signedInRef.current = false;
+      setSignedIn(false);
+    } else if (apiClient.getToken().startsWith("demo_jwt_")) {
+      apiClient.setToken("");
+    }
+  }, []);
+
   const signOut = useCallback(() => {
     clearStoredSession();
+    clearStoredDemoMode();
     apiClient.setToken("");
     signedInRef.current = false;
     setSignedIn(false);
     setSessionExpired(false);
+    // Upgrade 11: after signing out, only stay in Demo Mode when the live API is unreachable.
+    if (apiOnline) {
+      apiClient.setMode(false);
+      setDemoMode(false);
+    }
     notify("Signed out", "info");
-  }, [notify]);
+  }, [notify, apiOnline]);
 
   const switchRole = useCallback(
     async (role: OrgRole) => {
@@ -355,6 +385,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
         signIn,
         signOut,
         continueAsDemo,
+        exitDemoMode,
         adoptSession,
         refreshUser,
       }}

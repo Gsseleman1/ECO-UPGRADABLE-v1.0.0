@@ -30,7 +30,7 @@ function errMsg(err: unknown, fallback: string): string {
 
 export default function LoginPage() {
   const router = useRouter();
-  const { apiOnline, demoMode, signedIn, sessionExpired, signIn, continueAsDemo, adoptSession, ready } = useConsole();
+  const { apiOnline, demoMode, signedIn, sessionExpired, signIn, continueAsDemo, adoptSession, exitDemoMode, ready } = useConsole();
   const [view, setView] = useState<View>("signin");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
@@ -45,30 +45,42 @@ export default function LoginPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [demoLoginAllowed, setDemoLoginAllowed] = useState<boolean>(true);
+  // Upgrade 11: start hidden so production never flashes demo controls before /auth/config answers.
+  const [demoLoginAllowed, setDemoLoginAllowed] = useState<boolean>(false);
   const [oauthProviders, setOAuthProviders] = useState<{ github: boolean; google: boolean }>({
     github: false,
     google: false,
   });
 
+  // Upgrade 11: once the control plane health check has settled (`ready`), a reachable live
+  // API is always the source of truth for /login, even if this browser previously saved
+  // Demo Mode in localStorage. Only an unreachable API falls back to the demo defaults.
   useEffect(() => {
-    if (demoMode || !apiOnline) {
+    if (!ready) return;
+    if (!apiOnline) {
       setDemoLoginAllowed(true);
       setOAuthProviders({ github: true, google: true });
+      setTurnstileEnabled(false);
+      setTurnstileSiteKey("");
       return;
     }
     let cancelled = false;
     apiClient
-      .getAuthConfig()
+      .getAuthConfig({ forceLive: true })
       .then((cfg) => {
         if (!cancelled) {
-          setDemoLoginAllowed(cfg.demo_login_enabled !== false);
+          const demoAllowed = cfg.demo_login_enabled !== false;
+          setDemoLoginAllowed(demoAllowed);
           setOAuthProviders({
             github: Boolean(cfg.oauth_providers?.github),
             google: Boolean(cfg.oauth_providers?.google),
           });
           setTurnstileEnabled(Boolean(cfg.turnstile_enabled && cfg.turnstile_site_key));
           setTurnstileSiteKey(cfg.turnstile_site_key || "");
+          if (!demoAllowed) {
+            // Production has demo logins disabled: drop any stale Demo Mode flag/session.
+            exitDemoMode();
+          }
         }
       })
       .catch(() => {
@@ -80,7 +92,7 @@ export default function LoginPage() {
     return () => {
       cancelled = true;
     };
-  }, [apiOnline, demoMode]);
+  }, [ready, apiOnline, exitDemoMode]);
 
   // Sign-up fields
   const [suName, setSuName] = useState("");
@@ -129,14 +141,22 @@ export default function LoginPage() {
     }
   }, [router]);
 
-  const startOAuth = (provider: "github" | "google") => {
+  const startOAuth = async (provider: "github" | "google") => {
     setBusy("oauth-" + provider);
     setError(null);
-    if (demoMode || !apiOnline) {
+    // Upgrade 11: decide from live API reachability only, never from a saved Demo Mode flag.
+    let online = apiOnline;
+    if (!ready) {
+      const health = await apiClient.checkHealth();
+      online = health.online;
+    }
+    if (!online) {
       const isNewParam = view === "signup" ? "true" : "false";
       router.push("/auth/callback?code=demo_oauth_" + provider + "&provider=" + provider + "&is_new=" + isNewParam);
       return;
     }
+    exitDemoMode();
+    apiClient.setMode(false);
     window.location.href = apiClient.oauthStartUrl(provider);
   };
 
@@ -410,7 +430,7 @@ export default function LoginPage() {
             <label className="block">
               <span className="mb-1 flex items-center justify-between text-xs font-medium text-zinc-300">
                 <span>
-                  Password <span className="text-zinc-600">(leave empty for demo accounts)</span>
+                  Password {demoLoginAllowed && <span className="text-zinc-600">(leave empty for demo accounts)</span>}
                 </span>
                 <button
                   type="button"
@@ -454,7 +474,10 @@ export default function LoginPage() {
               </label>
             )}
             {error && <p className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{error}</p>}
-            <button type="submit" disabled={busy !== null} className={primaryBtn}>
+            {turnstileEnabled && turnstileSiteKey && !mfaRequired && (
+              <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} resetKey={turnstileReset} />
+            )}
+            <button type="submit" disabled={busy !== null || (turnstileEnabled && !mfaRequired && !turnstileToken)} className={primaryBtn}>
               {busy === "form" ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
               Sign in
               <ArrowRight className="h-4 w-4" />

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle, ArrowLeft, Loader2, Zap } from "lucide-react";
 import { useConsole } from "@/components/ConsoleProvider";
-import { ApiClientError, apiClient } from "@/lib/api";
+import { ApiClientError, apiClient, clearStoredDemoMode } from "@/lib/api";
 
 function providerLabel(provider: string | null): string {
   if (provider === "github") return "GitHub";
@@ -15,7 +15,7 @@ function providerLabel(provider: string | null): string {
 
 export default function OAuthCallbackPage() {
   const router = useRouter();
-  const { adoptSession, continueAsDemo, demoMode } = useConsole();
+  const { adoptSession, continueAsDemo } = useConsole();
   const [provider, setProvider] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const ranRef = useRef(false);
@@ -37,7 +37,10 @@ export default function OAuthCallbackPage() {
 
     (async () => {
       try {
-        if (demoMode || code.startsWith("demo_oauth_")) {
+        // Upgrade 11: only the explicit offline demo shortcut uses Demo Mode. A real OAuth
+        // code is always exchanged with the live API, even if this browser previously saved
+        // Demo Mode (or the provider has not finished hydrating and demoMode is still true).
+        if (code.startsWith("demo_oauth_")) {
           await continueAsDemo("owner");
           if (isNew) {
             window.localStorage.setItem("popdeploy_launch_tour", "1");
@@ -45,6 +48,8 @@ export default function OAuthCallbackPage() {
           router.replace("/");
           return;
         }
+        clearStoredDemoMode();
+        apiClient.setMode(false);
         const res = await apiClient.exchangeOAuthCode(code, isNew);
         await adoptSession(res.token, res.user);
         if (isNew || res.is_new) {
@@ -61,7 +66,7 @@ export default function OAuthCallbackPage() {
         setError(msg);
       }
     })();
-  }, [adoptSession, continueAsDemo, demoMode, router]);
+  }, [adoptSession, continueAsDemo, router]);
 
   return (
     <div className="mx-auto flex min-h-[70vh] w-full max-w-md flex-col justify-center">

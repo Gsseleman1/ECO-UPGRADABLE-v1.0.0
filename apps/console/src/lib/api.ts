@@ -206,6 +206,38 @@ export function readStoredDemoFlag(): boolean {
   }
 }
 
+/**
+ * Upgrade 11: drop a persisted Demo Mode flag (and any stored demo session) so a
+ * stale `eco_auth_demo=1` from an earlier visit can never hijack live sign-in or OAuth.
+ * A stored demo session (`demo_jwt_*` or demo flag) is removed entirely; a real
+ * session only loses the demo flag.
+ */
+export function clearStoredDemoMode(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const token = window.localStorage.getItem(AUTH_TOKEN_KEY) || "";
+    const demo = window.localStorage.getItem(AUTH_DEMO_KEY) === "1";
+    if (token.startsWith("demo_jwt_") || (demo && !token)) {
+      window.localStorage.removeItem(AUTH_TOKEN_KEY);
+      window.localStorage.removeItem(AUTH_USER_KEY);
+    }
+    window.localStorage.removeItem(AUTH_DEMO_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/** Upgrade 11: true when the persisted session is an in-browser demo session. */
+export function hasStoredDemoSession(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const token = window.localStorage.getItem(AUTH_TOKEN_KEY) || "";
+    return token.startsWith("demo_jwt_") || window.localStorage.getItem(AUTH_DEMO_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 type UnauthorizedListener = () => void;
 const unauthorizedListeners = new Set<UnauthorizedListener>();
 export function onUnauthorized(fn: UnauthorizedListener): () => void {
@@ -3806,8 +3838,11 @@ class EcoApiClient {
 
   // ---------- Upgrade 4: Production hardening, auth config & security alerts ----------
 
-  async getAuthConfig(): Promise<AuthConfig> {
-    if (this.demoMode) {
+  async getAuthConfig(opts?: { forceLive?: boolean }): Promise<AuthConfig> {
+    // Upgrade 11: `forceLive` bypasses the in-browser demo shortcut so /login can always
+    // read the real server auth config (demo_login_enabled, OAuth providers, Turnstile)
+    // even when the client was previously switched into Demo Mode.
+    if (this.demoMode && !opts?.forceLive) {
       return {
         demo_login_enabled: true,
         signup_enabled: true,
