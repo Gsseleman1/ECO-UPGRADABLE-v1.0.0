@@ -261,4 +261,14 @@ type Store interface {
 	GetOpenUptimeIncident(ctx context.Context, monitorID string) (domain.UptimeIncident, bool, error)
 	CreateUptimeIncident(ctx context.Context, inc domain.UptimeIncident) (domain.UptimeIncident, error)
 	UpdateUptimeIncident(ctx context.Context, inc domain.UptimeIncident) (domain.UptimeIncident, error)
+
+	// Upgrade 15: Git-to-Build Pipeline & Live Build Logs
+	GetBuildConfig(ctx context.Context, projectID string) (domain.ProjectBuildConfig, error)
+	UpsertBuildConfig(ctx context.Context, cfg domain.ProjectBuildConfig) (domain.ProjectBuildConfig, error)
+	CreateBuildRun(ctx context.Context, run domain.BuildRun) (domain.BuildRun, error)
+	UpdateBuildRun(ctx context.Context, run domain.BuildRun) (domain.BuildRun, error)
+	GetBuildRun(ctx context.Context, buildID string) (domain.BuildRun, error)
+	ListBuildRuns(ctx context.Context, projectID string, limit int) ([]domain.BuildRun, error)
+	AppendBuildLog(ctx context.Context, entry domain.BuildRunLog) (domain.BuildRunLog, error)
+	ListBuildLogs(ctx context.Context, buildID string, limit int) ([]domain.BuildRunLog, error)
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/eco-upgradable/control-plane/internal/audit"
 	"github.com/eco-upgradable/control-plane/internal/billing"
+	"github.com/eco-upgradable/control-plane/internal/builds"
 	"github.com/eco-upgradable/control-plane/internal/bundles"
 	"github.com/eco-upgradable/control-plane/internal/cloudflare"
 	"github.com/eco-upgradable/control-plane/internal/config"
@@ -62,6 +63,8 @@ type Deps struct {
 	CustomDomains *domains.Handler
 	// Upgrade 3 (optional; built from config if nil)
 	Workers *workers.Handler
+	// Upgrade 15 (optional; built from config if nil)
+	BuildRunner *builds.Runner
 }
 
 // New builds the HTTP handler with explicit dependencies.
@@ -381,6 +384,29 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 
 	// Git integration, GitHub auto-deploy webhooks & preview environments (Batch 7 + Upgrade 2)
 	meterRec := metering.NewRecorder(st, logger)
+	// Upgrade 15: Real Git-to-Build Pipeline & Live Build Logs (SSE)
+	buildRunner := deps.BuildRunner
+	if buildRunner == nil {
+		buildRunner = &builds.Runner{
+			Store:                     st,
+			Broker:                    builds.NewBuildLogBroker(),
+			Obs:                       obs,
+			Adapter:                   deployAdapter,
+			WorkersSubdomain:          cfg.CloudflareWorkersSubdomain,
+			GitHubToken:               cfg.GitHubToken,
+			GitHubAPIBaseURL:          cfg.GitHubAPIBaseURL,
+			AllowPrivateNetworkProbes: cfg.AllowPrivateNetworkProbes,
+			AllowLocalRepoFixtures:    cfg.AllowLocalRepoFixtures,
+		}
+	}
+	buildH := &builds.Handler{Store: st, Runner: buildRunner, Quotas: quotaGuard}
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/build-config", guard.RequireProjectRole(domain.RoleViewer, buildH.GetConfig))
+	mux.HandleFunc("PUT /api/v1/projects/{projectId}/build-config", guard.RequireProjectRole(domain.RoleDeveloper, buildH.UpdateConfig))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/builds", guard.RequireProjectRole(domain.RoleViewer, buildH.ListBuilds))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/builds", guard.RequireProjectRole(domain.RoleDeveloper, buildH.TriggerBuild))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/builds/{buildId}", guard.RequireProjectRole(domain.RoleViewer, buildH.GetBuild))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/builds/{buildId}/logs/stream", guard.RequireProjectRole(domain.RoleViewer, buildH.StreamBuildLogs))
+
 	gitH := &gitint.Handler{
 		Store:            st,
 		Obs:              obs,
@@ -389,6 +415,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 		Cipher:           ring,
 		Quotas:           quotaGuard,
 		Jobs:             deps.Jobs,
+		Builds:           buildRunner,
 		APIPublicURL:     cfg.APIPublicURL,
 		WorkersSubdomain: cfg.CloudflareWorkersSubdomain,
 		DeployMode:       cfg.DeployMode,

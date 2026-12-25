@@ -770,4 +770,36 @@ test.describe("Upgrade 13: One-Click Starter Templates", () => {
       await expect(page.getByTestId("uptime-incident-row").filter({ hasText: monName }).first()).toBeVisible({ timeout: 10_000 });
     }
   });
+
+  test("31. Upgrade 15: Git-to-Build Pipeline, Build Config, Live SSE Build Logs & PR Preview URL on /deployments", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/deployments");
+
+    await expect(page.getByTestId("build-pipeline-panel")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("build-config-card")).toBeVisible();
+
+    // Update & save build configuration
+    await page.getByTestId("build-config-framework").selectOption("cloudflare-worker");
+    await page.getByTestId("build-config-install").fill("");
+    await page.getByTestId("build-config-build").fill("");
+    await page.getByTestId("build-config-output").fill("dist");
+    await page.getByTestId("save-build-config-btn").click();
+    await expect(page.getByText(/Build configuration saved/i)).toBeVisible({ timeout: 10_000 });
+
+    // Trigger a PR preview build & deploy (inline starter workspace)
+    await page.getByTestId("build-branch-input").fill("feat-upgrade15");
+    await page.getByTestId("build-pr-input").fill("42");
+    await page.getByTestId("build-inline-starter").check();
+    await page.getByTestId("trigger-build-btn").click();
+
+    // Live build log terminal streams and finishes with SUCCEEDED + Preview URL
+    await expect(page.getByTestId("build-status-pill")).toContainText(/SUCCEEDED/i, { timeout: 25_000 });
+    await expect(page.getByTestId("build-framework-chip")).toContainText(/cloudflare-worker|vite|static/i);
+    await expect(page.getByTestId("build-log-terminal")).toContainText(/deploy/i);
+    await expect(page.getByTestId("build-preview-url")).toBeVisible({ timeout: 10_000 });
+    const href = await page.getByTestId("build-preview-url").getAttribute("href");
+    expect(href || "").toContain("workers.dev");
+    expect(href || "").toContain("-pr-42");
+  });
 });
+

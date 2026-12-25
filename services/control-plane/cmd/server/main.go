@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/eco-upgradable/control-plane/internal/builds"
 	"github.com/eco-upgradable/control-plane/internal/cloudflare"
 	"github.com/eco-upgradable/control-plane/internal/config"
 	"github.com/eco-upgradable/control-plane/internal/deployments"
@@ -121,9 +122,23 @@ func main() {
 	}
 	monSvc.StartMonitorLoop(workerCtx, 30*time.Second)
 
+	buildRunner := &builds.Runner{
+		Store:                     st,
+		Broker:                    builds.NewBuildLogBroker(),
+		Obs:                       obs,
+		Adapter:                   deployAdapter,
+		WorkersSubdomain:          cfg.CloudflareWorkersSubdomain,
+		GitHubToken:               cfg.GitHubToken,
+		GitHubAPIBaseURL:          cfg.GitHubAPIBaseURL,
+		AllowPrivateNetworkProbes: cfg.AllowPrivateNetworkProbes,
+		AllowLocalRepoFixtures:    cfg.AllowLocalRepoFixtures,
+	}
+	buildRunner.Start(workerCtx)
+	defer buildRunner.Stop()
+
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           server.New(cfg, st, logger, server.Deps{R2: r2, Jobs: manager, Cipher: cipher, Obs: obs, MonitorService: monSvc, DeployAdapter: deployAdapter, CloudflareService: cfSvc}),
+		Handler:           server.New(cfg, st, logger, server.Deps{R2: r2, Jobs: manager, Cipher: cipher, Obs: obs, MonitorService: monSvc, DeployAdapter: deployAdapter, CloudflareService: cfSvc, BuildRunner: buildRunner}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

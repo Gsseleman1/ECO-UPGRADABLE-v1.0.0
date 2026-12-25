@@ -2084,3 +2084,84 @@ export interface UptimeIncidentsResponse {
   open_count: number;
   project_id: string;
 }
+
+// Upgrade 15: Real Git-to-Build Pipeline with Live Build Logs (SSE) & PR Previews
+export type BuildFramework =
+  | "auto"
+  | "nextjs"
+  | "vite"
+  | "astro"
+  | "hono"
+  | "cloudflare-worker"
+  | "node-api"
+  | "static";
+
+export interface ProjectBuildConfig {
+  project_id: string;
+  framework: BuildFramework | string;
+  root_directory: string;
+  install_command: string;
+  build_command: string;
+  output_directory: string;
+  entry_file: string;
+  node_version: string;
+  auto_detect: boolean;
+  pr_comments_enabled: boolean;
+  updated_at: string;
+}
+
+export interface BuildRun {
+  id: string;
+  project_id: string;
+  deployment_id?: string;
+  repo_url?: string;
+  branch: string;
+  commit_sha?: string;
+  pr_number?: number;
+  trigger_source: string;
+  framework: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | string;
+  install_command?: string;
+  build_command?: string;
+  output_directory?: string;
+  duration_ms: number;
+  preview_url?: string;
+  pr_comment_url?: string;
+  error_message?: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+  created_at: string;
+}
+
+export interface BuildRunLog {
+  id: number;
+  build_id: string;
+  seq: number;
+  step: "clone" | "detect" | "install" | "build" | "deploy" | "pr-comment" | string;
+  stream: "stdout" | "stderr" | "system" | string;
+  line: string;
+  created_at: string;
+}
+
+export interface BuildConfigResponse {
+  config: ProjectBuildConfig;
+}
+
+export interface BuildRunsResponse {
+  builds: BuildRun[];
+  count: number;
+}
+
+export interface BuildRunDetailResponse {
+  build: BuildRun;
+  logs: BuildRunLog[];
+}
+
+export interface TriggerBuildRequest {
+  repo_url?: string;
+  branch?: string;
+  commit_sha?: string;
+  pr_number?: number;
+  trigger_source?: string;
+  inline_starter?: boolean;
+}

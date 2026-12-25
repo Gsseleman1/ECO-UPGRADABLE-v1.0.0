@@ -101,6 +101,12 @@ type MemoryStore struct {
 	// Upgrade 14: Uptime monitors & incidents
 	uptimeMonitors  map[string]domain.UptimeMonitor
 	uptimeIncidents map[string]domain.UptimeIncident
+
+	// Upgrade 15: Git-to-Build pipeline
+	buildConfigs map[string]domain.ProjectBuildConfig
+	buildRuns    map[string]domain.BuildRun
+	buildLogs    map[string][]domain.BuildRunLog
+	buildLogSeq  int64
 }
 
 type memberEntry struct {
@@ -148,6 +154,9 @@ func NewMemoryStore() *MemoryStore {
 		sqlSavedQueries:      make(map[string]domain.SQLSavedQuery),
 		uptimeMonitors:       make(map[string]domain.UptimeMonitor),
 		uptimeIncidents:      make(map[string]domain.UptimeIncident),
+		buildConfigs:         make(map[string]domain.ProjectBuildConfig),
+		buildRuns:            make(map[string]domain.BuildRun),
+		buildLogs:            make(map[string][]domain.BuildRunLog),
 	}
 	s.seedDemoData()
 	return s

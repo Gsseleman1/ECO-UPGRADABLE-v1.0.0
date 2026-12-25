@@ -119,6 +119,11 @@ type Config struct {
 	TurnstileSiteKey   string // TURNSTILE_SITE_KEY
 	TurnstileSecretKey string // TURNSTILE_SECRET_KEY
 	TurnstileVerifyURL string // TURNSTILE_VERIFY_URL
+
+	// Upgrade 15: Git-to-Build Pipeline & PR Preview Comments
+	GitHubToken            string // GITHUB_TOKEN (optional; enables PR preview comments)
+	GitHubAPIBaseURL       string // GITHUB_API_BASE_URL (default https://api.github.com)
+	AllowLocalRepoFixtures bool   // ALLOW_LOCAL_REPO_FIXTURES (default false; allows file:// git fixtures in tests/dev)
 }
 
 func Load() Config {
@@ -208,6 +213,9 @@ func Load() Config {
 		TurnstileSiteKey:           strings.TrimSpace(os.Getenv("TURNSTILE_SITE_KEY")),
 		TurnstileSecretKey:         strings.TrimSpace(os.Getenv("TURNSTILE_SECRET_KEY")),
 		TurnstileVerifyURL:         getEnv("TURNSTILE_VERIFY_URL", "https://challenges.cloudflare.com/turnstile/v0/siteverify"),
+		GitHubToken:                strings.TrimSpace(os.Getenv("GITHUB_TOKEN")),
+		GitHubAPIBaseURL:           strings.TrimRight(getEnv("GITHUB_API_BASE_URL", "https://api.github.com"), "/"),
+		AllowLocalRepoFixtures:     getEnvBool("ALLOW_LOCAL_REPO_FIXTURES", false),
 	}
 }
 

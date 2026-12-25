@@ -122,6 +122,13 @@ import type {
   UptimeMonitorsResponse,
   UptimeMonitorCheckResponse,
   UptimeIncidentsResponse,
+  ProjectBuildConfig,
+  BuildRun,
+  BuildRunLog,
+  BuildConfigResponse,
+  BuildRunsResponse,
+  BuildRunDetailResponse,
+  TriggerBuildRequest,
   WorkerProbeResponse,
   AuthConfig,
   OAuthExchangeResponse,
@@ -5112,6 +5119,139 @@ class EcoApiClient {
     }
     return this.request<UptimeIncidentsResponse>("/api/v1/projects/" + projectId + "/monitors/incidents");
   }
+
+  // ---------- Upgrade 15: Real Git-to-Build Pipeline & Live Build Logs (SSE) ----------
+
+  async getBuildConfig(projectId: string): Promise<BuildConfigResponse> {
+    if (this.demoMode) {
+      const existing = demoBuildConfigs[projectId] || {
+        project_id: projectId,
+        framework: "auto",
+        root_directory: "",
+        install_command: "npm ci",
+        build_command: "npm run build",
+        output_directory: "dist",
+        entry_file: "",
+        node_version: "20",
+        auto_detect: true,
+        pr_comments_enabled: true,
+        updated_at: new Date().toISOString(),
+      };
+      demoBuildConfigs[projectId] = existing;
+      return { config: { ...existing } };
+    }
+    return this.request<BuildConfigResponse>("/api/v1/projects/" + projectId + "/build-config");
+  }
+
+  async updateBuildConfig(
+    projectId: string,
+    payload: Partial<ProjectBuildConfig>
+  ): Promise<BuildConfigResponse> {
+    if (this.demoMode) {
+      const prev = (await this.getBuildConfig(projectId)).config;
+      const saved: ProjectBuildConfig = {
+        ...prev,
+        ...payload,
+        project_id: projectId,
+        updated_at: new Date().toISOString(),
+      };
+      demoBuildConfigs[projectId] = saved;
+      return { config: { ...saved } };
+    }
+    return this.request<BuildConfigResponse>("/api/v1/projects/" + projectId + "/build-config", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async listBuilds(projectId: string): Promise<BuildRunsResponse> {
+    if (this.demoMode) {
+      const runs = (demoBuildRuns[projectId] || []).map((r) => ({ ...r }));
+      return { builds: runs, count: runs.length };
+    }
+    return this.request<BuildRunsResponse>("/api/v1/projects/" + projectId + "/builds");
+  }
+
+  async triggerBuild(projectId: string, req: TriggerBuildRequest = {}): Promise<{ build: BuildRun }> {
+    if (this.demoMode) {
+      const cfg = (await this.getBuildConfig(projectId)).config;
+      const id = "bld_" + Math.random().toString(16).slice(2, 10);
+      const branch = (req.branch || "main").trim() || "main";
+      const prNum = req.pr_number && req.pr_number > 0 ? req.pr_number : 0;
+      const detectedFw = cfg.framework && cfg.framework !== "auto" ? cfg.framework : "vite";
+      const slug = projectId.replace(/^prj_/, "").replace(/[^a-z0-9-]/gi, "-").toLowerCase();
+      const previewUrl = prNum > 0
+        ? "https://" + slug + "-pr-" + prNum + ".popdeployhq.workers.dev"
+        : "https://" + slug + ".popdeployhq.workers.dev";
+      const now = new Date().toISOString();
+      const run: BuildRun = {
+        id,
+        project_id: projectId,
+        deployment_id: "dep_" + id.slice(4),
+        repo_url: req.repo_url || "",
+        branch,
+        commit_sha: req.commit_sha || Math.random().toString(16).slice(2, 10),
+        pr_number: prNum,
+        trigger_source: req.trigger_source || "manual",
+        framework: detectedFw,
+        status: "running",
+        install_command: cfg.install_command,
+        build_command: cfg.build_command,
+        output_directory: cfg.output_directory,
+        duration_ms: 0,
+        preview_url: "",
+        started_at: now,
+        created_at: now,
+      };
+      demoBuildRuns[projectId] = [run, ...(demoBuildRuns[projectId] || [])];
+      demoBuildLogs[id] = [
+        { id: 1, build_id: id, seq: 1, step: "clone", stream: "system", line: "Cloning repository (branch " + branch + ")...", created_at: now },
+        { id: 2, build_id: id, seq: 2, step: "detect", stream: "stdout", line: "Framework: " + detectedFw + " (auto-detected)", created_at: now },
+        { id: 3, build_id: id, seq: 3, step: "install", stream: "stdout", line: "$ " + (cfg.install_command || "npm ci") + " — installed packages in 1.2s", created_at: now },
+        { id: 4, build_id: id, seq: 4, step: "build", stream: "stdout", line: "$ " + (cfg.build_command || "npm run build") + " — built " + (cfg.output_directory || "dist") + "/index.html", created_at: now },
+        { id: 5, build_id: id, seq: 5, step: "deploy", stream: "stdout", line: "Deployed Cloudflare Worker bundle to " + previewUrl, created_at: now },
+      ];
+      if (prNum > 0 && cfg.pr_comments_enabled) {
+        demoBuildLogs[id].push({
+          id: 6, build_id: id, seq: 6, step: "pr-comment", stream: "stdout",
+          line: "Posted PopDeploy PR #" + prNum + " preview comment with " + previewUrl,
+          created_at: now,
+        });
+      }
+      // Mark succeeded shortly so demo UI shows smooth streaming -> completion
+      setTimeout(() => {
+        run.status = "succeeded";
+        run.duration_ms = 1480;
+        run.preview_url = previewUrl;
+        run.finished_at = new Date().toISOString();
+      }, 450);
+      return { build: { ...run } };
+    }
+    return this.request<{ build: BuildRun }>("/api/v1/projects/" + projectId + "/builds", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  async getBuild(projectId: string, buildId: string): Promise<BuildRunDetailResponse> {
+    if (this.demoMode) {
+      const run = (demoBuildRuns[projectId] || []).find((r) => r.id === buildId);
+      if (!run) {
+        throw new Error("Build run not found");
+      }
+      return {
+        build: { ...run },
+        logs: (demoBuildLogs[buildId] || []).map((l) => ({ ...l })),
+      };
+    }
+    return this.request<BuildRunDetailResponse>("/api/v1/projects/" + projectId + "/builds/" + buildId);
+  }
+
+  getBuildLogsStreamUrl(projectId: string, buildId: string): string {
+    const tok = this.getToken();
+    const qs = tok ? "?token=" + encodeURIComponent(tok) : "";
+    return API_BASE_URL + "/api/v1/projects/" + encodeURIComponent(projectId) + "/builds/" + encodeURIComponent(buildId) + "/logs/stream" + qs;
+  }
 }
 
 
@@ -5151,6 +5291,12 @@ const QUOTA_LABELS: [QuotaResourceKey, string][] = [
 ];
 
 export const apiClient = new EcoApiClient();
+
+
+// Upgrade 15 demo-mode Git-to-Build state
+const demoBuildConfigs: Record<string, ProjectBuildConfig> = {};
+const demoBuildRuns: Record<string, BuildRun[]> = {};
+const demoBuildLogs: Record<string, BuildRunLog[]> = {};
 
 // Milestone 3 demo-mode billing state
 const demoBillingPayments: Record<string, BillingPayment[]> = {};

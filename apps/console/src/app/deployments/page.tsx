@@ -2,6 +2,7 @@
 
 import { PreviewEnvironmentsPanel } from "@/components/PreviewEnvironmentsPanel";
 import { GitAutoDeployPanel } from "@/components/GitAutoDeployPanel";
+import { BuildPipelinePanel } from "@/components/BuildPipelinePanel";
 
 import React, { useCallback, useEffect, useState } from "react";
 import { ExternalLink, GitBranch, Package, Plus, RefreshCw, Rocket, RotateCcw, Sparkles, Terminal } from "lucide-react";
@@ -219,6 +220,15 @@ export default function DeploymentsPage() {
         <PreviewEnvironmentsPanel projectId={activeProject.id} />
       ) : (
       <>
+      {activeProject && (
+        <BuildPipelinePanel
+          projectId={activeProject.id}
+          canDeploy={canDeploy}
+          onBuildFinished={() => {
+            void load();
+          }}
+        />
+      )}
       {error && <ErrorBanner message={error} onRetry={load} />}
 
       {loading ? (

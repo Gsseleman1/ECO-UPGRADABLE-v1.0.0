@@ -35,6 +35,11 @@ type SecretCipher interface {
 	Decrypt(ciphertext string) (string, error)
 }
 
+// BuildTrigger launches an asynchronous Git-to-Build pipeline run (implemented by *builds.Runner).
+type BuildTrigger interface {
+	TriggerFromWebhook(ctx context.Context, project domain.Project, repoURL, branch, commitSHA string, prNumber int, triggerSource string) (domain.BuildRun, error)
+}
+
 type Handler struct {
 	Store            store.Store
 	Obs              *observability.Hub
@@ -43,6 +48,7 @@ type Handler struct {
 	Cipher           SecretCipher
 	Quotas           *billing.QuotaGuard
 	Jobs             *jobs.Manager
+	Builds           BuildTrigger
 	APIPublicURL     string
 	WorkersSubdomain string
 	DeployMode       string
@@ -553,6 +559,90 @@ func (h *Handler) GitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if event == "pull_request" {
+		if existing, err := h.Store.GetGitHubWebhookDeliveryByDeliveryID(r.Context(), project.ID, deliveryID); err == nil {
+			httputil.WriteJSON(w, http.StatusOK, map[string]any{
+				"ok":        true,
+				"duplicate": true,
+				"delivery":  existing,
+			})
+			return
+		}
+		var prPayload struct {
+			Action      string `json:"action"`
+			Number      int    `json:"number"`
+			PullRequest *struct {
+				Number int    `json:"number"`
+				Title  string `json:"title"`
+				Head   struct {
+					Ref string `json:"ref"`
+					SHA string `json:"sha"`
+				} `json:"head"`
+			} `json:"pull_request"`
+			Sender *struct {
+				Login string `json:"login"`
+			} `json:"sender"`
+		}
+		if err := json.Unmarshal(body, &prPayload); err != nil {
+			httputil.WriteError(w, r, http.StatusBadRequest, "invalid_json", "invalid GitHub pull_request payload", nil)
+			return
+		}
+		act := strings.ToLower(strings.TrimSpace(prPayload.Action))
+		prNum := prPayload.Number
+		prBranch := ""
+		prSHA := ""
+		prTitle := ""
+		if prPayload.PullRequest != nil {
+			if prNum == 0 {
+				prNum = prPayload.PullRequest.Number
+			}
+			prBranch = strings.TrimSpace(prPayload.PullRequest.Head.Ref)
+			prSHA = strings.TrimSpace(prPayload.PullRequest.Head.SHA)
+			prTitle = strings.TrimSpace(prPayload.PullRequest.Title)
+		}
+		pusher := ""
+		if prPayload.Sender != nil {
+			pusher = prPayload.Sender.Login
+		}
+		if (act != "opened" && act != "synchronize" && act != "reopened") || !gc.PreviewDeploysEnabled || prNum <= 0 {
+			del, _ := h.Store.CreateGitHubWebhookDelivery(r.Context(), domain.GitHubWebhookDelivery{
+				ProjectID: project.ID, OrgID: project.OrgID, DeliveryID: deliveryID,
+				EventType: "pull_request", Branch: prBranch, CommitSHA: prSHA, Pusher: pusher, Status: "ignored",
+			})
+			httputil.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "event": "pull_request", "status": "ignored", "delivery": del})
+			return
+		}
+		if h.Quotas != nil && !h.Quotas.CheckProject(w, r, project, "deployments_today") {
+			return
+		}
+		if prBranch == "" {
+			prBranch = fmt.Sprintf("pr-%d", prNum)
+		}
+		if prSHA == "" {
+			prSHA = shortRandHex()
+		}
+		if prTitle == "" {
+			prTitle = fmt.Sprintf("PR #%d preview", prNum)
+		}
+		repoURL := fmt.Sprintf("https://github.com/%s/%s.git", gc.RepoOwner, gc.RepoName)
+		var bRun domain.BuildRun
+		if h.Builds != nil {
+			bRun, _ = h.Builds.TriggerFromWebhook(r.Context(), project, repoURL, prBranch, prSHA, prNum, "github_pr")
+		}
+		del, _ := h.Store.CreateGitHubWebhookDelivery(r.Context(), domain.GitHubWebhookDelivery{
+			ProjectID: project.ID, OrgID: project.OrgID, DeliveryID: deliveryID,
+			EventType: "pull_request", Branch: prBranch, CommitSHA: prSHA, CommitMessage: prTitle, Pusher: pusher,
+			Status: "processed", PreviewURL: h.branchPreviewURL(project.Slug, fmt.Sprintf("pr-%d", prNum)),
+		})
+		resp := map[string]any{"ok": true, "event": "pull_request", "status": "processed", "pr_number": prNum, "delivery": del}
+		if bRun.ID != "" {
+			resp["build_id"] = bRun.ID
+			resp["build"] = bRun
+		}
+		httputil.WriteJSON(w, http.StatusCreated, resp)
+		return
+	}
+
 	if event != "push" {
 		del, _ := h.Store.CreateGitHubWebhookDelivery(r.Context(), domain.GitHubWebhookDelivery{
 			ProjectID:  project.ID,
@@ -846,6 +936,17 @@ func (h *Handler) processGitHubPush(
 		h.Webhooks.Emit(project.ID, "deployment.created", map[string]any{"deployment_id": dep.ID, "branch": branch, "is_preview": isPreview, "preview_url": dep.PreviewURL, "source": triggerSource})
 	}
 
+	var buildID string
+	if h.Builds != nil && createdBy == "git:github" {
+		repoURL := fmt.Sprintf("https://github.com/%s/%s.git", gc.RepoOwner, gc.RepoName)
+		if gc.Provider == "gitlab" {
+			repoURL = fmt.Sprintf("https://gitlab.com/%s/%s.git", gc.RepoOwner, gc.RepoName)
+		}
+		if bRun, bErr := h.Builds.TriggerFromWebhook(ctx, project, repoURL, branch, sha, 0, triggerSource); bErr == nil {
+			buildID = bRun.ID
+		}
+	}
+
 	resp := map[string]any{
 		"ok":         true,
 		"status":     "processed",
@@ -854,6 +955,9 @@ func (h *Handler) processGitHubPush(
 	}
 	if jobID != "" {
 		resp["job_id"] = jobID
+	}
+	if buildID != "" {
+		resp["build_id"] = buildID
 	}
 	httputil.WriteJSON(w, http.StatusCreated, resp)
 }
