@@ -803,3 +803,106 @@ test.describe("Upgrade 13: One-Click Starter Templates", () => {
   });
 });
 
+
+test.describe("Upgrade 16: production never falls back to Demo Mode", () => {
+  test("32. Upgrade 16: demo_login_enabled=false wipes a stale demo session and never shows Acme Cloud demo data", async ({ page }) => {
+    await page.addInitScript(() => {
+      try {
+        window.localStorage.setItem("eco_auth_demo", "1");
+        window.localStorage.setItem("eco_demo_mode", "1");
+        window.localStorage.setItem("eco_auth_token", "demo_jwt_owner");
+        window.localStorage.setItem(
+          "eco_auth_user",
+          JSON.stringify({ id: "usr_owner_01", email: "gidion@acmecloud.dev", name: "Gidion Seleman" })
+        );
+      } catch {
+        /* ignore */
+      }
+    });
+
+    // Simulate a reachable live production API with demo logins disabled.
+    await page.route(/\/healthz(\?|$)/, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: JSON.stringify({ status: "ok", backend: "postgres" }),
+      });
+    });
+    await page.route(/\/api\/v1\/auth\/config/, async (route) => {
+      if (route.request().method() === "OPTIONS") {
+        await route.fulfill({
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "*",
+            "Access-Control-Allow-Methods": "GET,OPTIONS",
+          },
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: JSON.stringify({
+          demo_login_enabled: false,
+          signup_enabled: true,
+          email_delivery_mode: "resend",
+          oauth_providers: { github: true, google: true },
+          turnstile_enabled: false,
+          turnstile_site_key: "",
+        }),
+      });
+    });
+    // Any demo login attempt against production is rejected.
+    await page.route(/\/api\/v1\/auth\/login/, async (route) => {
+      await route.fulfill({
+        status: 403,
+        contentType: "application/json",
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: JSON.stringify({ error: { code: "demo_login_disabled", message: "Demo login is disabled" } }),
+      });
+    });
+    await page.route(/\/api\/v1\/auth\/me/, async (route) => {
+      await route.fulfill({
+        status: 401,
+        contentType: "application/json",
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: JSON.stringify({ error: { code: "unauthorized", message: "invalid session" } }),
+      });
+    });
+
+    const demoStrings = [/Acme Cloud/, /Edge Commerce API/, /KiliPay Ledger/, /gidion@acmecloud\.dev/, /amara@acmecloud\.dev/, /dev@acmecloud\.dev/, /auditor@acmecloud\.dev/];
+
+    await page.goto("/");
+    await expect(page.getByTestId("landing-page")).toBeVisible({ timeout: 15_000 });
+    for (const re of demoStrings) {
+      await expect(page.getByText(re)).toHaveCount(0);
+    }
+    await expect(page.getByText("Demo", { exact: true })).toHaveCount(0);
+
+    // The stale demo session was wiped from localStorage.
+    await expect.poll(() => page.evaluate(() => window.localStorage.getItem("eco_auth_token")), { timeout: 10_000 }).toBeNull();
+    const demoFlag = await page.evaluate(() => window.localStorage.getItem("eco_auth_demo"));
+    expect(demoFlag === null || demoFlag === "0").toBeTruthy();
+
+    // Protected console routes redirect signed-out visitors to /login.
+    await page.goto("/deployments");
+    await page.waitForURL(/\/login/, { timeout: 15_000 });
+    await expect(page.getByRole("button", { name: /Continue with Demo Account/i })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Continue in Demo Mode/i })).toHaveCount(0);
+    await expect(page.getByText(/Demo personas/i)).toHaveCount(0);
+    await expect(page.getByText(/leave empty for demo accounts/i)).toHaveCount(0);
+    for (const re of demoStrings) {
+      await expect(page.getByText(re)).toHaveCount(0);
+    }
+
+    // Public pages stay reachable without a redirect.
+    for (const route of ["/welcome", "/guide", "/privacy", "/terms"]) {
+      await page.goto(route);
+      await page.waitForTimeout(800);
+      expect(new URL(page.url()).pathname).toBe(route);
+    }
+  });
+});

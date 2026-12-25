@@ -56,6 +56,27 @@ const NAV_ITEMS = [
 
 const ROLES: OrgRole[] = ["owner", "admin", "developer", "viewer"];
 
+/**
+ * Upgrade 16: routes anyone may open without a session. Every other console route
+ * redirects signed-out live visitors (Demo Mode disabled) to /login.
+ */
+const PUBLIC_ROUTES = new Set([
+  "/",
+  "/welcome",
+  "/login",
+  "/verify-email",
+  "/auth/callback",
+  "/privacy",
+  "/terms",
+  "/guide",
+]);
+
+function isPublicRoute(pathname: string | null): boolean {
+  if (!pathname) return true;
+  const clean = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  return PUBLIC_ROUTES.has(clean);
+}
+
 function useOutsideClose(open: boolean, close: () => void) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -425,6 +446,7 @@ function ProfileMenu() {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { ready, signedIn, sessionExpired } = useConsole();
   const isLogin = pathname === "/login" || pathname === "/auth/callback";
   // Upgrade 8: public legal pages render standalone (no sidebar/top bar, no auth redirect).
@@ -433,6 +455,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // Upgrade 1: public landing page renders without the console sidebar/top bar.
   const isPublicLanding =
     pathname === "/welcome" || (pathname === "/" && (!ready || (!signedIn && !demoMode)));
+
+  // Upgrade 16: on live deployments a signed-out visitor (and never Demo Mode) who opens a
+  // protected console route is sent to /login instead of seeing an empty shell.
+  // Offline Demo Mode keeps demoMode=true, so the offline demo console is unaffected.
+  const requiresSignIn = ready && !signedIn && !demoMode && !isPublicRoute(pathname);
+  useEffect(() => {
+    if (requiresSignIn) {
+      const next = pathname && pathname !== "/" ? "?next=" + encodeURIComponent(pathname) : "";
+      router.replace("/login" + next);
+    }
+  }, [requiresSignIn, pathname, router]);
 
   if (isLogin) {
     return <div className="min-h-screen bg-[#09090b] px-4 text-zinc-100">{children}</div>;
@@ -444,6 +477,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   if (isPublicLanding) {
     return <div className="min-h-screen bg-[#050506] text-white">{children}</div>;
+  }
+
+  if (requiresSignIn) {
+    return (
+      <div
+        data-testid="auth-redirect-gate"
+        className="flex min-h-screen items-center justify-center bg-[#09090b] px-4 text-xs text-zinc-400"
+      >
+        Redirecting to sign in...
+      </div>
+    );
   }
 
   return (
