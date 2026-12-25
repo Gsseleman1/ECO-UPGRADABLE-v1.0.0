@@ -1834,3 +1834,85 @@ export interface MigrationVerifyCutoverResponse {
   rollback_checklist: string[];
   migration_run: MigrationRun;
 }
+
+// Upgrade 12: In-Browser SQL Editor & Table Explorer (SQL Studio)
+export interface SQLColumnInfo {
+  name: string;
+  data_type: string;
+  is_nullable: boolean;
+  column_default?: string;
+  is_primary_key: boolean;
+}
+
+export interface SQLTableInfo {
+  schema: string;
+  name: string;
+  type: "BASE TABLE" | "VIEW" | string;
+  row_estimate: number;
+  columns: SQLColumnInfo[];
+}
+
+export interface SQLSchemaResponse {
+  database_id: string;
+  mode: "live" | "demo";
+  schemas: string[];
+  tables: SQLTableInfo[];
+}
+
+export interface SQLTableRowsResponse {
+  database_id: string;
+  schema: string;
+  table: string;
+  columns: string[];
+  rows: Record<string, unknown>[];
+  row_count: number;
+  total_estimate: number;
+  limit: number;
+  offset: number;
+  duration_ms: number;
+  mode: "live" | "demo";
+}
+
+export interface SQLQueryRequest {
+  sql: string;
+  read_only?: boolean;
+  max_rows?: number;
+}
+
+export interface SQLQueryResponse {
+  database_id: string;
+  mode: "live" | "demo";
+  read_only: boolean;
+  columns: string[];
+  rows: Record<string, unknown>[];
+  row_count: number;
+  truncated: boolean;
+  command_tag: string;
+  duration_ms: number;
+}
+
+export interface SQLSavedQuery {
+  id: string;
+  project_id: string;
+  database_id: string;
+  name: string;
+  query_sql: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SQLQueryHistoryEntry {
+  id: string;
+  project_id: string;
+  database_id: string;
+  user_id: string;
+  user_email: string;
+  query_sql: string;
+  read_only: boolean;
+  row_count: number;
+  duration_ms: number;
+  status: "ok" | "error" | string;
+  error_message?: string;
+  created_at: string;
+}

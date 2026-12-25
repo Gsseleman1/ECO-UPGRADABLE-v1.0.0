@@ -44,6 +44,9 @@ type Handler struct {
 
 	// Upgrade 1: optional per-plan quota guardrails (nil = disabled)
 	Quotas *billing.QuotaGuard
+
+	// Upgrade 12: SSRF guard toggle for SQL Studio live Postgres connections
+	AllowPrivateNetworkProbes bool
 }
 
 func (h *Handler) provisioner() Provisioner {

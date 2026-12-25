@@ -19,6 +19,12 @@ import type {
   PlanCheckoutResponse,
   BillingPortalResponse,
   DatabaseInstance,
+  SQLSchemaResponse,
+  SQLTableRowsResponse,
+  SQLQueryRequest,
+  SQLQueryResponse,
+  SQLSavedQuery,
+  SQLQueryHistoryEntry,
   DatabaseTier,
   Deployment,
   MemberRecord,
@@ -1292,6 +1298,262 @@ class EcoApiClient {
       };
     }
     return this.request<DatabaseConnectionInfo>("/api/v1/projects/" + projectId + "/databases/" + dbId + "/connection" + (reveal ? "?reveal=true" : ""));
+  }
+
+
+  // Upgrade 12: SQL Studio (Schema Explorer, Table Browser, Query Runner, Saved Queries & History)
+  async getSQLSchema(projectId: string, dbId: string): Promise<SQLSchemaResponse> {
+    if (this.demoMode) {
+      await sleep(100);
+      return {
+        database_id: dbId,
+        mode: "demo",
+        schemas: ["public"],
+        tables: DEMO_SQL_TABLES.map(({ rows: _r, ...meta }) => meta),
+      };
+    }
+    return this.request<SQLSchemaResponse>("/api/v1/projects/" + projectId + "/databases/" + dbId + "/sql/schema");
+  }
+
+  async getSQLTableRows(
+    projectId: string,
+    dbId: string,
+    schema: string,
+    table: string,
+    opts?: { limit?: number; offset?: number; order_by?: string; order_dir?: "asc" | "desc" }
+  ): Promise<SQLTableRowsResponse> {
+    const limit = opts?.limit ?? 50;
+    const offset = opts?.offset ?? 0;
+    const orderBy = opts?.order_by ?? "";
+    const orderDir = opts?.order_dir ?? "asc";
+    if (this.demoMode) {
+      await sleep(80);
+      const t = DEMO_SQL_TABLES.find((x) => x.schema === schema && x.name === table);
+      if (!t) throw new ApiClientError(404, "table_not_found", "table not found in schema");
+      const cols = t.columns.map((c) => c.name);
+      if (orderBy && !cols.includes(orderBy)) {
+        throw new ApiClientError(400, "invalid_order_by", "order_by must match an existing column on the table");
+      }
+      const sorted = [...t.rows];
+      if (orderBy) {
+        sorted.sort((a, b) => {
+          const sa = String((a as Record<string, unknown>)[orderBy] ?? "");
+          const sb = String((b as Record<string, unknown>)[orderBy] ?? "");
+          return orderDir === "desc" ? sb.localeCompare(sa) : sa.localeCompare(sb);
+        });
+      }
+      const pageRows = sorted.slice(offset, offset + limit);
+      return {
+        database_id: dbId,
+        schema,
+        table,
+        columns: cols,
+        rows: pageRows,
+        row_count: pageRows.length,
+        total_estimate: sorted.length,
+        limit,
+        offset,
+        duration_ms: 4,
+        mode: "demo",
+      };
+    }
+    const qs = new URLSearchParams();
+    qs.set("limit", String(limit));
+    qs.set("offset", String(offset));
+    if (orderBy) qs.set("order_by", orderBy);
+    if (orderDir) qs.set("order_dir", orderDir);
+    return this.request<SQLTableRowsResponse>(
+      "/api/v1/projects/" + projectId + "/databases/" + dbId + "/sql/tables/" + encodeURIComponent(schema) + "/" + encodeURIComponent(table) + "/rows?" + qs.toString()
+    );
+  }
+
+  async runSQLQuery(projectId: string, dbId: string, input: SQLQueryRequest): Promise<SQLQueryResponse> {
+    if (this.demoMode) {
+      await sleep(110);
+      const sql = (input.sql || "").trim();
+      if (!sql) throw new ApiClientError(400, "empty_sql", "sql query is required");
+      const readOnly = input.read_only !== false;
+      if (!readOnly) assertDemoRole(this.activeRole, "developer");
+      const upper = sql.replace(/^--.*\n/gm, "").trim().toUpperCase();
+      const isWrite = /^(INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|TRUNCATE|GRANT|REVOKE)\b/.test(upper);
+      const pushHist = (status: "ok" | "error", rowCount: number, errMsg = "") => {
+        const list = demoSqlHistoryByDb[dbId] || [];
+        list.unshift({
+          id: uid("sqlh"),
+          project_id: projectId,
+          database_id: dbId,
+          user_id: "usr_demo",
+          user_email: "owner@acmecloud.dev",
+          query_sql: sql,
+          read_only: readOnly,
+          row_count: rowCount,
+          duration_ms: 5,
+          status,
+          error_message: errMsg || undefined,
+          created_at: new Date().toISOString(),
+        });
+        demoSqlHistoryByDb[dbId] = list.slice(0, 50);
+      };
+      if (isWrite && readOnly) {
+        const msg = "cannot execute write statement in a read-only transaction";
+        pushHist("error", 0, msg);
+        throw new ApiClientError(422, "sql_execution_error", msg);
+      }
+      if (isWrite) {
+        pushHist("ok", 1);
+        return {
+          database_id: dbId,
+          mode: "demo",
+          read_only: false,
+          columns: ["status"],
+          rows: [{ status: "ok (demo write simulated)" }],
+          row_count: 1,
+          truncated: false,
+          command_tag: upper.split(/\s+/)[0] + " 1",
+          duration_ms: 5,
+        };
+      }
+      if (upper.startsWith("SHOW TABLES") || upper.includes("INFORMATION_SCHEMA.TABLES")) {
+        const rows = DEMO_SQL_TABLES.map((t) => ({ table_schema: t.schema, table_name: t.name, table_type: t.type, row_estimate: t.row_estimate }));
+        pushHist("ok", rows.length);
+        return {
+          database_id: dbId,
+          mode: "demo",
+          read_only: readOnly,
+          columns: ["table_schema", "table_name", "table_type", "row_estimate"],
+          rows,
+          row_count: rows.length,
+          truncated: false,
+          command_tag: "SELECT " + rows.length,
+          duration_ms: 4,
+        };
+      }
+      if (upper.includes("VERSION()") || upper.includes("NOW()")) {
+        pushHist("ok", 1);
+        return {
+          database_id: dbId,
+          mode: "demo",
+          read_only: readOnly,
+          columns: ["now", "version"],
+          rows: [{ now: new Date().toISOString(), version: "PostgreSQL 17.2 (PopDeploy SQL Studio Demo)" }],
+          row_count: 1,
+          truncated: false,
+          command_tag: "SELECT 1",
+          duration_ms: 3,
+        };
+      }
+      const matched = DEMO_SQL_TABLES.find((t) => sql.toLowerCase().includes(t.name));
+      if (matched) {
+        const cols = matched.columns.map((c) => c.name);
+        pushHist("ok", matched.rows.length);
+        return {
+          database_id: dbId,
+          mode: "demo",
+          read_only: readOnly,
+          columns: cols,
+          rows: matched.rows,
+          row_count: matched.rows.length,
+          truncated: false,
+          command_tag: "SELECT " + matched.rows.length,
+          duration_ms: 4,
+        };
+      }
+      pushHist("ok", 1);
+      return {
+        database_id: dbId,
+        mode: "demo",
+        read_only: readOnly,
+        columns: ["result"],
+        rows: [{ result: 1 }],
+        row_count: 1,
+        truncated: false,
+        command_tag: "SELECT 1",
+        duration_ms: 3,
+      };
+    }
+    return this.request<SQLQueryResponse>("/api/v1/projects/" + projectId + "/databases/" + dbId + "/sql/query", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }, 0);
+  }
+
+  async listSQLSavedQueries(projectId: string, dbId: string): Promise<SQLSavedQuery[]> {
+    if (this.demoMode) {
+      await sleep(60);
+      if (!demoSqlSavedByDb[dbId]) {
+        demoSqlSavedByDb[dbId] = [
+          {
+            id: "sqlq_demo_1",
+            project_id: projectId,
+            database_id: dbId,
+            name: "Active Users by Plan",
+            query_sql: 'SELECT id, email, plan, country, created_at FROM "public"."users" LIMIT 50;',
+            created_by: "usr_demo",
+            created_at: "2026-12-24T09:00:00Z",
+            updated_at: "2026-12-24T09:00:00Z",
+          },
+        ];
+      }
+      return [...demoSqlSavedByDb[dbId]];
+    }
+    const res = await this.request<{ queries: SQLSavedQuery[] }>("/api/v1/projects/" + projectId + "/databases/" + dbId + "/sql/saved");
+    return res.queries || [];
+  }
+
+  async saveSQLQuery(projectId: string, dbId: string, input: { id?: string; name: string; query_sql: string }): Promise<SQLSavedQuery> {
+    if (this.demoMode) {
+      await sleep(80);
+      assertDemoRole(this.activeRole, "developer");
+      const now = new Date().toISOString();
+      const list = demoSqlSavedByDb[dbId] || [];
+      const existingIdx = input.id ? list.findIndex((q) => q.id === input.id) : -1;
+      const saved: SQLSavedQuery =
+        existingIdx >= 0
+          ? { ...list[existingIdx], name: input.name, query_sql: input.query_sql, updated_at: now }
+          : {
+              id: uid("sqlq"),
+              project_id: projectId,
+              database_id: dbId,
+              name: input.name,
+              query_sql: input.query_sql,
+              created_by: "usr_demo",
+              created_at: now,
+              updated_at: now,
+            };
+      if (existingIdx >= 0) {
+        list[existingIdx] = saved;
+      } else {
+        list.unshift(saved);
+      }
+      demoSqlSavedByDb[dbId] = list;
+      return saved;
+    }
+    const res = await this.request<{ query: SQLSavedQuery }>("/api/v1/projects/" + projectId + "/databases/" + dbId + "/sql/saved", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }, 0);
+    return res.query;
+  }
+
+  async deleteSQLSavedQuery(projectId: string, dbId: string, queryId: string): Promise<void> {
+    if (this.demoMode) {
+      await sleep(60);
+      assertDemoRole(this.activeRole, "developer");
+      demoSqlSavedByDb[dbId] = (demoSqlSavedByDb[dbId] || []).filter((q) => q.id !== queryId);
+      return;
+    }
+    await this.request("/api/v1/projects/" + projectId + "/databases/" + dbId + "/sql/saved/" + encodeURIComponent(queryId), {
+      method: "DELETE",
+    }, 0);
+  }
+
+  async listSQLHistory(projectId: string, dbId: string): Promise<SQLQueryHistoryEntry[]> {
+    if (this.demoMode) {
+      await sleep(60);
+      return [...(demoSqlHistoryByDb[dbId] || [])];
+    }
+    const res = await this.request<{ history: SQLQueryHistoryEntry[] }>("/api/v1/projects/" + projectId + "/databases/" + dbId + "/sql/history");
+    return res.history || [];
   }
 
   async listDatabases(projectId: string): Promise<DatabaseInstance[]> {
@@ -4637,3 +4899,65 @@ function parseDemoDotEnv(raw: string): {
   const remap_hints = items.map((i) => i.remap_hint).filter((h): h is MigrationRemapHint => Boolean(h));
   return { items, skipped, remap_hints, duplicates };
 }
+
+const demoSqlSavedByDb: Record<string, SQLSavedQuery[]> = {};
+const demoSqlHistoryByDb: Record<string, SQLQueryHistoryEntry[]> = {};
+
+const DEMO_SQL_TABLES = [
+  {
+    schema: "public",
+    name: "users",
+    type: "BASE TABLE" as const,
+    row_estimate: 4,
+    columns: [
+      { name: "id", data_type: "text", is_nullable: false, is_primary_key: true },
+      { name: "email", data_type: "text", is_nullable: false, is_primary_key: false },
+      { name: "plan", data_type: "text", is_nullable: false, column_default: "'free'", is_primary_key: false },
+      { name: "country", data_type: "text", is_nullable: true, is_primary_key: false },
+      { name: "created_at", data_type: "timestamp with time zone", is_nullable: false, column_default: "now()", is_primary_key: false },
+    ],
+    rows: [
+      { id: "usr_01", email: "asha@popdeploy.dev", plan: "pro", country: "TZ", created_at: "2026-12-20T09:14:00Z" },
+      { id: "usr_02", email: "juma@kilipay.co.tz", plan: "enterprise", country: "TZ", created_at: "2026-12-21T11:30:00Z" },
+      { id: "usr_03", email: "neema@edgeapps.io", plan: "pro", country: "KE", created_at: "2026-12-22T15:45:00Z" },
+      { id: "usr_04", email: "dev@swiftcart.dev", plan: "free", country: "UG", created_at: "2026-12-24T08:10:00Z" },
+    ],
+  },
+  {
+    schema: "public",
+    name: "orders",
+    type: "BASE TABLE" as const,
+    row_estimate: 3,
+    columns: [
+      { name: "id", data_type: "text", is_nullable: false, is_primary_key: true },
+      { name: "user_id", data_type: "text", is_nullable: false, is_primary_key: false },
+      { name: "amount_cents", data_type: "integer", is_nullable: false, is_primary_key: false },
+      { name: "currency", data_type: "text", is_nullable: false, column_default: "'USD'", is_primary_key: false },
+      { name: "status", data_type: "text", is_nullable: false, is_primary_key: false },
+      { name: "created_at", data_type: "timestamp with time zone", is_nullable: false, is_primary_key: false },
+    ],
+    rows: [
+      { id: "ord_901", user_id: "usr_01", amount_cents: 2900, currency: "USD", status: "paid", created_at: "2026-12-22T10:00:00Z" },
+      { id: "ord_902", user_id: "usr_02", amount_cents: 19900, currency: "USD", status: "paid", created_at: "2026-12-23T14:22:00Z" },
+      { id: "ord_903", user_id: "usr_03", amount_cents: 2900, currency: "USD", status: "pending", created_at: "2026-12-25T07:05:00Z" },
+    ],
+  },
+  {
+    schema: "public",
+    name: "events",
+    type: "BASE TABLE" as const,
+    row_estimate: 3,
+    columns: [
+      { name: "id", data_type: "bigint", is_nullable: false, is_primary_key: true },
+      { name: "event_type", data_type: "text", is_nullable: false, is_primary_key: false },
+      { name: "region", data_type: "text", is_nullable: false, is_primary_key: false },
+      { name: "latency_ms", data_type: "integer", is_nullable: false, is_primary_key: false },
+      { name: "created_at", data_type: "timestamp with time zone", is_nullable: false, is_primary_key: false },
+    ],
+    rows: [
+      { id: 1001, event_type: "worker.deploy", region: "jnb-af-south", latency_ms: 42, created_at: "2026-12-25T08:01:00Z" },
+      { id: 1002, event_type: "db.query", region: "fra-eu-central", latency_ms: 9, created_at: "2026-12-25T08:05:12Z" },
+      { id: 1003, event_type: "r2.upload", region: "iad-us-east", latency_ms: 64, created_at: "2026-12-25T08:11:40Z" },
+    ],
+  },
+];

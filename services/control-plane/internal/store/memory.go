@@ -90,6 +90,10 @@ type MemoryStore struct {
 
 	// Upgrade 7: migration wizard runs (runID -> run)
 	migrationRuns map[string]domain.MigrationRun
+
+	// Upgrade 12: SQL Studio
+	sqlSavedQueries map[string]domain.SQLSavedQuery
+	sqlQueryHistory []domain.SQLQueryHistoryEntry
 }
 
 type memberEntry struct {
@@ -134,6 +138,7 @@ func NewMemoryStore() *MemoryStore {
 		securityAlerts:       make(map[string][]domain.SecurityAlert),
 		securityPolicies:     make(map[string]domain.OrgSecurityPolicy),
 		migrationRuns:        make(map[string]domain.MigrationRun),
+		sqlSavedQueries:      make(map[string]domain.SQLSavedQuery),
 	}
 	s.seedDemoData()
 	return s

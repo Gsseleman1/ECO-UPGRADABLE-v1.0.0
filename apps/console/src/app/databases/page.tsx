@@ -1,13 +1,14 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Check, Copy, Database, Eye, EyeOff, GitFork, Pause, Play, Plus, Terminal, Trash2 } from "lucide-react";
+import { Check, Code2, Copy, Database, Eye, EyeOff, GitFork, Pause, Play, Plus, Terminal, Trash2 } from "lucide-react";
 import type { DatabaseConnectionInfo, DatabaseInstance, DatabaseProvisionerStatus, DatabaseTier, Job } from "@eco/shared-types";
 import { apiClient, NEON_REGIONS } from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
 import { useConsole } from "@/components/ConsoleProvider";
 import { PollingControls } from "@/components/PollingControls";
 import { DatabaseBackupsPanel } from "@/components/DatabaseBackupsPanel";
+import { SqlStudioPanel } from "@/components/SqlStudioPanel";
 import { ActionButton, EmptyState, ErrorBanner, Modal, SkeletonTable } from "@/components/ui";
 
 type ConnMode = "pooled" | "direct";
@@ -249,6 +250,13 @@ export default function DatabasesPage() {
   const [branchName, setBranchName] = useState("");
   const [branchPIT, setBranchPIT] = useState("");
   const [branching, setBranching] = useState(false);
+  const [activeTab, setActiveTab] = useState<"manage" | "studio">("manage");
+  const [studioDbId, setStudioDbId] = useState<string>("");
+
+  const openSqlStudio = (dbId: string) => {
+    setStudioDbId(dbId);
+    setActiveTab("studio");
+  };
 
   const openBranch = (db: DatabaseInstance) => {
     setBranchSource(db);
@@ -327,9 +335,49 @@ export default function DatabasesPage() {
         </div>
       </div>
 
-      {error && <ErrorBanner message={error} onRetry={load} />}
+      <div className="flex items-center gap-2 border-b border-[#27272a] pb-2">
+        <button
+          type="button"
+          data-testid="tab-databases-manage"
+          onClick={() => setActiveTab("manage")}
+          className={
+            "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors " +
+            (activeTab === "manage"
+              ? "bg-red-600 text-white"
+              : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100")
+          }
+        >
+          <Database className="h-3.5 w-3.5" /> Databases ({databases.length})
+        </button>
+        <button
+          type="button"
+          data-testid="tab-sql-studio"
+          onClick={() => {
+            if (!studioDbId && databases[0]) setStudioDbId(databases[0].id);
+            setActiveTab("studio");
+          }}
+          className={
+            "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors " +
+            (activeTab === "studio"
+              ? "bg-red-600 text-white"
+              : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100")
+          }
+        >
+          <Code2 className="h-3.5 w-3.5" /> SQL Studio
+        </button>
+      </div>
 
-      {loading ? (
+            {error && <ErrorBanner message={error} onRetry={load} />}
+
+      {activeTab === "studio" && activeProject ? (
+        <SqlStudioPanel
+          projectId={activeProject.id}
+          databases={databases}
+          selectedDatabaseId={studioDbId || databases[0]?.id || ""}
+          onSelectDatabase={setStudioDbId}
+          onNotify={notify}
+        />
+      ) : loading ? (
         <SkeletonTable rows={3} />
       ) : databases.length === 0 ? (
         <EmptyState
@@ -419,6 +467,9 @@ export default function DatabasesPage() {
                           <Play className="h-3 w-3" /> Resume
                         </>
                       )}
+                    </ActionButton>
+                    <ActionButton size="sm" variant="secondary" data-testid="open-sql-studio-btn" onClick={() => openSqlStudio(db.id)} title="Open in-browser SQL Editor & Table Explorer">
+                      <Code2 className="h-3 w-3 text-red-400" /> Open SQL Studio
                     </ActionButton>
                     <ActionButton size="sm" variant="secondary" disabled={!isRunning} loading={busyId === db.id} onClick={() => openBranch(db)} title={isRunning ? "Create a copy-on-write branch" : "Branches require a running parent"}>
                       <GitFork className="h-3 w-3" /> Branch

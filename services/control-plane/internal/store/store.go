@@ -238,4 +238,11 @@ type Store interface {
 	// Upgrade 7: Vercel & Supabase Migration Wizard
 	GetLatestMigrationRun(ctx context.Context, orgID, projectID string) (domain.MigrationRun, bool, error)
 	UpsertMigrationRun(ctx context.Context, run domain.MigrationRun) (domain.MigrationRun, error)
+
+	// Upgrade 12: SQL Studio (saved queries & query history)
+	ListSQLSavedQueries(ctx context.Context, projectID, databaseID string) ([]domain.SQLSavedQuery, error)
+	UpsertSQLSavedQuery(ctx context.Context, q domain.SQLSavedQuery) (domain.SQLSavedQuery, error)
+	DeleteSQLSavedQuery(ctx context.Context, projectID, databaseID, queryID string) error
+	InsertSQLQueryHistory(ctx context.Context, entry domain.SQLQueryHistoryEntry) (domain.SQLQueryHistoryEntry, error)
+	ListSQLQueryHistory(ctx context.Context, projectID, databaseID string, limit int) ([]domain.SQLQueryHistoryEntry, error)
 }

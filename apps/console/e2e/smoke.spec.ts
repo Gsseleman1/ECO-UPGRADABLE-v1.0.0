@@ -646,3 +646,45 @@ test.describe("Upgrade 11: /login never lets a stale Demo Mode flag hijack live 
     await expect(page).not.toHaveURL(/\/$/);
   });
 });
+
+test.describe("Upgrade 12: In-Browser SQL Studio", () => {
+  test("28. Upgrade 12: SQL Studio opens on /databases, loads schema, browses rows, runs SQL, and saves query", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/databases");
+    await expect(page.getByRole("heading", { name: /Databases/i }).first()).toBeVisible();
+
+    // Open SQL Studio via button on database card or top tab
+    const openBtn = page.getByTestId("open-sql-studio-btn").first();
+    if (await openBtn.isVisible({ timeout: 5_000 }).catch(() => false)) {
+      await openBtn.click();
+    } else {
+      await page.getByTestId("tab-sql-studio").click();
+    }
+
+    await expect(page.getByTestId("sql-studio-panel")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("sql-schema-list")).toContainText("users", { timeout: 10_000 });
+
+    // Browse table rows
+    await page.getByTestId("sql-browse-users").click();
+    await expect(page.getByTestId("sql-table-browser-grid")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("sql-table-browser-grid")).toContainText("email");
+
+    // Switch back to SQL Editor, run a query, and verify results
+    await page.getByTestId("sql-mode-editor").click();
+    await page.getByTestId("sql-editor-textarea").fill('SELECT id, email, plan FROM "public"."users" LIMIT 10;');
+    await page.getByTestId("sql-run-btn").click();
+    await expect(page.getByTestId("sql-results-grid")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("sql-result-meta")).toContainText("row");
+
+    // Save the query and confirm it appears in Saved Queries
+    await page.getByTestId("sql-save-toggle-btn").click();
+    const qName = "E2E Users Query " + Date.now().toString().slice(-4);
+    await page.getByTestId("sql-save-name-input").fill(qName);
+    await page.getByTestId("sql-save-confirm-btn").click();
+    await expect(page.getByTestId("sql-saved-list")).toContainText(qName, { timeout: 10_000 });
+
+    // Check History tab shows executed query
+    await page.getByTestId("sql-tab-history").click();
+    await expect(page.getByTestId("sql-history-list")).toContainText("SELECT id, email, plan", { timeout: 10_000 });
+  });
+});

@@ -133,7 +133,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	if dbProv == nil {
 		dbProv = databases.NewProvisioner(cfg.DBProvisionMode, cfg.TenantDatabaseURL, cfg.BackupDir, cfg.DBIsolationMode)
 	}
-	dbH := &databases.Handler{Store: st, Obs: obs, Provisioner: dbProv, Quotas: quotaGuard}
+	dbH := &databases.Handler{Store: st, Obs: obs, Provisioner: dbProv, Quotas: quotaGuard, AllowPrivateNetworkProbes: cfg.AllowPrivateNetworkProbes}
 	configureNeonDatabases(cfg, dbH, ring, logger)
 	delay := time.Duration(cfg.JobStepDelayMs) * time.Millisecond
 	engine := upgrades.NewEngine(st, delay)
@@ -264,6 +264,14 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/databases/{dbId}/backups/{backupId}/verify", guard.RequireProjectRole(domain.RoleAdmin, dbH.VerifyBackup))
 	// Production Batch 1: Non-destructive backup restore dry-run
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/databases/{dbId}/backups/{backupId}/restore-dry-run", guard.RequireProjectRole(domain.RoleAdmin, dbH.RestoreDryRun))
+	// Upgrade 12: In-Browser SQL Studio (Schema Explorer, Table Browser, Query Runner, Saved Queries & History)
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/databases/{dbId}/sql/schema", guard.RequireProjectRole(domain.RoleViewer, dbH.SQLSchema))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/databases/{dbId}/sql/tables/{schema}/{table}/rows", guard.RequireProjectRole(domain.RoleViewer, dbH.SQLTableRows))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/databases/{dbId}/sql/query", guard.RequireProjectRole(domain.RoleViewer, dbH.SQLQuery))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/databases/{dbId}/sql/saved", guard.RequireProjectRole(domain.RoleViewer, dbH.ListSQLSavedQueries))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/databases/{dbId}/sql/saved", guard.RequireProjectRole(domain.RoleDeveloper, dbH.SaveSQLQuery))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/databases/{dbId}/sql/saved/{queryId}", guard.RequireProjectRole(domain.RoleDeveloper, dbH.DeleteSQLSavedQuery))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/databases/{dbId}/sql/history", guard.RequireProjectRole(domain.RoleViewer, dbH.ListSQLHistory))
 
 	// Background jobs
 	if deps.Jobs != nil {

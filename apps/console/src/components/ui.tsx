@@ -62,6 +62,7 @@ export function ActionButton({
   type = "button",
   onClick,
   title,
+  "data-testid": dataTestId,
 }: {
   children: React.ReactNode;
   loading?: boolean;
@@ -71,6 +72,7 @@ export function ActionButton({
   type?: "button" | "submit";
   onClick?: () => void;
   title?: string;
+  "data-testid"?: string;
 }) {
   const base =
     "inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition focus:outline-none disabled:cursor-not-allowed disabled:opacity-50";
@@ -87,6 +89,7 @@ export function ActionButton({
       disabled={disabled || loading}
       onClick={onClick}
       title={title}
+      data-testid={dataTestId}
       className={[base, sz, variants[variant]].join(" ")}
     >
       {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
