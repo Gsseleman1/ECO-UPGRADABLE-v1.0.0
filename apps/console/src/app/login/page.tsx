@@ -689,6 +689,19 @@ export default function LoginPage() {
           </p>
         )}
       </div>
+
+      {/* Upgrade 8: legal notice */}
+      <p className="mt-5 text-center text-[11px] leading-relaxed text-zinc-500" data-testid="login-legal-notice">
+        By continuing, you agree to PopDeploy&apos;s{" "}
+        <Link href="/terms" className="text-zinc-300 underline underline-offset-2 hover:text-red-300">
+          Terms of Service
+        </Link>{" "}
+        and{" "}
+        <Link href="/privacy" className="text-zinc-300 underline underline-offset-2 hover:text-red-300">
+          Privacy Policy
+        </Link>
+        .
+      </p>
     </div>
   );
 }

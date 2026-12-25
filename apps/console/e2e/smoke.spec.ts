@@ -334,7 +334,7 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
     await expect(compare).toContainText("USD Cards + East Africa Mobile Money");
   });
 
-  test("20. Full-platform zero-error audit across all 18 Console routes", async ({ page }) => {
+  test("20. Full-platform zero-error audit across all 20 Console routes", async ({ page }) => {
     await signIn(page);
 
     const pageErrors: string[] = [];
@@ -377,6 +377,8 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
       "/verify-email",
       "/auth/callback",
       "/login",
+      "/privacy",
+      "/terms",
     ];
 
     for (const route of routes) {
@@ -455,5 +457,35 @@ test.describe("PopDeploy Upgrade 7: Deeply Wired Vercel & Supabase Migration Wiz
     await page.getByTestId("migrate-verify-cutover-btn").click();
     await expect(page.getByTestId("migrate-cutover-results")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("migrate-cutover-results")).toContainText(/Instant-Rollback Cutover Checklist/i);
+  });
+});
+
+test.describe("PopDeploy Legal Pages", () => {
+  test("23. /privacy and /terms render publicly without redirecting to /login and link from /login and /welcome", async ({ page }) => {
+    // Visit as a fresh, unauthenticated visitor (no sign-in).
+    const privacy = await page.goto("/privacy", { waitUntil: "domcontentloaded" });
+    expect(privacy?.status()).toBe(200);
+    await expect(page).toHaveURL(/\/privacy$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Privacy Policy" })).toBeVisible();
+    await expect(page.getByTestId("privacy-page")).toContainText("December 25, 2026");
+    await expect(page.getByTestId("privacy-page")).toContainText("popdeployhq@gmail.com");
+    await expect(page.getByText("Overview", { exact: true })).toHaveCount(0); // no console sidebar
+
+    const terms = await page.goto("/terms", { waitUntil: "domcontentloaded" });
+    expect(terms?.status()).toBe(200);
+    await expect(page).toHaveURL(/\/terms$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Terms of Service" })).toBeVisible();
+    await expect(page.getByTestId("terms-page")).toContainText("Acceptable Use Policy");
+
+    await page.goto("/login");
+    const notice = page.getByTestId("login-legal-notice");
+    await expect(notice).toContainText("By continuing, you agree to PopDeploy");
+    await notice.getByRole("link", { name: "Privacy Policy" }).click();
+    await expect(page).toHaveURL(/\/privacy$/);
+
+    await page.goto("/welcome");
+    const footer = page.locator("footer");
+    await expect(footer.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute("href", "/privacy");
+    await expect(footer.getByRole("link", { name: "Terms of Service" })).toHaveAttribute("href", "/terms");
   });
 });

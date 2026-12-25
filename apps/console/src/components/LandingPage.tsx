@@ -540,6 +540,8 @@ export function LandingPage() {
             <a href="#compare" className="hover:text-white">Compare</a>
             <a href="#pricing" className="hover:text-white">Pricing</a>
             <Link href="/login" className="hover:text-white">Sign In</Link>
+            <Link href="/privacy" className="hover:text-white">Privacy Policy</Link>
+            <Link href="/terms" className="hover:text-white">Terms of Service</Link>
           </div>
           <p className="text-xs text-zinc-600">© {new Date().getFullYear()} PopDeploy · Cloudflare-first cloud platform</p>
         </div>
