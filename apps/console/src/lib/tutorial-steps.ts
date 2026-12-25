@@ -281,6 +281,25 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
       "Every metric in the Reliability Evidence Pack is captured from executed PostgreSQL 17.12 drills — never fabricated.",
     keywords: ["popapp", "pilot", "evidence", "rto", "rpo", "backup", "restore", "pg_dump", "canary", "rollback", "reliability", "slo"],
   },
+  {
+    id: "status-slo-key-rotation",
+    number: 14,
+    title: "Public Status Page, SLO Error-Budget Burn Rate & Zero-Downtime Key Rotation",
+    shortTitle: "Status & Key Rotation",
+    category: "Operations & Security",
+    href: "/status",
+    ctaLabel: "Open Public Status",
+    summary:
+      "Monitor live platform health across all 6 subsystems on the public /status page, track real-time 99.9% SLO error-budget burn rate (/api/v1/observability/slo), post or resolve incidents, inspect the verified 5-subprocessor inventory, and rotate project API keys with configurable grace windows on /baas.",
+    howTo: [
+      "Open /status (public, no sign-in required) to inspect live component health, 99.9% SLO burn rate, active incidents, and subprocessor transparency.",
+      "Open Backend & SDK (/baas) and click Rotate on any project API key to issue a successor key while keeping the old key valid during a 1h–72h grace window.",
+      "Use @popdeploy/cli (popdeploy status, releases, migrate export, budget) and @popdeploy/sdk (auth.logout() JWT revocation + realtime auto-reconnect).",
+    ],
+    proTip:
+      "Every incident posted by an Admin automatically updates GET /api/v1/platform/status (with ETag/304) and returns to operational immediately upon resolution.",
+    keywords: ["status", "incidents", "slo", "error budget", "burn rate", "key rotation", "grace window", "subprocessors", "runbooks", "cli", "sdk"],
+  },
 ];
 
 export const FIRST_FIVE_MINUTES: FirstFiveMinutesItem[] = [

@@ -6,6 +6,22 @@
 
 ---
 
+## Upgrade 32 — Complete 13-Page Engineering Advisory Gap-Closure Audit & Hardening Pass (December 25, 2026)
+
+- **Database Migration (`migrations/046_status_incidents_and_key_rotation.sql`):** Adds idempotent `platform_incidents` table plus `expires_at` and `rotated_from_key_id` columns on `project_api_keys` (verified twice idempotently on PostgreSQL 17.12).
+- **Public Status, Incidents & Live SLO Error-Budget Burn Rate (`internal/platformstatus/handlers.go`, `internal/observability/metrics.go`, `apps/console/src/app/status/page.tsx`):**
+  - Public `GET /api/v1/platform/status` (CORS, `ETag` + `304 Not Modified`) probing PostgreSQL primary and reporting 6 platform subsystems, live 99.9% SLO error-budget burn rate, active/recent incidents, and 5-subprocessor transparency inventory.
+  - Admin `POST /api/v1/platform/incidents` and `PATCH /api/v1/platform/incidents/{incidentId}` + authenticated `GET /api/v1/observability/slo` with `X-Request-Id` correlation.
+  - Standalone public `/status` page in PopDeploy Black/Red/White theme, plus showcase links across `/`, `/welcome`, `/guide`, and Interactive Tutorial Step 14.
+- **Zero-Downtime Project API Key Rotation (`internal/baas/handlers.go`, `BaaSKeysTab.tsx`):**
+  - `POST /api/v1/orgs/{orgId}/projects/{projectId}/baas/keys/{keyId}/rotate` issues a successor key while keeping the previous key valid for a configurable `grace_period_seconds` (1h–72h, or `0` for immediate cutover), automatically enforcing expiry (`401 invalid_api_key`) and recording `baas.api_key.rotated` audit logs.
+- **CLI & SDK Contract Parity (`packages/cli`, `packages/sdk`):**
+  - Added `popdeploy status`, `releases list|promote|rollback`, `migrate list|export`, and `budget` commands with 10/10 passing `node --test` end-to-end checks.
+  - Upgraded `@popdeploy/sdk` `auth.signOut()`/`auth.logout()` to revoke server-side JWT `jti` via `POST /auth/logout`, added authenticated realtime SSE exponential-backoff reconnect, and added `platform.status()`/`compatibility()`.
+- **Automated CI Release Gate, Runbooks & Scorecard:** Added `.github/workflows/ci.yml`, `docs/RUNBOOKS.md`, and `docs/UPGRADE32_ADVISORY_GAP_CLOSURE.md` (closing all software-solvable gaps; live payment keys & public npm publish explicitly paused by owner pending business certificates).
+
+---
+
 ## Upgrade 31 — Synthetic PopApp Social App Pilot, Timed Backup/Restore & Canary Rollback Drills, and Reliability Evidence Pack (December 25, 2026)
 
 - **Database Migration (`migrations/045_pilot_evidence_packs.sql`):** Adds idempotent `pilot_evidence_runs` table with JSONB measured telemetry and composite indexes (verified twice idempotently on PostgreSQL 17.12).

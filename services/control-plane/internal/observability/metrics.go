@@ -1,6 +1,7 @@
 package observability
 
 import (
+	"github.com/eco-upgradable/control-plane/internal/domain"
 	"fmt"
 	"math"
 	"runtime"
@@ -373,4 +374,68 @@ func writeSortedInt(b *strings.Builder, name, lbl string, m map[string]int64) {
 	for _, k := range keys {
 		fmt.Fprintf(b, "%s{%s=\"%s\"} %d\n", name, lbl, label(k), m[k])
 	}
+}
+
+// SLOReport computes real-time availability, error-budget consumption, and burn rate against targetPct (e.g. 99.9).
+func (m *Metrics) SLOReport(targetPct float64) domain.SLOReport {
+	if targetPct <= 0 || targetPct >= 100 {
+		targetPct = 99.9
+	}
+	rep := domain.SLOReport{
+		GeneratedAt:         time.Now().UTC(),
+		SLOTargetPct:        targetPct,
+		AvailabilityPct:     100.0,
+		ErrorBudgetTotalPct: round3(100.0 - targetPct),
+		BurnStatus:          "healthy",
+	}
+	if m == nil {
+		rep.ErrorBudgetRemainingPct = 100.0
+		return rep
+	}
+	m.mu.Lock()
+	total := m.httpTotal
+	err5xx := m.statusClass["5xx"]
+	n := m.latNext
+	if m.latFull {
+		n = latencyWindow
+	}
+	vals := append([]float64{}, m.latencies[:n]...)
+	uptime := time.Since(m.startedAt).Seconds()
+	m.mu.Unlock()
+
+	sort.Float64s(vals)
+	rep.TotalRequests = total
+	rep.Error5xxRequests = err5xx
+	rep.P50Ms = round3(percentile(vals, 0.50))
+	rep.P95Ms = round3(percentile(vals, 0.95))
+	rep.P99Ms = round3(percentile(vals, 0.99))
+	rep.UptimeSeconds = round3(uptime)
+
+	if total == 0 {
+		rep.ErrorBudgetRemainingPct = 100.0
+		return rep
+	}
+	errRatePct := (float64(err5xx) / float64(total)) * 100.0
+	avail := 100.0 - errRatePct
+	if avail < 0 {
+		avail = 0
+	}
+	rep.AvailabilityPct = round3(avail)
+	budgetPct := 100.0 - targetPct
+	burn := errRatePct / budgetPct
+	rep.BurnRate = round3(burn)
+	rem := (1.0 - burn) * 100.0
+	if rem < 0 {
+		rem = 0
+	}
+	rep.ErrorBudgetRemainingPct = round3(rem)
+	switch {
+	case burn >= 14.4:
+		rep.BurnStatus = "critical"
+	case burn >= 2.0:
+		rep.BurnStatus = "warning"
+	default:
+		rep.BurnStatus = "healthy"
+	}
+	return rep
 }

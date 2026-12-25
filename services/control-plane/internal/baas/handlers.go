@@ -174,6 +174,9 @@ func (h *Handler) authenticateAPIKey(r *http.Request, projectID string) (domain.
 	if key.RevokedAt != nil {
 		return domain.ProjectAPIKey{}, errors.New("api key has been revoked")
 	}
+	if key.ExpiresAt != nil && time.Now().UTC().After(*key.ExpiresAt) {
+		return domain.ProjectAPIKey{}, errors.New("api key grace period expired")
+	}
 	_ = h.Store.TouchProjectAPIKey(r.Context(), key.ID, time.Now().UTC())
 	return key, nil
 }
@@ -272,6 +275,104 @@ func (h *Handler) CreateKey(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusCreated, map[string]any{
 		"key":     created,
 		"raw_key": rawKey,
+	})
+}
+
+// RotateKey creates a successor project API key and places the old key on a configurable grace window
+// (default 24 hours; 0 for immediate revocation) for zero-downtime key rotation.
+func (h *Handler) RotateKey(w http.ResponseWriter, r *http.Request) {
+	project, _ := identity.CurrentProject(r.Context())
+	user, _ := identity.CurrentUser(r.Context())
+	keyID := r.PathValue("keyId")
+
+	oldKey, err := h.Store.GetProjectAPIKey(r.Context(), project.ID, keyID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			httputil.WriteError(w, r, http.StatusNotFound, "not_found", "api key not found", nil)
+			return
+		}
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
+		return
+	}
+	if oldKey.RevokedAt != nil {
+		httputil.WriteError(w, r, http.StatusConflict, "key_already_revoked", "cannot rotate an already-revoked api key", nil)
+		return
+	}
+
+	var req struct {
+		GracePeriodSeconds *int   `json:"grace_period_seconds"`
+		Name               string `json:"name"`
+	}
+	_ = httputil.DecodeJSON(r, &req)
+	graceSec := 86400 // default 24h zero-downtime grace window
+	if req.GracePeriodSeconds != nil {
+		graceSec = *req.GracePeriodSeconds
+	}
+	if graceSec < 0 || graceSec > 604800 {
+		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_grace_period", "grace_period_seconds must be between 0 and 604800 (7 days)", nil)
+		return
+	}
+
+	buf := make([]byte, 16)
+	_, _ = rand.Read(buf)
+	prefix := "pk_anon_"
+	if oldKey.Role == "service_role" {
+		prefix = "pk_svc_"
+	}
+	rawKey := prefix + hex.EncodeToString(buf)
+	keyPrefix := rawKey[:16] + "..."
+	newName := strings.TrimSpace(req.Name)
+	if newName == "" {
+		newName = strings.TrimSuffix(oldKey.Name, " (rotated)") + " (rotated)"
+	}
+
+	now := time.Now().UTC()
+	created, err := h.Store.CreateProjectAPIKey(r.Context(), domain.ProjectAPIKey{
+		ProjectID:        project.ID,
+		Name:             newName,
+		Role:             oldKey.Role,
+		KeyPrefix:        keyPrefix,
+		KeyHash:          hashAPIKey(rawKey),
+		RotatedFromKeyID: oldKey.ID,
+		CreatedBy:        user.Email,
+		CreatedAt:        now,
+	})
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
+		return
+	}
+
+	var oldExpiresAt time.Time
+	if graceSec == 0 {
+		oldExpiresAt = now
+		_ = h.Store.RevokeProjectAPIKey(r.Context(), project.ID, oldKey.ID, now)
+	} else {
+		oldExpiresAt = now.Add(time.Duration(graceSec) * time.Second)
+		_ = h.Store.SetProjectAPIKeyExpiry(r.Context(), project.ID, oldKey.ID, oldExpiresAt)
+	}
+
+	_ = h.Store.AppendAuditLog(r.Context(), domain.AuditLog{
+		OrgID:        project.OrgID,
+		ProjectID:    project.ID,
+		ActorUserID:  user.ID,
+		Action:       "baas.api_key.rotated",
+		ResourceType: "project_api_key",
+		ResourceID:   created.ID,
+		Metadata: map[string]any{
+			"actor_email":          user.Email,
+			"rotated_from_key_id":  oldKey.ID,
+			"role":                 oldKey.Role,
+			"grace_period_seconds": graceSec,
+			"old_key_expires_at":   oldExpiresAt.Format(time.RFC3339),
+		},
+	})
+
+	httputil.WriteJSON(w, http.StatusCreated, map[string]any{
+		"key":                  created,
+		"raw_key":              rawKey,
+		"rotated_from_key_id":  oldKey.ID,
+		"old_key_expires_at":   oldExpiresAt,
+		"grace_period_seconds": graceSec,
 	})
 }
 

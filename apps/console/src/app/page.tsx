@@ -330,6 +330,28 @@ function OverviewPage() {
             Run Live Pilot Drill →
           </span>
         </Link>
+        <Link
+          href="/status"
+          data-testid="overview-upgrade32-strip"
+          className="group relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-xl border border-red-500/35 bg-[#0b0b0e] px-4 py-3 transition hover:border-red-500/60"
+        >
+          <div className="flex items-center gap-3">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-500/40 bg-red-600/15 text-xs font-bold text-red-400">
+              SLO
+            </span>
+            <div>
+              <div className="text-sm font-semibold text-white">
+                Public Status Page, 99.9% SLO Burn Rate &amp; Zero-Downtime Key Rotation
+              </div>
+              <div className="text-xs text-zinc-400">
+                Live 6-component health probes, incident management, subprocessor inventory, grace-window API key rotation &amp; CLI/SDK parity
+              </div>
+            </div>
+          </div>
+          <span className="text-xs font-semibold text-red-400 group-hover:text-red-300">
+            Open /status →
+          </span>
+        </Link>
         <CompatibilityMatrixPanel compact testId="overview-compatibility-matrix" />
       </div>
 

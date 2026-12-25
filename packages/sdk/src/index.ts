@@ -187,10 +187,20 @@ class RealtimeChannel {
     return this;
   }
 
-  subscribe(): { unsubscribe: () => void } {
-    const url = this.client._realtimeUrl(this.table);
-    if (typeof EventSource !== "undefined") {
+  subscribe(opts?: { maxRetries?: number; onStatus?: (status: "connected" | "reconnecting" | "closed") => void }): { unsubscribe: () => void } {
+    let closed = false;
+    let attempt = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const maxRetries = opts?.maxRetries ?? 5;
+
+    const connect = () => {
+      if (closed || typeof EventSource === "undefined") return;
+      const url = this.client._realtimeUrl(this.table);
       this.es = new EventSource(url);
+      this.es.onopen = () => {
+        attempt = 0;
+        opts?.onStatus?.("connected");
+      };
       this.es.addEventListener("postgres_changes", (ev: MessageEvent) => {
         try {
           const parsed = JSON.parse(ev.data) as RealtimeChangePayload;
@@ -201,13 +211,31 @@ class RealtimeChannel {
           // ignore malformed event frames
         }
       });
-    }
+      this.es.onerror = () => {
+        if (closed) return;
+        this.es?.close();
+        this.es = null;
+        if (attempt < maxRetries) {
+          attempt++;
+          opts?.onStatus?.("reconnecting");
+          const backoffMs = Math.min(30000, 500 * Math.pow(2, attempt - 1));
+          timer = setTimeout(connect, backoffMs);
+        } else {
+          opts?.onStatus?.("closed");
+        }
+      };
+    };
+
+    connect();
     return {
       unsubscribe: () => {
+        closed = true;
+        if (timer) clearTimeout(timer);
         if (this.es) {
           this.es.close();
           this.es = null;
         }
+        opts?.onStatus?.("closed");
       },
     };
   }
@@ -231,7 +259,13 @@ export class PopDeployClient {
     signUp: (params: { email: string; password: string; name?: string; metadata?: Record<string, unknown> }) => Promise<PopDeployResult<PopDeploySession>>;
     signInWithPassword: (params: { email: string; password: string }) => Promise<PopDeployResult<PopDeploySession>>;
     getUser: () => Promise<PopDeployResult<PopDeployUser>>;
-    signOut: () => Promise<{ error: null }>;
+    signOut: () => Promise<{ error: PopDeployResult<unknown>["error"] }>;
+    logout: () => Promise<{ error: PopDeployResult<unknown>["error"] }>;
+  };
+
+  public readonly platform: {
+    status: () => Promise<PopDeployResult<Record<string, unknown>>>;
+    compatibility: () => Promise<PopDeployResult<Record<string, unknown>>>;
   };
 
   constructor(projectUrl: string, apiKey: string, options?: ClientOptions) {
@@ -257,9 +291,22 @@ export class PopDeployClient {
         return { data: res.data?.user ?? null, error: res.error };
       },
       signOut: async () => {
+        let err: PopDeployResult<unknown>["error"] = null;
+        if (this.accessToken) {
+          const res = await this._rawRequest<{ revoked?: boolean }>("POST", "/auth/logout", {});
+          err = res.error;
+        }
         this.accessToken = null;
-        return { error: null };
+        return { error: err };
       },
+      logout: async () => {
+        return this.auth.signOut();
+      },
+    };
+
+    this.platform = {
+      status: async () => this._publicGet<Record<string, unknown>>("/api/v1/platform/status"),
+      compatibility: async () => this._publicGet<Record<string, unknown>>("/api/v1/platform/compatibility"),
     };
 
     this.ai = createAIClient(this.baseUrl, this.projectId, this.apiKey, () => this.accessToken, this.fetchImpl);
@@ -282,7 +329,17 @@ export class PopDeployClient {
   _realtimeUrl(table: string): string {
     const params = new URLSearchParams({ apikey: this.apiKey });
     if (table && table !== "*") params.set("table", table);
+    if (this.accessToken) params.set("token", this.accessToken);
     return `${this.baseUrl}/api/v1/baas/${encodeURIComponent(this.projectId)}/realtime/stream?${params.toString()}`;
+  }
+
+  async _publicGet<T>(path: string): Promise<PopDeployResult<T>> {
+    const resp = await this.fetchImpl(`${this.baseUrl}${path}`, { method: "GET" });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      return { data: null, error: { code: "request_failed", message: resp.statusText, status: resp.status } };
+    }
+    return { data: json as T, error: null };
   }
 
   async _rawRequest<T>(method: string, path: string, body?: unknown): Promise<PopDeployResult<T>> {

@@ -605,13 +605,22 @@ export function LandingPage() {
               PopApp social pilot (6/6 checks), 2×2 pooled SET LOCAL RLS isolation (8/8), canary rollback RTO <strong className="text-white">1ms</strong>, and timed <code className="text-zinc-200">pg_dump</code> / <code className="text-zinc-200">psql</code> scratch restore RTO <strong className="text-white">31ms</strong> with 100% SHA-256 parity.
             </p>
           </div>
-          <Link
-            href="/observability"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#ef4444] px-4 py-2 text-xs font-semibold text-white hover:bg-red-500"
-          >
-            Inspect Live Evidence Pack
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/status"
+              data-testid="landing-status-link"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-black px-3.5 py-2 text-xs font-semibold text-white hover:border-red-500/60"
+            >
+              Live Status &amp; SLOs
+            </Link>
+            <Link
+              href="/observability"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#ef4444] px-4 py-2 text-xs font-semibold text-white hover:bg-red-500"
+            >
+              Inspect Live Evidence Pack
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
         </div>
       </div>
 
@@ -631,6 +640,7 @@ export function LandingPage() {
             <a href="#compare" className="hover:text-white">Compare</a>
             <a href="#pricing" className="hover:text-white">Pricing</a>
             <Link href="/login" className="hover:text-white">Sign In</Link>
+            <Link href="/status" className="hover:text-white">Status</Link>
             <Link href="/privacy" className="hover:text-white">Privacy Policy</Link>
             <Link href="/terms" className="hover:text-white">Terms of Service</Link>
           </div>

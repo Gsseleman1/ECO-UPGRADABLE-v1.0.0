@@ -19,6 +19,12 @@ Commands:
   env pull --project <id> [--out .env.local] Pull project environment variable keys to a local file
   deploy --project <id> [--env production|preview] [--branch main]
                                              Trigger a deployment and print its live preview URL
+  status [--api <url>]                       Show live PopDeploy platform status, components & SLO burn rate
+  releases list|promote|rollback --project <id> [--release <id>] [--traffic 100]
+                                             Manage immutable full-stack release manifests & rollbacks
+  migrate list|export --project <id> [--run <id>] [--out bundle.json]
+                                             Inspect migration safety runs or export a portable exit bundle
+  budget --project <id>                      View project monthly spend cap, alerts & hard-cap action
 
 Options:
   -h, --help                                 Show this help message
@@ -207,6 +213,114 @@ export async function runCli(argv, io = {}) {
       if (d.url || d.preview_url) {
         out.write(`  URL:         ${d.url || d.preview_url}\n`);
       }
+      return 0;
+    }
+
+    if (cmd === "status") {
+      const saved = loadConfig();
+      const apiUrl = ((typeof flags.api === "string" && flags.api) || process.env.POPDEPLOY_API_URL || saved?.apiUrl || DEFAULT_API_URL).replace(/\/+$/, "");
+      const client = new PopDeployClient(apiUrl, "");
+      const st = await client.platformStatus();
+      out.write(`PopDeploy Status: ${(st.status || "unknown").toUpperCase()} (active incidents: ${st.active_incidents ?? 0})\n`);
+      if (st.slo) {
+        out.write(`SLO (99.9%): availability=${st.slo.availability_pct}%  budget_remaining=${st.slo.error_budget_remaining_pct}%  burn=${st.slo.burn_status}\n`);
+      }
+      for (const c of Array.isArray(st.components) ? st.components : []) {
+        out.write(`  [${c.status}] ${c.name} (${c.latency_ms}ms)\n`);
+      }
+      return 0;
+    }
+
+    if (cmd === "releases") {
+      const sub = positionals[1] || "list";
+      const projectId = typeof flags.project === "string" ? flags.project : "";
+      if (!projectId) {
+        err.write("Error: --project <projectId> is required for 'popdeploy releases'.\n");
+        return 1;
+      }
+      const { client } = requireAuth(flags);
+      if (sub === "list") {
+        const res = await client.listReleases(projectId);
+        const rels = Array.isArray(res.releases) ? res.releases : [];
+        out.write(`Releases for ${projectId}: ${rels.length}\n`);
+        for (const r of rels) {
+          out.write(`  - ${r.id}  v${r.version ?? "?"}  status=${r.status}  traffic=${r.traffic_percent ?? 0}%\n`);
+        }
+        return 0;
+      }
+      if (sub === "promote") {
+        const releaseId = typeof flags.release === "string" ? flags.release : "";
+        if (!releaseId) {
+          err.write("Error: --release <releaseId> is required for 'popdeploy releases promote'.\n");
+          return 1;
+        }
+        const traffic = flags.traffic ? Number(flags.traffic) : 100;
+        const res = await client.promoteRelease(projectId, releaseId, traffic);
+        const r = res.release || res;
+        out.write(`Promoted release ${r.id || releaseId} to ${r.traffic_percent ?? traffic}% (${r.status || "live"})\n`);
+        return 0;
+      }
+      if (sub === "rollback") {
+        const releaseId = typeof flags.release === "string" ? flags.release : "";
+        if (!releaseId) {
+          err.write("Error: --release <releaseId> is required for 'popdeploy releases rollback'.\n");
+          return 1;
+        }
+        const res = await client.rollbackRelease(projectId, releaseId);
+        out.write(`Rolled back release ${releaseId} (duration=${res.rollback_duration_ms ?? 0}ms)\n`);
+        return 0;
+      }
+      err.write(`Unknown releases subcommand: ${sub}\n`);
+      return 1;
+    }
+
+    if (cmd === "migrate") {
+      const sub = positionals[1] || "list";
+      const projectId = typeof flags.project === "string" ? flags.project : "";
+      if (!projectId) {
+        err.write("Error: --project <projectId> is required for 'popdeploy migrate'.\n");
+        return 1;
+      }
+      const { client } = requireAuth(flags);
+      if (sub === "list") {
+        const res = await client.listMigrationRuns(projectId);
+        const runs = Array.isArray(res.runs) ? res.runs : [];
+        out.write(`Migration safety runs for ${projectId}: ${runs.length}\n`);
+        for (const r of runs) {
+          out.write(`  - ${r.id}  mode=${r.source_mode || r.mode || "standard"}  step=${r.current_step || r.status}\n`);
+        }
+        return 0;
+      }
+      if (sub === "export") {
+        const runId = typeof flags.run === "string" ? flags.run : "";
+        if (!runId) {
+          err.write("Error: --run <runId> is required for 'popdeploy migrate export'.\n");
+          return 1;
+        }
+        const bundle = await client.exportMigrationBundle(projectId, runId);
+        const outFile = typeof flags.out === "string" ? flags.out : "";
+        if (outFile) {
+          fs.writeFileSync(path.resolve(outFile), JSON.stringify(bundle, null, 2) + "\n", "utf8");
+          out.write(`Exported portable exit bundle to ${path.resolve(outFile)} (sha256=${bundle.checksum_sha256 || "n/a"})\n`);
+        } else {
+          out.write(`Portable exit bundle ready: lock_in_free=${bundle.lock_in_free ?? true} sha256=${bundle.checksum_sha256 || "n/a"}\n`);
+        }
+        return 0;
+      }
+      err.write(`Unknown migrate subcommand: ${sub}\n`);
+      return 1;
+    }
+
+    if (cmd === "budget") {
+      const projectId = typeof flags.project === "string" ? flags.project : "";
+      if (!projectId) {
+        err.write("Error: --project <projectId> is required for 'popdeploy budget'.\n");
+        return 1;
+      }
+      const { client } = requireAuth(flags);
+      const res = await client.getBudget(projectId);
+      const b = res.budget || res;
+      out.write(`Project Budget (${projectId}): spend=${((b.current_spend_cents ?? 0) / 100).toFixed(2)} / limit=${((b.monthly_limit_cents ?? 0) / 100).toFixed(2)} action=${b.hard_cap_action || "warn_only"}\n`);
       return 0;
     }
 

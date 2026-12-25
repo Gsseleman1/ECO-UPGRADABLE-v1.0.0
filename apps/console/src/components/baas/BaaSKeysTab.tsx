@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Check, Copy, KeyRound, Plus, ShieldAlert, Trash2 } from "lucide-react";
+import { Check, Copy, KeyRound, Plus, RotateCw, ShieldAlert, Trash2 } from "lucide-react";
 import type { ProjectAPIKey, ProjectAPIKeyRole } from "@eco/shared-types";
 import { baasApi } from "@/lib/baas-api";
 
@@ -28,6 +28,8 @@ export function BaaSKeysTab({
   const [error, setError] = useState("");
   const [revealedKey, setRevealedKey] = useState("");
   const [copiedId, setCopiedId] = useState("");
+  const [graceSec, setGraceSec] = useState<number>(86400);
+  const [rotateMsg, setRotateMsg] = useState<string | null>(null);
 
   const copyText = async (id: string, val: string) => {
     try {
@@ -50,6 +52,23 @@ export function BaaSKeysTab({
       await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create key");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRotate = async (keyId: string) => {
+    setBusy(true);
+    setRotateMsg(null);
+    try {
+      const res = await baasApi.rotateKey(orgId, projectId, keyId, graceSec);
+      setRevealedKey(res.raw_key);
+      setRotateMsg(
+        graceSec === 0
+          ? "Rotated immediately — previous key revoked."
+          : `Zero-downtime rotation active — previous key valid until ${new Date(res.old_key_expires_at).toLocaleString()}.`
+      );
+      await onRefresh();
     } finally {
       setBusy(false);
     }
@@ -163,8 +182,27 @@ popdeploy.channel("orders").on("postgres_changes", (ev) => {
           <h3 className="text-sm font-semibold text-white flex items-center gap-2">
             <KeyRound className="h-4 w-4 text-red-500" /> Project API Keys ({keys.length})
           </h3>
-          <span className="text-xs text-zinc-400 font-mono">{endpoint}</span>
+          <div className="flex items-center gap-2">
+            <label className="text-[11px] text-zinc-400">Rotation Grace:</label>
+            <select
+              aria-label="Rotation grace window"
+              value={graceSec}
+              onChange={(e) => setGraceSec(Number(e.target.value))}
+              className="rounded border border-zinc-800 bg-black px-2 py-1 text-[11px] text-zinc-200"
+            >
+              <option value={3600}>1 hour</option>
+              <option value={86400}>24 hours</option>
+              <option value={259200}>72 hours</option>
+              <option value={0}>Immediate cutover</option>
+            </select>
+            <span className="hidden md:inline text-xs text-zinc-400 font-mono">{endpoint}</span>
+          </div>
         </div>
+        {rotateMsg && (
+          <div className="border-b border-emerald-500/30 bg-emerald-500/10 px-5 py-2.5 text-xs text-emerald-300">
+            {rotateMsg}
+          </div>
+        )}
         <div className="divide-y divide-zinc-800/80">
           {keys.length === 0 ? (
             <div className="px-5 py-6 text-sm text-zinc-400">
@@ -190,18 +228,38 @@ popdeploy.channel("orders").on("postgres_changes", (ev) => {
                         revoked
                       </span>
                     )}
+                    {!k.revoked_at && k.expires_at && (
+                      <span className="rounded bg-amber-500/15 border border-amber-500/40 px-2 py-0.5 text-[11px] text-amber-300">
+                        grace window
+                      </span>
+                    )}
+                    {k.rotated_from_key_id && (
+                      <span className="rounded bg-emerald-500/15 border border-emerald-500/40 px-2 py-0.5 text-[11px] text-emerald-300">
+                        rotated
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs font-mono text-zinc-400 mt-1">{k.key_prefix}••••••••</div>
                 </div>
                 {!k.revoked_at && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => handleRevoke(k.id)}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-black px-3 py-1.5 text-xs text-zinc-300 hover:border-red-500/50 hover:text-red-400"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" /> Revoke
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleRotate(k.id)}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs text-white hover:border-red-500/60"
+                    >
+                      <RotateCw className="h-3.5 w-3.5 text-red-400" /> Rotate
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleRevoke(k.id)}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-black px-3 py-1.5 text-xs text-zinc-300 hover:border-red-500/50 hover:text-red-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Revoke
+                    </button>
+                  </div>
                 )}
               </div>
             ))

@@ -276,7 +276,9 @@ type Store interface {
 	ListProjectAPIKeys(ctx context.Context, projectID string) ([]domain.ProjectAPIKey, error)
 	GetProjectAPIKeyByHash(ctx context.Context, projectID, keyHash string) (domain.ProjectAPIKey, error)
 	CreateProjectAPIKey(ctx context.Context, key domain.ProjectAPIKey) (domain.ProjectAPIKey, error)
+	GetProjectAPIKey(ctx context.Context, projectID, keyID string) (domain.ProjectAPIKey, error)
 	RevokeProjectAPIKey(ctx context.Context, projectID, keyID string, revokedAt time.Time) error
+	SetProjectAPIKeyExpiry(ctx context.Context, projectID, keyID string, expiresAt time.Time) error
 	TouchProjectAPIKey(ctx context.Context, keyID string, usedAt time.Time) error
 
 	ListProjectEndUsers(ctx context.Context, projectID string, limit int) ([]domain.ProjectEndUser, error)
@@ -431,4 +433,10 @@ type Store interface {
 	CreatePilotEvidenceRun(ctx context.Context, run domain.PilotEvidenceRun) (domain.PilotEvidenceRun, error)
 	ListPilotEvidenceRuns(ctx context.Context, projectID, suiteName string, limit int) ([]domain.PilotEvidenceRun, error)
 	LatestPilotEvidenceBySuite(ctx context.Context) (map[string]domain.PilotEvidenceRun, error)
+
+	// Upgrade 32: Public Platform Status & Incident Management
+	ListPlatformIncidents(ctx context.Context, limit int) ([]domain.PlatformIncident, error)
+	GetPlatformIncident(ctx context.Context, incidentID string) (domain.PlatformIncident, error)
+	CreatePlatformIncident(ctx context.Context, inc domain.PlatformIncident) (domain.PlatformIncident, error)
+	UpdatePlatformIncident(ctx context.Context, inc domain.PlatformIncident) (domain.PlatformIncident, error)
 }

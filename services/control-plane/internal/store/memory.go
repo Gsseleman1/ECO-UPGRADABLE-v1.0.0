@@ -169,6 +169,9 @@ type MemoryStore struct {
 
 	// Upgrade 31: PopApp Full-Stack Pilot & Reliability Evidence Packs
 	pilotEvidenceRuns []domain.PilotEvidenceRun
+
+	// Upgrade 32: Public Platform Status & Incident Management
+	platformIncidents map[string]domain.PlatformIncident
 }
 
 type memberEntry struct {
@@ -248,6 +251,7 @@ func NewMemoryStore() *MemoryStore {
 		projectRevokedTokens:  make(map[string]domain.ProjectRevokedToken),
 		migrationSafetyRuns:   make(map[string]domain.MigrationSafetyRun),
 		projectBudgets:        make(map[string]domain.ProjectBudget),
+		platformIncidents:     make(map[string]domain.PlatformIncident),
 	}
 	s.seedDemoData()
 	return s

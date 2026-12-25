@@ -122,6 +122,10 @@ func BuildSpec(serverURL string) map[string]any {
 					"responses": map[string]any{"201": map[string]any{"description": "Completed pilot evidence run"}},
 				},
 			},
+			"/api/v1/platform/status":                                   map[string]any{"get": op("Platform", "Public platform status, live component probes, SLO error-budget burn rate, incidents & subprocessor inventory", nil)},
+			"/api/v1/platform/incidents":                                map[string]any{"post": op("Platform", "Create a platform incident or maintenance notice (Admin+)", bearer)},
+			"/api/v1/observability/slo":                                 map[string]any{"get": op("Observability", "Live 99.9% SLO availability, error-budget remaining, burn rate, and p50/p95/p99 latency", bearer)},
+			"/api/v1/orgs/{orgId}/projects/{projectId}/baas/keys/{keyId}/rotate": map[string]any{"post": op("BaaS", "Zero-downtime project API key rotation with configurable grace window", bearer)},
 			"/api/v1/platform/compatibility":                            map[string]any{"get": op("Platform", "Honest GA / Beta / Experimental compatibility matrix", nil)},
 		},
 	}

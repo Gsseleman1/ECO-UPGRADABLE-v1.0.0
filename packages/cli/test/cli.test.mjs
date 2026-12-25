@@ -28,6 +28,16 @@ test("popdeploy CLI end-to-end against mock Control Plane API", async () => {
   let deployBody = null;
 
   const srv = http.createServer((req, res) => {
+    if (req.method === "GET" && req.url === "/api/v1/platform/status") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        status: "operational",
+        active_incidents: 0,
+        slo: { availability_pct: 100, error_budget_remaining_pct: 100, burn_status: "healthy" },
+        components: [{ id: "control-plane", name: "Control Plane API", status: "operational", latency_ms: 1.0 }],
+      }));
+      return;
+    }
     const auth = req.headers.authorization || "";
     if (auth !== "Bearer " + validToken) {
       res.writeHead(401, { "Content-Type": "application/json" });
@@ -75,6 +85,31 @@ test("popdeploy CLI end-to-end against mock Control Plane API", async () => {
           url: "https://storefront.popdeployhq.workers.dev",
         }));
       });
+      return;
+    }
+    if (req.method === "GET" && req.url === "/api/v1/projects/prj_1/releases") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ releases: [{ id: "rel_1", version: 2, status: "live", traffic_percent: 100 }] }));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/api/v1/projects/prj_1/releases/rel_1/promote") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ release: { id: "rel_1", status: "live", traffic_percent: 100 } }));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/api/v1/projects/prj_1/releases/rel_1/rollback") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ rollback_duration_ms: 3 }));
+      return;
+    }
+    if (req.method === "GET" && req.url === "/api/v1/projects/prj_1/migrations/mig_1/export") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ lock_in_free: true, checksum_sha256: "abc123" }));
+      return;
+    }
+    if (req.method === "GET" && req.url === "/api/v1/projects/prj_1/budget") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ budget: { current_spend_cents: 1200, monthly_limit_cents: 5000, hard_cap_action: "block_paid_overages" } }));
       return;
     }
     res.writeHead(404, { "Content-Type": "application/json" });
@@ -156,6 +191,49 @@ test("popdeploy CLI end-to-end against mock Control Plane API", async () => {
       assert.equal(deployBody.environment, "production");
       assert.match(out.text(), /dep_999/);
       assert.match(out.text(), /storefront.popdeployhq.workers.dev/);
+    }
+
+    // 8. status (public)
+    {
+      const out = makeCapture();
+      const err = makeCapture();
+      assert.equal(await runCli(["status", "--api", apiUrl], { stdout: out.stream, stderr: err.stream }), 0);
+      assert.match(out.text(), /OPERATIONAL/);
+      assert.match(out.text(), /burn=healthy/);
+    }
+
+    // 9. releases list / promote / rollback
+    {
+      const out = makeCapture();
+      const err = makeCapture();
+      assert.equal(await runCli(["releases", "list", "--project", "prj_1"], { stdout: out.stream, stderr: err.stream }), 0);
+      assert.match(out.text(), /rel_1/);
+    }
+    {
+      const out = makeCapture();
+      const err = makeCapture();
+      assert.equal(await runCli(["releases", "promote", "--project", "prj_1", "--release", "rel_1", "--traffic", "100"], { stdout: out.stream, stderr: err.stream }), 0);
+      assert.match(out.text(), /Promoted release rel_1/);
+    }
+    {
+      const out = makeCapture();
+      const err = makeCapture();
+      assert.equal(await runCli(["releases", "rollback", "--project", "prj_1", "--release", "rel_1"], { stdout: out.stream, stderr: err.stream }), 0);
+      assert.match(out.text(), /duration=3ms/);
+    }
+
+    // 10. migrate export & budget
+    {
+      const out = makeCapture();
+      const err = makeCapture();
+      assert.equal(await runCli(["migrate", "export", "--project", "prj_1", "--run", "mig_1"], { stdout: out.stream, stderr: err.stream }), 0);
+      assert.match(out.text(), /lock_in_free=true/);
+    }
+    {
+      const out = makeCapture();
+      const err = makeCapture();
+      assert.equal(await runCli(["budget", "--project", "prj_1"], { stdout: out.stream, stderr: err.stream }), 0);
+      assert.match(out.text(), /block_paid_overages/);
     }
   } finally {
     srv.close();

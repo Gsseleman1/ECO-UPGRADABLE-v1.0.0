@@ -1451,3 +1451,49 @@ test.describe("PopDeploy Upgrade 31: PopApp Social Pilot, Timed Backup/Restore &
     await expect(page.getByTestId("landing-evidence-highlight")).toBeVisible({ timeout: 15_000 });
   });
 });
+
+
+test.describe("PopDeploy Upgrade 32: Public Status Page, SLO Burn Rate & Zero-Downtime Key Rotation", () => {
+  test("47. /status public status, incident lifecycle, /baas zero-downtime key rotation, and /guide + / + /welcome showcase", async ({ page }) => {
+    // 1. Public /status renders without signing in
+    await page.goto("/status");
+    await expect(page.getByText("All Systems Operational")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("99.9% SLO & Error-Budget Burn Rate")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("Platform Components (6)")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("Subprocessor Inventory & Security Disclosure")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("Cloudflare", { exact: true })).toBeVisible({ timeout: 15_000 });
+
+    // 2. Sign in -> post an incident on /status -> verify degraded state -> resolve -> back to operational
+    await signIn(page);
+    await page.goto("/status");
+    await page.getByRole("button", { name: "Post Incident" }).click();
+    await page.getByPlaceholder("Incident title (e.g. Edge Router Latency)").fill("E2E Synthetic Edge Drill");
+    await page.getByRole("button", { name: "Publish to Status Page" }).click();
+    await expect(page.getByText("E2E Synthetic Edge Drill").first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("heading", { name: "Degraded Performance" })).toBeVisible({ timeout: 15_000 });
+
+    await page.getByRole("button", { name: "Resolve" }).first().click();
+    await expect(page.getByText("All Systems Operational")).toBeVisible({ timeout: 15_000 });
+
+    // 3. Zero-downtime API key rotation on /baas
+    await page.goto("/baas");
+    await expect(page.getByText("Project API Keys")).toBeVisible({ timeout: 15_000 });
+    const rotateBtn = page.getByRole("button", { name: "Rotate" }).first();
+    if (!(await rotateBtn.isVisible().catch(() => false))) {
+      await page.getByRole("button", { name: /Generate API Key/i }).click();
+    }
+    await page.getByRole("button", { name: "Rotate" }).first().click();
+    await expect(page.getByText(/Zero-downtime rotation active/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("grace window").first()).toBeVisible({ timeout: 15_000 });
+
+    // 4. Verify /guide, / Overview, and /welcome highlights
+    await page.goto("/guide");
+    await expect(page.getByTestId("guide-upgrade32-highlight")).toBeVisible({ timeout: 15_000 });
+
+    await page.goto("/");
+    await expect(page.getByTestId("overview-upgrade32-strip")).toBeVisible({ timeout: 15_000 });
+
+    await page.goto("/welcome");
+    await expect(page.getByTestId("landing-status-link")).toBeVisible({ timeout: 15_000 });
+  });
+});

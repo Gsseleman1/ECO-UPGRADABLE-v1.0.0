@@ -64,4 +64,34 @@ export class PopDeployClient {
   createDeployment(projectId, payload) {
     return this.request("POST", "/api/v1/projects/" + encodeURIComponent(projectId) + "/deployments", payload);
   }
+
+  platformStatus() {
+    return this.request("GET", "/api/v1/platform/status");
+  }
+
+  listReleases(projectId) {
+    return this.request("GET", "/api/v1/projects/" + encodeURIComponent(projectId) + "/releases");
+  }
+
+  promoteRelease(projectId, releaseId, trafficPercent = 100) {
+    return this.request("POST", "/api/v1/projects/" + encodeURIComponent(projectId) + "/releases/" + encodeURIComponent(releaseId) + "/promote", {
+      traffic_percent: trafficPercent,
+    });
+  }
+
+  rollbackRelease(projectId, releaseId) {
+    return this.request("POST", "/api/v1/projects/" + encodeURIComponent(projectId) + "/releases/" + encodeURIComponent(releaseId) + "/rollback", {});
+  }
+
+  listMigrationRuns(projectId) {
+    return this.request("GET", "/api/v1/projects/" + encodeURIComponent(projectId) + "/migrations");
+  }
+
+  exportMigrationBundle(projectId, runId) {
+    return this.request("GET", "/api/v1/projects/" + encodeURIComponent(projectId) + "/migrations/" + encodeURIComponent(runId) + "/export");
+  }
+
+  getBudget(projectId) {
+    return this.request("GET", "/api/v1/projects/" + encodeURIComponent(projectId) + "/budget");
+  }
 }

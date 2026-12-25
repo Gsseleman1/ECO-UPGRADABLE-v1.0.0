@@ -34,6 +34,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/previewbranches"
 	"github.com/eco-upgradable/control-plane/internal/orgs"
 	"github.com/eco-upgradable/control-plane/internal/payments"
+	"github.com/eco-upgradable/control-plane/internal/platformstatus"
 	"github.com/eco-upgradable/control-plane/internal/projects"
 	"github.com/eco-upgradable/control-plane/internal/regions"
 	"github.com/eco-upgradable/control-plane/internal/security"
@@ -378,6 +379,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("GET /api/v1/observability/logs/history", guard.RequireAnyOrgRole(domain.RoleViewer, obsH.LogsHistory))
 	mux.HandleFunc("POST /api/v1/observability/logs/prune", guard.RequireAnyOrgRole(domain.RoleAdmin, obsH.PruneLogs))
 	mux.HandleFunc("GET /api/v1/observability/metrics", guard.RequireAuth(obsH.MetricsJSON))
+	mux.HandleFunc("GET /api/v1/observability/slo", guard.RequireAuth(obsH.SLOJSON))
 	mux.HandleFunc("GET /api/v1/observability/metrics/history", guard.RequireAnyOrgRole(domain.RoleViewer, obsH.MetricsHistory))
 	mux.HandleFunc("POST /api/v1/observability/metrics/snapshot", guard.RequireAnyOrgRole(domain.RoleAdmin, obsH.SnapshotMetrics))
 	mux.HandleFunc("GET /api/v1/orgs/{orgId}/observability/retention", guard.RequireOrgRole(domain.RoleViewer, obsH.GetRetentionPolicy))
@@ -623,6 +625,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	}
 	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/baas/keys", guard.RequireProjectRole(domain.RoleViewer, baasH.ListKeys))
 	mux.HandleFunc("POST /api/v1/orgs/{orgId}/projects/{projectId}/baas/keys", guard.RequireProjectRole(domain.RoleDeveloper, baasH.CreateKey))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/projects/{projectId}/baas/keys/{keyId}/rotate", guard.RequireProjectRole(domain.RoleDeveloper, baasH.RotateKey))
 	mux.HandleFunc("DELETE /api/v1/orgs/{orgId}/projects/{projectId}/baas/keys/{keyId}", guard.RequireProjectRole(domain.RoleDeveloper, baasH.RevokeKey))
 	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/baas/users", guard.RequireProjectRole(domain.RoleViewer, baasH.ListEndUsers))
 	mux.HandleFunc("PATCH /api/v1/orgs/{orgId}/projects/{projectId}/baas/users/{userId}/ban", guard.RequireProjectRole(domain.RoleDeveloper, baasH.ToggleBanEndUser))
@@ -869,6 +872,13 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("GET /api/v1/platform/evidence", evidenceH.GetPlatformEvidence)
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/evidence", guard.RequireProjectRole(domain.RoleViewer, evidenceH.ListProjectEvidence))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/evidence/run-pilot", guard.RequireProjectRole(domain.RoleDeveloper, evidenceH.RunProjectPilot))
+
+	// Upgrade 32: Public Platform Status, Incident Management & SLO Error-Budget Burn Rate
+	statusH := &platformstatus.Handler{Store: st, Metrics: obs.Metrics}
+	mux.HandleFunc("OPTIONS /api/v1/platform/status", statusH.PublicPreflight)
+	mux.HandleFunc("GET /api/v1/platform/status", statusH.GetPlatformStatus)
+	mux.HandleFunc("POST /api/v1/platform/incidents", guard.RequireAnyOrgRole(domain.RoleAdmin, statusH.CreateIncident))
+	mux.HandleFunc("PATCH /api/v1/platform/incidents/{incidentId}", guard.RequireAnyOrgRole(domain.RoleAdmin, statusH.UpdateIncident))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)

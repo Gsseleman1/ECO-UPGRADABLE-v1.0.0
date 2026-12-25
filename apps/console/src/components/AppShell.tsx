@@ -81,6 +81,7 @@ const PUBLIC_ROUTES = new Set([
   "/auth/callback",
   "/privacy",
   "/terms",
+  "/status",
   "/guide",
 ]);
 
@@ -463,7 +464,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { ready, signedIn, sessionExpired } = useConsole();
   const isLogin = pathname === "/login" || pathname === "/auth/callback";
   // Upgrade 8: public legal pages render standalone (no sidebar/top bar, no auth redirect).
-  const isLegalPage = pathname === "/privacy" || pathname === "/terms";
+  const isLegalPage = pathname === "/privacy" || pathname === "/terms" || pathname === "/status";
   const { demoMode } = useConsole();
   // Upgrade 1: public landing page renders without the console sidebar/top bar.
   const isPublicLanding =

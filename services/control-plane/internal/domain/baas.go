@@ -11,7 +11,9 @@ type ProjectAPIKey struct {
 	Role       string     `json:"role"` // "anon" | "service_role"
 	KeyPrefix  string     `json:"key_prefix"`
 	KeyHash    string     `json:"-"`
-	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	RevokedAt        *time.Time `json:"revoked_at,omitempty"`
+	ExpiresAt        *time.Time `json:"expires_at,omitempty"`
+	RotatedFromKeyID string     `json:"rotated_from_key_id,omitempty"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	CreatedBy  string     `json:"created_by"`
 	CreatedAt  time.Time  `json:"created_at"`

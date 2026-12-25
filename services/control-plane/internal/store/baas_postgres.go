@@ -11,7 +11,7 @@ import (
 
 func (s *PostgresStore) ListProjectAPIKeys(ctx context.Context, projectID string) ([]domain.ProjectAPIKey, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, project_id, name, role, key_prefix, key_hash, revoked_at, last_used_at, created_by, created_at
+		SELECT id, project_id, name, role, key_prefix, key_hash, revoked_at, expires_at, COALESCE(rotated_from_key_id, ''), last_used_at, created_by, created_at
 		FROM project_api_keys
 		WHERE project_id = $1
 		ORDER BY created_at DESC`, projectID)
@@ -22,7 +22,7 @@ func (s *PostgresStore) ListProjectAPIKeys(ctx context.Context, projectID string
 	out := make([]domain.ProjectAPIKey, 0)
 	for rows.Next() {
 		var k domain.ProjectAPIKey
-		if err := rows.Scan(&k.ID, &k.ProjectID, &k.Name, &k.Role, &k.KeyPrefix, &k.KeyHash, &k.RevokedAt, &k.LastUsedAt, &k.CreatedBy, &k.CreatedAt); err != nil {
+		if err := rows.Scan(&k.ID, &k.ProjectID, &k.Name, &k.Role, &k.KeyPrefix, &k.KeyHash, &k.RevokedAt, &k.ExpiresAt, &k.RotatedFromKeyID, &k.LastUsedAt, &k.CreatedBy, &k.CreatedAt); err != nil {
 			return nil, mapPGError(err)
 		}
 		out = append(out, k)
@@ -33,10 +33,10 @@ func (s *PostgresStore) ListProjectAPIKeys(ctx context.Context, projectID string
 func (s *PostgresStore) GetProjectAPIKeyByHash(ctx context.Context, projectID, keyHash string) (domain.ProjectAPIKey, error) {
 	var k domain.ProjectAPIKey
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, project_id, name, role, key_prefix, key_hash, revoked_at, last_used_at, created_by, created_at
+		SELECT id, project_id, name, role, key_prefix, key_hash, revoked_at, expires_at, COALESCE(rotated_from_key_id, ''), last_used_at, created_by, created_at
 		FROM project_api_keys
 		WHERE project_id = $1 AND key_hash = $2`, projectID, keyHash).
-		Scan(&k.ID, &k.ProjectID, &k.Name, &k.Role, &k.KeyPrefix, &k.KeyHash, &k.RevokedAt, &k.LastUsedAt, &k.CreatedBy, &k.CreatedAt)
+		Scan(&k.ID, &k.ProjectID, &k.Name, &k.Role, &k.KeyPrefix, &k.KeyHash, &k.RevokedAt, &k.ExpiresAt, &k.RotatedFromKeyID, &k.LastUsedAt, &k.CreatedBy, &k.CreatedAt)
 	if err != nil {
 		return domain.ProjectAPIKey{}, mapPGError(err)
 	}
@@ -51,13 +51,39 @@ func (s *PostgresStore) CreateProjectAPIKey(ctx context.Context, key domain.Proj
 		key.CreatedAt = time.Now().UTC()
 	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO project_api_keys (id, project_id, name, role, key_prefix, key_hash, revoked_at, last_used_at, created_by, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		key.ID, key.ProjectID, key.Name, key.Role, key.KeyPrefix, key.KeyHash, key.RevokedAt, key.LastUsedAt, key.CreatedBy, key.CreatedAt)
+		INSERT INTO project_api_keys (id, project_id, name, role, key_prefix, key_hash, revoked_at, expires_at, rotated_from_key_id, last_used_at, created_by, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), $10, $11, $12)`,
+		key.ID, key.ProjectID, key.Name, key.Role, key.KeyPrefix, key.KeyHash, key.RevokedAt, key.ExpiresAt, key.RotatedFromKeyID, key.LastUsedAt, key.CreatedBy, key.CreatedAt)
 	if err != nil {
 		return domain.ProjectAPIKey{}, mapPGError(err)
 	}
 	return key, nil
+}
+
+func (s *PostgresStore) GetProjectAPIKey(ctx context.Context, projectID, keyID string) (domain.ProjectAPIKey, error) {
+	var k domain.ProjectAPIKey
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, project_id, name, role, key_prefix, key_hash, revoked_at, expires_at, COALESCE(rotated_from_key_id, ''), last_used_at, created_by, created_at
+		FROM project_api_keys
+		WHERE project_id = $1 AND id = $2`, projectID, keyID).
+		Scan(&k.ID, &k.ProjectID, &k.Name, &k.Role, &k.KeyPrefix, &k.KeyHash, &k.RevokedAt, &k.ExpiresAt, &k.RotatedFromKeyID, &k.LastUsedAt, &k.CreatedBy, &k.CreatedAt)
+	if err != nil {
+		return domain.ProjectAPIKey{}, mapPGError(err)
+	}
+	return k, nil
+}
+
+func (s *PostgresStore) SetProjectAPIKeyExpiry(ctx context.Context, projectID, keyID string, expiresAt time.Time) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE project_api_keys SET expires_at = $3
+		WHERE id = $1 AND project_id = $2`, keyID, projectID, expiresAt.UTC())
+	if err != nil {
+		return mapPGError(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *PostgresStore) RevokeProjectAPIKey(ctx context.Context, projectID, keyID string, revokedAt time.Time) error {

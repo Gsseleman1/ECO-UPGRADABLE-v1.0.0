@@ -285,6 +285,11 @@ func (h *Handler) MetricsJSON(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, h.Hub.Metrics.Snapshot())
 }
 
+// SLOJSON handles GET /api/v1/observability/slo.
+func (h *Handler) SLOJSON(w http.ResponseWriter, r *http.Request) {
+	httputil.WriteJSON(w, http.StatusOK, h.Hub.Metrics.SLOReport(99.9))
+}
+
 // Prometheus handles GET /metrics.
 func (h *Handler) Prometheus(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")

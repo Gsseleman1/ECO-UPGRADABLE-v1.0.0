@@ -184,6 +184,48 @@ export const baasApi = {
     );
   },
 
+  async rotateKey(
+    orgId: string,
+    projectId: string,
+    keyId: string,
+    gracePeriodSeconds = 86400
+  ): Promise<{ key: ProjectAPIKey; raw_key: string; old_key_expires_at: string; grace_period_seconds: number }> {
+    if (apiClient.isDemoMode()) {
+      ensureDemoProject(projectId);
+      const old = demoKeys[projectId].find((k) => k.id === keyId);
+      const role: ProjectAPIKeyRole = old?.role || "anon";
+      const id = `pak_demo_${++demoSeq}`;
+      const prefix = role === "service_role" ? `sk_live_${demoSeq}r9e` : `pk_live_${demoSeq}r4a`;
+      const raw = `${prefix}1122334455667788`;
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + gracePeriodSeconds * 1000).toISOString();
+      const key: ProjectAPIKey = {
+        id,
+        project_id: projectId,
+        name: `${(old?.name || "API Key").replace(/ \(rotated\)$/, "")} (rotated)`,
+        role,
+        key_prefix: prefix,
+        rotated_from_key_id: keyId,
+        created_by: "usr_demo",
+        created_at: now.toISOString(),
+      };
+      demoKeys[projectId] = demoKeys[projectId].map((k) =>
+        k.id === keyId
+          ? gracePeriodSeconds === 0
+            ? { ...k, revoked_at: now.toISOString() }
+            : { ...k, expires_at: expiresAt }
+          : k
+      );
+      demoKeys[projectId].unshift(key);
+      if (role === "anon") demoRawKeys[projectId] = raw;
+      return { key, raw_key: raw, old_key_expires_at: expiresAt, grace_period_seconds: gracePeriodSeconds };
+    }
+    return mgmtFetch<{ key: ProjectAPIKey; raw_key: string; old_key_expires_at: string; grace_period_seconds: number }>(
+      `/api/v1/orgs/${orgId}/projects/${projectId}/baas/keys/${keyId}/rotate`,
+      { method: "POST", body: JSON.stringify({ grace_period_seconds: gracePeriodSeconds }) }
+    );
+  },
+
   async revokeKey(orgId: string, projectId: string, keyId: string): Promise<void> {
     if (apiClient.isDemoMode()) {
       ensureDemoProject(projectId);

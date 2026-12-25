@@ -8,7 +8,9 @@ export interface ProjectAPIKey {
   name: string;
   role: ProjectAPIKeyRole;
   key_prefix: string;
-  revoked_at?: string;
+  revoked_at?: string | null;
+  expires_at?: string | null;
+  rotated_from_key_id?: string;
   last_used_at?: string;
   created_by: string;
   created_at: string;

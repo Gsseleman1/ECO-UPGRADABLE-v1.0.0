@@ -1,0 +1,88 @@
+name: PopDeploy Production Release Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: popdeploy-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-control-plane:
+    name: Go Control Plane (-race + Postgres 17 Integration & 2x2 Isolation)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: eco
+          POSTGRES_PASSWORD: eco_dev_password
+          POSTGRES_DB: eco_upgradable
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: services/control-plane/go.sum
+      - name: Apply SQL Migrations (Idempotency Check x2)
+        env:
+          DATABASE_URL: postgres://eco:eco_dev_password@127.0.0.1:5432/eco_upgradable?sslmode=disable
+        run: |
+          for pass in 1 2; do
+            for f in migrations/*.sql; do
+              psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f" >/dev/null
+            done
+          done
+      - name: Run Go Unit + Integration + 2x2 Isolation Matrix (-race)
+        working-directory: services/control-plane
+        env:
+          DATABASE_URL: postgres://eco:eco_dev_password@127.0.0.1:5432/eco_upgradable?sslmode=disable
+          ECO_INTEGRATION: "1"
+          ECO_REPO_ROOT: ${{ github.workspace }}
+        run: go test -race -count=1 ./...
+
+  cli-and-sdk:
+    name: "@popdeploy/cli Tests & @popdeploy/sdk Typecheck"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test @popdeploy/cli
+        working-directory: packages/cli
+        run: npm run build && npm test
+      - name: Typecheck @popdeploy/sdk
+        working-directory: packages/sdk
+        run: npx -y typescript@5.8 tsc --noEmit
+
+  console-build-and-e2e:
+    name: Next.js Console Build & Playwright E2E (Demo Mode)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install dependencies
+        run: npm install --prefix apps/console
+      - name: Build Next.js Console
+        working-directory: apps/console
+        run: npm run build
+      - name: Install Playwright Chromium & Run E2E Smoke Suite
+        working-directory: apps/console
+        env:
+          ECO_E2E_DEMO: "1"
+        run: |
+          npx playwright install --with-deps chromium
+          npx playwright test

@@ -46,6 +46,29 @@ func (s *MemoryStore) CreateProjectAPIKey(_ context.Context, key domain.ProjectA
 	return key, nil
 }
 
+func (s *MemoryStore) GetProjectAPIKey(_ context.Context, projectID, keyID string) (domain.ProjectAPIKey, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	k, ok := s.projectAPIKeys[keyID]
+	if !ok || k.ProjectID != projectID {
+		return domain.ProjectAPIKey{}, ErrNotFound
+	}
+	return k, nil
+}
+
+func (s *MemoryStore) SetProjectAPIKeyExpiry(_ context.Context, projectID, keyID string, expiresAt time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k, ok := s.projectAPIKeys[keyID]
+	if !ok || k.ProjectID != projectID {
+		return ErrNotFound
+	}
+	t := expiresAt.UTC()
+	k.ExpiresAt = &t
+	s.projectAPIKeys[keyID] = k
+	return nil
+}
+
 func (s *MemoryStore) RevokeProjectAPIKey(_ context.Context, projectID, keyID string, revokedAt time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
