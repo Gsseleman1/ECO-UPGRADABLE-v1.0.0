@@ -3,6 +3,7 @@
 import { PreviewEnvironmentsPanel } from "@/components/PreviewEnvironmentsPanel";
 import { GitAutoDeployPanel } from "@/components/GitAutoDeployPanel";
 import { BuildPipelinePanel } from "@/components/BuildPipelinePanel";
+import { EdgeAssetCdnPanel } from "@/components/EdgeAssetCdnPanel";
 
 import React, { useCallback, useEffect, useState } from "react";
 import { ExternalLink, GitBranch, Package, Plus, RefreshCw, Rocket, RotateCcw, Sparkles, Terminal } from "lucide-react";
@@ -225,6 +226,15 @@ export default function DeploymentsPage() {
           projectId={activeProject.id}
           canDeploy={canDeploy}
           onBuildFinished={() => {
+            void load();
+          }}
+        />
+      )}
+      {activeProject && (
+        <EdgeAssetCdnPanel
+          projectId={activeProject.id}
+          canDeploy={canDeploy}
+          onPromoted={() => {
             void load();
           }}
         />

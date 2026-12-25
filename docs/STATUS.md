@@ -6,6 +6,17 @@
 
 ---
 
+## Upgrade 18 — Full Multi-File Static / SPA / SSR Edge Asset CDN, Custom Redirects/Headers & Atomic Rollbacks (December 25, 2026)
+
+- **Database Migration (`migrations/034_edge_site_bundles.sql`):** Adds `site_asset_manifests` (project asset manifest history with `files_json`, `r2_prefix`, `spa_fallback`, and `is_active`) and `site_routing_rules` (`redirect | rewrite | header` edge routing rules). Verified twice idempotently on Postgres 17.12.
+- **Go Control Plane (`internal/sites` + `internal/builds/runner.go` + `internal/server/server.go`):**
+  - `CollectAssetBundle`: safely walks build output directories (rejecting symlinks escaping root, skipping dotfiles, enforcing 500-file / 50 MB / 25 MB per-file limits), computes SHA-256 ETags, accurate MIME types, and optimal `Cache-Control` (`immutable` for hashed assets vs `must-revalidate` for HTML).
+  - `GenerateEdgeRouterWorker`: emits a self-contained ES-module Cloudflare Worker supporting custom `301/302/307/308` redirects, path rewrites, ETag `304 Not Modified`, R2/inline asset serving, SPA `/index.html` fallback, custom security/response headers, and `/_popdeploy/manifest` metadata.
+  - Wired into `builds.Runner` for Vite, Next.js, Astro, and static builds plus 5 RBAC-protected REST endpoints (`GET /sites/manifests`, `POST /sites/manifests/{id}/promote`, `GET/POST/DELETE /sites/rules`) with atomic zero-rebuild rollback/promote.
+- **Console UI + Tutorial & Showcase:** Added Black/Red/White `EdgeAssetCdnPanel` on `/deployments` (expandable file inspector, SHA-256 ETags, immutable cache badges, one-click Instant Rollback / Promote, and Redirect/Rewrite/Header rule manager) and updated `/guide`, interactive tutorial steps, `LandingPage.tsx`, and Overview `/`.
+
+---
+
 ## Upgrade 11 — Fix `/login` OAuth Demo-Mode Trap, Clean Production Login UI & Neon Demo-Data Cleanup (December 25, 2026)
 
 - **Root cause fixed (`apps/console/src/app/login/page.tsx`):** `/login` previously short-circuited on `if (demoMode || !apiOnline)` and skipped `GET /api/v1/auth/config`, and `startOAuth()` sent **Continue with Google/GitHub** to `/auth/callback?code=demo_oauth_*` whenever a stale Demo Mode flag was saved in `localStorage`. Once the health check settles, a reachable live API is now always the source of truth: `/login` calls `apiClient.getAuthConfig({ forceLive: true })` regardless of the saved demo flag, and OAuth buttons always exit Demo Mode and redirect to `apiClient.oauthStartUrl(provider)` when the API is reachable. The `demo_oauth_*` shortcut is only used when the API is offline.

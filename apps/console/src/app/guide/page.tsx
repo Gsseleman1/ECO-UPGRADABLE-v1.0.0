@@ -160,9 +160,9 @@ export default function GuidePage() {
             <div className="font-semibold text-white">BaaS Auth + Auto-REST + RLS</div>
             <p className="text-zinc-400">Project-scoped end-user auth, Auto-REST CRUD API, Visual RLS builder, Realtime SSE streams, and zero-dependency <code className="text-zinc-200">@popdeploy/sdk</code>.</p>
           </div>
-          <div className="rounded-xl border border-white/10 bg-black/60 p-3.5 space-y-1">
-            <div className="font-semibold text-white">Git-to-Build &amp; 1-Click Templates</div>
-            <p className="text-zinc-400">Auto-detects Next.js, Vite, Astro, Hono, and Workers with live SSE build logs, PR previews, and instant starter templates.</p>
+          <div data-testid="guide-edge-cdn-highlight" className="rounded-xl border border-red-500/30 bg-black/60 p-3.5 space-y-1">
+            <div className="font-semibold text-white">Edge Asset CDN &amp; Atomic Rollbacks</div>
+            <p className="text-zinc-400">Multi-file Vite, Next.js, Astro &amp; SPA hosting on R2 + Edge Router with ETag 304, immutable caching, custom redirects/headers &amp; zero-rebuild rollbacks.</p>
           </div>
           <div className="rounded-xl border border-white/10 bg-black/60 p-3.5 space-y-1">
             <div className="font-semibold text-white">Postgres 17 SQL Studio + $0 Egress R2</div>

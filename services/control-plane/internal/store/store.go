@@ -292,4 +292,13 @@ type Store interface {
 
 	InsertProjectRealtimeEvent(ctx context.Context, ev domain.ProjectRealtimeEvent) (domain.ProjectRealtimeEvent, error)
 	ListProjectRealtimeEvents(ctx context.Context, projectID, tableName string, limit int) ([]domain.ProjectRealtimeEvent, error)
+
+	// Upgrade 18: Edge Asset CDN Manifests, Atomic Rollbacks & Routing Rules
+	CreateSiteAssetManifest(ctx context.Context, man domain.SiteAssetManifest) (domain.SiteAssetManifest, error)
+	ListSiteAssetManifests(ctx context.Context, projectID string, limit int) ([]domain.SiteAssetManifest, error)
+	GetSiteAssetManifest(ctx context.Context, projectID, manifestID string) (domain.SiteAssetManifest, error)
+	PromoteSiteAssetManifest(ctx context.Context, projectID, manifestID, deploymentID, previewURL string) (domain.SiteAssetManifest, error)
+	ListSiteRoutingRules(ctx context.Context, projectID string) ([]domain.SiteRoutingRule, error)
+	CreateSiteRoutingRule(ctx context.Context, rule domain.SiteRoutingRule) (domain.SiteRoutingRule, error)
+	DeleteSiteRoutingRule(ctx context.Context, projectID, ruleID string) error
 }

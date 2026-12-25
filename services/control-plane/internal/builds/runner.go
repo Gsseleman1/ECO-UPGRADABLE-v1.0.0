@@ -23,6 +23,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/domain"
 	"github.com/eco-upgradable/control-plane/internal/httputil"
 	"github.com/eco-upgradable/control-plane/internal/observability"
+	"github.com/eco-upgradable/control-plane/internal/sites"
 	"github.com/eco-upgradable/control-plane/internal/store"
 )
 
@@ -487,13 +488,50 @@ func (r *Runner) execute(run domain.BuildRun, project domain.Project, cfg domain
 		logLine("build", "system", "Skipping build step (no build_command configured)")
 	}
 
-	// Step 5: Package & Deploy via Cloudflare Worker Deployer
-	logLine("deploy", "system", "Packaging Worker bundle for Cloudflare Edge...")
-	scriptBytes, bundleSource, err := packageWorkerBundle(workDir, outputDir, entryFile, project, run)
-	if err != nil {
-		logLine("deploy", "stderr", "packaging failed: "+err.Error())
-		r.finishRun(context.Background(), run, project, actorID, actorEmail, "failed", "packaging failed: "+err.Error(), started)
-		return
+	// Step 5: Package & Deploy via Cloudflare Worker Deployer (with Multi-File Edge Asset CDN support)
+	isPreview := run.PRNumber > 0 || (run.Branch != "main" && run.Branch != "master")
+	var pendingManifest *domain.SiteAssetManifest
+	var scriptBytes []byte
+	var bundleSource string
+
+	if assetDir, ok := resolveStaticAssetDir(workDir, outputDir, entryFile, framework); ok {
+		logLine("deploy", "system", fmt.Sprintf("Collecting multi-file Edge Asset CDN bundle from %s...", assetDir))
+		collected, colErr := sites.CollectAssetBundle(assetDir)
+		if colErr == nil && collected.FileCount > 0 {
+			manID := store.NewID("man")
+			spaFallback := framework == "vite" || framework == "static" || framework == "nextjs"
+			man := domain.SiteAssetManifest{
+				ID:          manID,
+				ProjectID:   project.ID,
+				BuildID:     run.ID,
+				Framework:   framework,
+				SPAFallback: spaFallback,
+				FileCount:   collected.FileCount,
+				TotalBytes:  collected.TotalBytes,
+				R2Prefix:    fmt.Sprintf("sites/%s/%s", project.ID, manID),
+				Files:       collected.Files,
+				IsActive:    !isPreview,
+				CreatedAt:   time.Now().UTC(),
+			}
+			var rules []domain.SiteRoutingRule
+			if r.Store != nil {
+				rules, _ = r.Store.ListSiteRoutingRules(ctx, project.ID)
+			}
+			scriptBytes = sites.GenerateEdgeRouterWorker(man, rules, collected.InlineAssets)
+			bundleSource = fmt.Sprintf("Edge Asset CDN bundle (%d files, %d bytes)", collected.FileCount, collected.TotalBytes)
+			pendingManifest = &man
+		}
+	}
+
+	if len(scriptBytes) == 0 {
+		logLine("deploy", "system", "Packaging Worker bundle for Cloudflare Edge...")
+		var pkgErr error
+		scriptBytes, bundleSource, pkgErr = packageWorkerBundle(workDir, outputDir, entryFile, project, run)
+		if pkgErr != nil {
+			logLine("deploy", "stderr", "packaging failed: "+pkgErr.Error())
+			r.finishRun(context.Background(), run, project, actorID, actorEmail, "failed", "packaging failed: "+pkgErr.Error(), started)
+			return
+		}
 	}
 	if len(scriptBytes) > maxWorkerBundleBytes {
 		errMsg := fmt.Sprintf("bundle size %d exceeds 5 MB Worker limit", len(scriptBytes))
@@ -502,8 +540,6 @@ func (r *Runner) execute(run domain.BuildRun, project domain.Project, cfg domain
 		return
 	}
 	logLine("deploy", "stdout", fmt.Sprintf("Packaged %d bytes from %s", len(scriptBytes), bundleSource))
-
-	isPreview := run.PRNumber > 0 || (run.Branch != "main" && run.Branch != "master")
 	envName := "production"
 	workerSlug := project.Slug
 	if isPreview {
@@ -571,6 +607,14 @@ func (r *Runner) execute(run domain.BuildRun, project domain.Project, cfg domain
 	}
 	run.PreviewURL = deployRes.URL
 	logLine("deploy", "stdout", fmt.Sprintf("Deployed to %s (mode=%s, deployment=%s)", deployRes.URL, deployRes.Mode, run.DeploymentID))
+
+	if pendingManifest != nil && r.Store != nil {
+		pendingManifest.DeploymentID = run.DeploymentID
+		pendingManifest.PreviewURL = deployRes.URL
+		if savedMan, mErr := r.Store.CreateSiteAssetManifest(context.Background(), *pendingManifest); mErr == nil {
+			logLine("deploy", "stdout", fmt.Sprintf("Published Edge Asset Manifest %s (%d files, %d bytes, active=%v)", savedMan.ID, savedMan.FileCount, savedMan.TotalBytes, savedMan.IsActive))
+		}
+	}
 
 	// Step 6: Optional GitHub PR Preview Comment
 	if run.PRNumber > 0 && cfg.PRCommentsEnabled {
@@ -881,4 +925,40 @@ func firstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+// resolveStaticAssetDir returns the output asset directory when a build produces a
+// multi-file static/SPA/SSR bundle (Vite, Next.js static export, Astro, or static HTML)
+// rather than a single custom Worker script.
+func resolveStaticAssetDir(workDir, outputDir, entryFile, framework string) (string, bool) {
+	if strings.TrimSpace(entryFile) != "" {
+		return "", false
+	}
+	switch framework {
+	case "cloudflare-worker", "hono", "node-api":
+		return "", false
+	}
+	// If the project has an explicit Worker script in root/src, keep Worker packaging unless it's a static framework with built output
+	candidates := make([]string, 0, 3)
+	if cleanOut, err := ValidateRootDirectory(outputDir); err == nil && cleanOut != "" && cleanOut != "." {
+		candidates = append(candidates, filepath.Join(workDir, cleanOut))
+	}
+	candidates = append(candidates, filepath.Join(workDir, "dist"), filepath.Join(workDir, "out"), workDir)
+	for _, dir := range candidates {
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		if fileExists(filepath.Join(dir, "_worker.js")) {
+			return "", false
+		}
+		if fileExists(filepath.Join(dir, "index.html")) {
+			// If it's the root dir and there's also a src/index.js Worker (like inline starter), let Worker script win unless framework is static/vite/astro/nextjs without src/index.js
+			if dir == workDir && fileExists(filepath.Join(workDir, "src", "index.js")) && framework != "static" {
+				continue
+			}
+			return dir, true
+		}
+	}
+	return "", false
 }

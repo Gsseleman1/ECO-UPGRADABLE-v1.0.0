@@ -287,14 +287,14 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
     await page.getByTestId("open-guided-tour-btn").click();
     const modal = page.getByTestId("guided-tour-modal");
     await expect(modal).toBeVisible();
-    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 1 of 10");
+    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 1 of 11");
 
     await modal.getByTestId("guided-tour-next").click();
-    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 2 of 10");
+    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 2 of 11");
     await expect(modal).toContainText("Edge Deployments & GitHub Auto-Deploy");
 
     await modal.getByTestId("guided-tour-pill-observability").click();
-    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 6 of 10");
+    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 6 of 11");
     await expect(modal).toContainText("Live Worker Observability & Logs");
 
     await modal.getByTestId("guided-tour-take-me-there").click();
@@ -319,9 +319,9 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
     await expect(page.getByTestId("guide-card-databases")).toBeHidden();
 
     await page.getByTestId("checklist-toggle-first-deploy").click();
-    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 6 completed (17%)");
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 7 completed (14%)");
     await page.reload();
-    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 6 completed (17%)");
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 7 completed (14%)");
   });
 
   test("19. /welcome displays Why PopDeploy Replaces Vercel + Supabase comparison table", async ({ page }) => {
@@ -945,5 +945,47 @@ test.describe("Upgrade 17: Backend & SDK (BaaS) + Guide Showcase", () => {
     await expect(page.getByTestId("why-popdeploy-wins-card")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText(/Why PopDeploy Beats Vercel \+ Supabase Together/i)).toBeVisible();
     await expect(page.getByText(/@popdeploy\/sdk/i).first()).toBeVisible();
+  });
+});
+
+test.describe("Upgrade 18: Edge Asset CDN, Custom Redirects/Headers & Atomic Rollbacks", () => {
+  test("35. Upgrade 18: Edge Asset CDN manifests, custom redirect/header rules, instant rollback & /guide showcase", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/deployments");
+    const panel = page.getByTestId("edge-asset-cdn-panel");
+    await expect(panel).toBeVisible({ timeout: 15_000 });
+
+    // Create a custom 301 redirect rule
+    await panel.getByTestId("edge-rule-type").selectOption("redirect");
+    await panel.getByTestId("edge-rule-source").fill("/u18-legacy/*");
+    await panel.getByTestId("edge-rule-destination").fill("/u18-next/$1");
+    await panel.getByTestId("edge-rule-submit").click();
+    const legacyRow = panel.locator('[data-testid^="edge-rule-row-"]', { hasText: "/u18-legacy/*" }).first();
+    await expect(legacyRow).toBeVisible({ timeout: 10_000 });
+
+    // Create a custom response header rule
+    await panel.getByTestId("edge-rule-type").selectOption("header");
+    await panel.getByTestId("edge-rule-source").fill("/assets/*");
+    await panel.getByTestId("edge-rule-header-name").fill("X-PopDeploy-Edge");
+    await panel.getByTestId("edge-rule-header-value").fill("enabled");
+    await panel.getByTestId("edge-rule-submit").click();
+    const headerRow = panel.locator('[data-testid^="edge-rule-row-"]', { hasText: "X-PopDeploy-Edge" }).first();
+    await expect(headerRow).toBeVisible({ timeout: 10_000 });
+
+    // If a non-active manifest exists (e.g. Demo Mode v1 manifest), test atomic Instant Rollback / Promote
+    const promoteBtn = panel.locator('[data-testid^="promote-manifest-"]').first();
+    if (await promoteBtn.isVisible().catch(() => false)) {
+      await promoteBtn.click();
+      await expect(page.getByText(/promoted to Edge CDN/i).first()).toBeVisible({ timeout: 10_000 });
+    }
+
+    // Delete the created redirect rule
+    await legacyRow.locator('[data-testid^="delete-edge-rule-"]').click();
+    await expect(panel.locator('[data-testid^="edge-rule-row-"]', { hasText: "/u18-legacy/*" })).toHaveCount(0, { timeout: 10_000 });
+
+    // Verify /guide showcases Edge Asset CDN & Atomic Rollbacks
+    await page.goto("/guide");
+    await expect(page.getByTestId("guide-edge-cdn-highlight")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("guide-edge-cdn-highlight")).toContainText(/Edge Asset CDN/i);
   });
 });

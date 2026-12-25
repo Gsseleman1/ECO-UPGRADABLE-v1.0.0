@@ -30,6 +30,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/projects"
 	"github.com/eco-upgradable/control-plane/internal/regions"
 	"github.com/eco-upgradable/control-plane/internal/security"
+	"github.com/eco-upgradable/control-plane/internal/sites"
 	"github.com/eco-upgradable/control-plane/internal/storage"
 	"github.com/eco-upgradable/control-plane/internal/store"
 	"github.com/eco-upgradable/control-plane/internal/templates"
@@ -590,6 +591,19 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("PATCH /api/v1/baas/{projectId}/rest/{table}", baasH.HandleREST)
 	mux.HandleFunc("DELETE /api/v1/baas/{projectId}/rest/{table}", baasH.HandleREST)
 	mux.HandleFunc("GET /api/v1/baas/{projectId}/realtime/stream", baasH.RealtimeStream)
+
+	// Upgrade 18: Full Multi-File Static / SPA / SSR Edge Asset CDN, Atomic Rollbacks & Routing Rules
+	sitesH := &sites.Handler{
+		Store:            st,
+		Adapter:          deployAdapter,
+		WorkersSubdomain: cfg.CloudflareWorkersSubdomain,
+		Obs:              obs,
+	}
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/sites/manifests", guard.RequireProjectRole(domain.RoleViewer, sitesH.ListManifests))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/sites/manifests/{manifestId}/promote", guard.RequireProjectRole(domain.RoleDeveloper, sitesH.PromoteManifest))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/sites/rules", guard.RequireProjectRole(domain.RoleViewer, sitesH.ListRules))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/sites/rules", guard.RequireProjectRole(domain.RoleDeveloper, sitesH.CreateRule))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/sites/rules/{ruleId}", guard.RequireProjectRole(domain.RoleDeveloper, sitesH.DeleteRule))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)

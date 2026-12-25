@@ -114,6 +114,10 @@ type MemoryStore struct {
 	projectRLSPolicies    map[string]domain.ProjectRLSPolicy
 	projectRealtimeEvents map[string][]domain.ProjectRealtimeEvent
 	realtimeSeq           int64
+
+	// Upgrade 18: Edge Asset CDN Manifests & Routing Rules
+	siteManifests map[string]domain.SiteAssetManifest
+	siteRules     map[string]domain.SiteRoutingRule
 }
 
 type memberEntry struct {
@@ -168,6 +172,8 @@ func NewMemoryStore() *MemoryStore {
 		projectEndUsers:       make(map[string]domain.ProjectEndUser),
 		projectRLSPolicies:    make(map[string]domain.ProjectRLSPolicy),
 		projectRealtimeEvents: make(map[string][]domain.ProjectRealtimeEvent),
+		siteManifests:         make(map[string]domain.SiteAssetManifest),
+		siteRules:             make(map[string]domain.SiteRoutingRule),
 	}
 	s.seedDemoData()
 	return s

@@ -485,7 +485,7 @@ function OverviewPage() {
       {/* Below the fold: quick actions, Getting Started checklist (hidden by default), usage summary */}
       <div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-2 lg:grid-cols-4">
         {[
-          { href: "/deployments", title: "Trigger Deployment", desc: "Ship to Workers or Pages", icon: Rocket },
+          { href: "/deployments", title: "Edge Asset CDN & Rollbacks", desc: "Workers, static/SPA bundles & redirects", icon: Rocket },
           { href: "/databases", title: "Provision Postgres 17", desc: "Spin up or branch a DB", icon: Database },
           { href: "/storage", title: "Manage R2 Storage", desc: "Buckets & presigned URLs", icon: HardDrive },
           { href: "/upgrades", title: "Run Upgrade Preflight", desc: "Zero-downtime rollout", icon: ArrowUpCircle },

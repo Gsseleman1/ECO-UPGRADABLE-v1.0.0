@@ -24,9 +24,9 @@ const SIGNUP = "/login?tab=signup";
 const STACK = [
   {
     icon: Rocket,
-    title: "Edge Workers",
-    desc: "Git-to-Edge deploys: esbuild bundles your repo and ships it to Cloudflare Workers on *.workers.dev in seconds.",
-    points: ["Git push deploys", "Preview environments", "Instant rollbacks"],
+    title: "Edge Workers & Multi-File Asset CDN",
+    desc: "Ship Workers and full Vite/Next.js/Astro static & SPA bundles to R2 + Edge Router with ETag 304, custom redirects/headers, and instant atomic rollbacks.",
+    points: ["R2 + Immutable Edge CDN", "Custom redirects & headers", "Zero-rebuild atomic rollbacks"],
   },
   {
     icon: HardDrive,
@@ -118,6 +118,12 @@ const COMPARE_ROWS: CompareRow[] = [
     popdeploy: "Built-in",
     vercel: "Yes",
     supabase: "Edge Functions only",
+  },
+  {
+    capability: "Multi-File Static/SPA/SSR Edge CDN, Custom Redirects/Headers & Atomic Rollbacks",
+    popdeploy: "Built-in ($0 Egress)",
+    vercel: "Yes (Bandwidth billed)",
+    supabase: "No",
   },
   {
     capability: "Managed Postgres 17 + Instant Branching",

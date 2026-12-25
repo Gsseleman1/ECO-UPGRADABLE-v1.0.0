@@ -224,9 +224,36 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
       "Every upgrade works in both Demo Mode and Live Production with real Postgres 17, Cloudflare Workers, and R2 Storage.",
     keywords: ["sql studio", "templates", "starter", "git to build", "build logs", "pr previews", "uptime", "alerts", "live logs", "sse"],
   },
+  {
+    id: "edge-asset-cdn",
+    number: 11,
+    title: "Multi-File Edge Asset CDN, Custom Redirects/Headers & Atomic Rollbacks",
+    shortTitle: "Edge Asset CDN",
+    category: "Edge & Routing",
+    href: "/deployments",
+    ctaLabel: "Open Edge Asset CDN",
+    summary:
+      "Deploy entire Vite, Next.js, Astro, or static asset trees (JS chunks, CSS, images, fonts) to R2 + Cloudflare Edge Router with automatic SHA-256 ETags (304 Not Modified), 1-year immutable asset caching, SPA fallback routing, custom 301/302 redirects/rewrites/headers, and instant zero-rebuild atomic rollbacks.",
+    howTo: [
+      "Open Deployments (/deployments) and trigger a Git-to-Build deploy for a Vite, Next.js, Astro, or static site.",
+      "Inspect the Edge Asset CDN & Atomic Rollbacks panel to expand any manifest and view every file's MIME type, SHA-256 ETag, and immutable vs revalidate Cache-Control policy.",
+      "Add custom 301/302 redirects, path rewrites, or security headers (like X-Frame-Options or CSP) directly at the edge — and click Instant Rollback / Promote on any historical manifest to switch traffic atomically with zero rebuild.",
+    ],
+    proTip:
+      "PopDeploy replaces Vercel's Edge Network with $0-egress R2 asset bundles, immutable fingerprinted caching, and single-click atomic rollbacks — right beside your Postgres 17 database and BaaS SDK.",
+    keywords: ["edge cdn", "static hosting", "spa", "ssr", "vite", "nextjs", "astro", "r2", "etag", "cache-control", "immutable", "redirects", "rewrites", "headers", "atomic rollback", "vercel"],
+  },
 ];
 
 export const FIRST_FIVE_MINUTES: FirstFiveMinutesItem[] = [
+  {
+    id: "edge-asset-cdn-rollback",
+    title: "Inspect Edge Asset CDN Manifests & Redirects",
+    description: "Explore multi-file immutable caching, add an edge redirect or security header, and test instant atomic rollback.",
+    href: "/deployments",
+    actionLabel: "Open Edge Asset CDN",
+    estimatedTime: "1 min",
+  },
   {
     id: "enable-baas-sdk",
     title: "Enable BaaS Auth, Auto-REST & @popdeploy/sdk",
