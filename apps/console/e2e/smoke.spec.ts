@@ -371,6 +371,7 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
       "/audit",
       "/env",
       "/identity",
+      "/migrate",
       "/guide",
       "/welcome",
       "/verify-email",
@@ -410,5 +411,49 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
       await expect(page).toHaveURL(/\/$/, { timeout: 15_000 });
       await expect(page.getByRole("heading", { name: /Overview|Platform Overview/i }).first()).toBeVisible();
     }
+  });
+});
+
+test.describe("PopDeploy Upgrade 7: Deeply Wired Vercel & Supabase Migration Wizard", () => {
+  test("22. /migrate executes .env bulk import with Supabase remap hints, Postgres parity, R2 verify, and cutover check", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/migrate");
+    await expect(page.getByTestId("migrate-wizard-page")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("heading", { name: /Migrate from Vercel & Supabase/i })).toBeVisible();
+    await expect(page.getByTestId("migrate-progress-card")).toBeVisible();
+
+    // Step 1: Load sample Vercel + Supabase .env, preview remap hints, and import into encrypted secrets
+    await page.getByTestId("migrate-load-sample-env").click();
+    await page.getByTestId("migrate-env-preview-btn").click();
+    await expect(page.getByTestId("migrate-env-results")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("migrate-env-results")).toContainText(/Dry-Run Analysis/i);
+    await expect(page.getByTestId("migrate-env-results")).toContainText(/DATABASE_URL/);
+    await expect(page.getByTestId("migrate-env-results")).toContainText(/NEXT_PUBLIC_SUPABASE_URL/);
+
+    await page.getByTestId("migrate-env-import-btn").click();
+    await expect(page.getByTestId("migrate-notice")).toContainText(/Imported/i, { timeout: 15_000 });
+
+    // Step 2: Run Postgres schema & parity verification
+    const dbSelect = page.getByTestId("migrate-db-select");
+    const dbOptions = await dbSelect.locator("option").allTextContents();
+    if (dbOptions.length > 1) {
+      await page.getByTestId("migrate-verify-pg-btn").click();
+      await expect(page.getByTestId("migrate-pg-results")).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId("migrate-pg-cmd")).toContainText(/pg_dump/);
+    }
+
+    // Step 3: Run Storage R2 verification
+    const bktSelect = page.getByTestId("migrate-bucket-select");
+    const bktOptions = await bktSelect.locator("option").allTextContents();
+    if (bktOptions.length > 1) {
+      await page.getByTestId("migrate-verify-storage-btn").click();
+      await expect(page.getByTestId("migrate-storage-results")).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId("migrate-rclone-cmd")).toContainText(/rclone copy/);
+    }
+
+    // Step 4: Run Zero-Downtime Cutover & Health Verification
+    await page.getByTestId("migrate-verify-cutover-btn").click();
+    await expect(page.getByTestId("migrate-cutover-results")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("migrate-cutover-results")).toContainText(/Instant-Rollback Cutover Checklist/i);
   });
 });

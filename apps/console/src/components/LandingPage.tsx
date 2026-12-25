@@ -436,12 +436,21 @@ export function LandingPage() {
               <span className="font-semibold text-white">Zero glue code.</span> Your Edge Workers, Postgres 17 databases,
               R2 buckets, Custom Domains and Security Alerts share one workspace and one audit log.
             </p>
-            <Link
-              href={SIGNUP}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-red-500"
-            >
-              Switch to PopDeploy Free <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href="/migrate"
+                data-testid="landing-migrate-cta"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-200 transition hover:bg-red-500/20 hover:text-white"
+              >
+                Migrating from Vercel + Supabase? Open Wizard <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+              <Link
+                href={SIGNUP}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-red-500"
+              >
+                Switch to PopDeploy Free <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
           </div>
         </section>
 

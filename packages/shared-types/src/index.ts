@@ -1612,3 +1612,221 @@ export interface SendTestAlertResponse {
     webhook: boolean;
   };
 }
+
+// ---------- Upgrade 7: Deeply Wired "Migrate from Vercel & Supabase" Engine & Wizard ----------
+
+export type MigrationSourcePlatform = "vercel_supabase" | "vercel" | "supabase";
+export type MigrationRunStatus = "in_progress" | "completed";
+
+export interface MigrationRun {
+  id: string;
+  org_id: string;
+  project_id: string;
+  source_platform: MigrationSourcePlatform;
+  status: MigrationRunStatus;
+  steps: Record<string, unknown>;
+  target_database_id: string;
+  target_bucket_id: string;
+  target_domain_id: string;
+  imported_env_count: number;
+  verified_table_count: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MigrationSnapshot {
+  git_connection: {
+    connected: boolean;
+    provider?: string;
+    repo_owner?: string;
+    repo_name?: string;
+    default_branch?: string;
+    production_branch?: string;
+    auto_deploy?: boolean;
+  };
+  env_var_count: number;
+  env_vars_by_environment: Record<string, number>;
+  databases: Array<{
+    id: string;
+    name: string;
+    engine: string;
+    version: string;
+    region: string;
+    status: string;
+    masked_uri: string;
+  }>;
+  buckets: Array<{
+    id: string;
+    name: string;
+    jurisdiction: string;
+    public_access: boolean;
+    object_count: number;
+    total_size_bytes: number;
+  }>;
+  latest_deployment: {
+    id: string;
+    status: string;
+    environment: string;
+    preview_url: string;
+    branch?: string;
+    created_at: string;
+  } | null;
+  domains: Array<{
+    id: string;
+    hostname: string;
+    dns_verified: boolean;
+    ssl_status: string;
+    worker_route_status: string;
+    worker_script_name?: string;
+  }>;
+}
+
+export interface MigrationReadiness {
+  git_connected: boolean;
+  env_imported: boolean;
+  step1_ready: boolean;
+  db_verified: boolean;
+  storage_verified: boolean;
+  cutover_verified: boolean;
+  completed_steps: number;
+  total_steps: number;
+  percent: number;
+}
+
+export interface MigrationStateResponse {
+  migration_run: MigrationRun;
+  snapshot: MigrationSnapshot;
+  readiness: MigrationReadiness;
+}
+
+export interface MigrationRemapHint {
+  key: string;
+  category: "supabase_db" | "supabase_auth" | "supabase_storage" | "vercel_runtime";
+  severity: "replace" | "remap" | "info";
+  advice: string;
+  target_hint?: string;
+}
+
+export interface MigrationParsedEnvItem {
+  line_number: number;
+  key: string;
+  masked_value: string;
+  value_length: number;
+  suggested_secret: boolean;
+  remap_hint?: MigrationRemapHint;
+}
+
+export interface MigrationSkippedEnvLine {
+  line_number: number;
+  reason: string;
+  preview: string;
+}
+
+export interface MigrationEnvImportResponse {
+  dry_run: boolean;
+  environment: "production" | "preview" | "development";
+  items: MigrationParsedEnvItem[];
+  skipped: MigrationSkippedEnvLine[];
+  remap_hints: MigrationRemapHint[];
+  duplicates?: string[];
+  imported_count: number;
+  updated_count: number;
+  unchanged_keys: string[];
+  migration_run?: MigrationRun;
+}
+
+export interface MigrationTableStat {
+  name: string;
+  estimated_rows: number;
+}
+
+export interface MigrationDBInspection {
+  mode: "live" | "simulated";
+  reachable: boolean;
+  database_name?: string;
+  server_version?: string;
+  tables: MigrationTableStat[];
+  table_count: number;
+  total_estimated_rows: number;
+  extensions: Array<{ name: string; version: string }>;
+  supabase_schemas?: string[];
+  warnings?: string[];
+  note?: string;
+}
+
+export interface MigrationTableParityDiff {
+  matched_tables: Array<{
+    table: string;
+    source_rows: number;
+    target_rows: number;
+    row_delta: number;
+    parity_ok: boolean;
+  }>;
+  missing_in_target: string[];
+  extra_in_target: string[];
+  parity_percent: number;
+}
+
+export interface MigrationVerifyPostgresResponse {
+  target_database: {
+    id: string;
+    name: string;
+    engine: string;
+    version: string;
+    region: string;
+    status: string;
+    masked_uri: string;
+  };
+  target_inspection: MigrationDBInspection;
+  source_inspection?: MigrationDBInspection | null;
+  parity_diff?: MigrationTableParityDiff | null;
+  commands: Record<string, string>;
+  migration_run: MigrationRun;
+}
+
+export interface MigrationVerifyStorageResponse {
+  bucket: {
+    id: string;
+    name: string;
+    jurisdiction: string;
+    public_access: boolean;
+    object_count: number;
+    total_size_bytes: number;
+  };
+  r2_mode: string;
+  sample_keys: string[];
+  commands: Record<string, string>;
+  migration_run: MigrationRun;
+}
+
+export interface MigrationVerifyCutoverResponse {
+  cutover_ready: boolean;
+  deployment_ready: boolean;
+  domain_ready: boolean;
+  deployment: {
+    id: string;
+    status: string;
+    environment: string;
+    preview_url: string;
+    created_at: string;
+  } | null;
+  domain: {
+    id: string;
+    hostname: string;
+    dns_verified: boolean;
+    ssl_status: string;
+    worker_route_status: string;
+    cname_target: string;
+  } | null;
+  probe: {
+    ran: boolean;
+    url: string;
+    healthy: boolean;
+    status_code: number;
+    latency_ms: number;
+    error?: string;
+  };
+  rollback_checklist: string[];
+  migration_run: MigrationRun;
+}

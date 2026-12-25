@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
+  ArrowRightLeft,
   BookOpen,
   Check,
   Compass,
@@ -47,6 +48,7 @@ const NAV_ITEMS = [
   { href: "/audit", label: "Audit Log", icon: ScrollText },
   { href: "/usage", label: "Usage & Billing", icon: Receipt },
   { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/migrate", label: "Migrate", icon: ArrowRightLeft },
   { href: "/guide", label: "Guide", icon: BookOpen },
 ];
 

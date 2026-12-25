@@ -87,6 +87,9 @@ type MemoryStore struct {
 	// Upgrade 4: security alerts & policies
 	securityAlerts   map[string][]domain.SecurityAlert   // orgID -> alerts
 	securityPolicies map[string]domain.OrgSecurityPolicy // orgID -> policy
+
+	// Upgrade 7: migration wizard runs (runID -> run)
+	migrationRuns map[string]domain.MigrationRun
 }
 
 type memberEntry struct {
@@ -130,6 +133,7 @@ func NewMemoryStore() *MemoryStore {
 		oauthIdentities:      make(map[string]domain.OAuthIdentity),
 		securityAlerts:       make(map[string][]domain.SecurityAlert),
 		securityPolicies:     make(map[string]domain.OrgSecurityPolicy),
+		migrationRuns:        make(map[string]domain.MigrationRun),
 	}
 	s.seedDemoData()
 	return s

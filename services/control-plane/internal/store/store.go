@@ -234,4 +234,8 @@ type Store interface {
 	CreateSecurityAlert(ctx context.Context, alert domain.SecurityAlert) (domain.SecurityAlert, error)
 	ListSecurityAlerts(ctx context.Context, orgID string, limit int) ([]domain.SecurityAlert, error)
 	AcknowledgeSecurityAlert(ctx context.Context, orgID, alertID, actorID string, ackAt time.Time) (domain.SecurityAlert, error)
+
+	// Upgrade 7: Vercel & Supabase Migration Wizard
+	GetLatestMigrationRun(ctx context.Context, orgID, projectID string) (domain.MigrationRun, bool, error)
+	UpsertMigrationRun(ctx context.Context, run domain.MigrationRun) (domain.MigrationRun, error)
 }

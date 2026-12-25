@@ -118,6 +118,15 @@ import type {
   SecurityOverview,
   SecurityAlertsListResponse,
   SendTestAlertResponse,
+  MigrationRun,
+  MigrationStateResponse,
+  MigrationEnvImportResponse,
+  MigrationVerifyPostgresResponse,
+  MigrationVerifyStorageResponse,
+  MigrationVerifyCutoverResponse,
+  MigrationParsedEnvItem,
+  MigrationRemapHint,
+  MigrationSkippedEnvLine,
 } from "@eco/shared-types";
 import { DEMO_USERS, hasMinRole, INITIAL_DEMO_STATE } from "./demo-data";
 
@@ -4023,6 +4032,421 @@ class EcoApiClient {
     );
   }
 
+  // ---------- Upgrade 7: Deeply Wired "Migrate from Vercel & Supabase" Engine ----------
+
+  async getMigrationState(orgId: string, projectId: string): Promise<MigrationStateResponse> {
+    if (this.demoMode) {
+      await sleep(90);
+      const run = demoMigrationRuns.get(projectId) || {
+        id: "mig_demo_" + projectId,
+        org_id: orgId,
+        project_id: projectId,
+        source_platform: "vercel_supabase" as const,
+        status: "in_progress" as const,
+        steps: {},
+        target_database_id: "",
+        target_bucket_id: "",
+        target_domain_id: "",
+        imported_env_count: 0,
+        verified_table_count: 0,
+        created_by: "usr_owner_01",
+        created_at: stamp(),
+        updated_at: stamp(),
+      };
+      const gc = demoGitConns[projectId]?.conn;
+      const envVars = demoEnvVars.filter((v) => v.project_id === projectId);
+      const envByStage: Record<string, number> = { production: 0, preview: 0, development: 0 };
+      for (const v of envVars) envByStage[v.environment] = (envByStage[v.environment] || 0) + 1;
+      const dbs = demoStore.databases.filter((d) => d.project_id === projectId);
+      const buckets = demoStore.buckets.filter((b) => b.project_id === projectId);
+      const deploys = demoStore.deployments.filter((d) => d.project_id === projectId);
+      const domains = demoCustomDomains.filter((d) => d.project_id === projectId);
+      const gitConnected = Boolean(gc && gc.repo_owner && gc.repo_name);
+      const envImported = envVars.length > 0 || Boolean((run.steps as Record<string, { done?: boolean }>).env_imported?.done);
+      const step1Ready = gitConnected && envImported;
+      const dbVerified = Boolean((run.steps as Record<string, { done?: boolean }>).db_verified?.done);
+      const storageVerified = Boolean((run.steps as Record<string, { done?: boolean }>).storage_verified?.done);
+      const cutoverVerified = Boolean((run.steps as Record<string, { done?: boolean }>).cutover_verified?.done);
+      const completed = [step1Ready, dbVerified, storageVerified, cutoverVerified].filter(Boolean).length;
+      return {
+        migration_run: run,
+        snapshot: {
+          git_connection: gitConnected
+            ? {
+                connected: true,
+                provider: gc.provider,
+                repo_owner: gc.repo_owner,
+                repo_name: gc.repo_name,
+                default_branch: gc.default_branch,
+                production_branch: gc.production_branch || gc.default_branch,
+                auto_deploy: Boolean(gc.auto_deploy_enabled ?? gc.auto_deploy),
+              }
+            : { connected: false },
+          env_var_count: envVars.length,
+          env_vars_by_environment: envByStage,
+          databases: dbs.map((d) => ({
+            id: d.id,
+            name: d.name,
+            engine: d.engine,
+            version: d.version,
+            region: d.region,
+            status: d.status,
+            masked_uri: d.masked_uri,
+          })),
+          buckets: buckets.map((b) => ({
+            id: b.id,
+            name: b.name,
+            jurisdiction: b.jurisdiction,
+            public_access: b.public_access,
+            object_count: b.object_count,
+            total_size_bytes: b.total_size_bytes,
+          })),
+          latest_deployment: deploys[0]
+            ? {
+                id: deploys[0].id,
+                status: deploys[0].status,
+                environment: deploys[0].environment,
+                preview_url: deploys[0].preview_url,
+                branch: deploys[0].branch,
+                created_at: deploys[0].created_at,
+              }
+            : null,
+          domains: domains.map((d) => ({
+            id: d.id,
+            hostname: d.hostname,
+            dns_verified: d.dns_verified,
+            ssl_status: d.ssl_status,
+            worker_route_status: d.worker_route_status || "unrouted",
+            worker_script_name: d.worker_script_name,
+          })),
+        },
+        readiness: {
+          git_connected: gitConnected,
+          env_imported: envImported,
+          step1_ready: step1Ready,
+          db_verified: dbVerified,
+          storage_verified: storageVerified,
+          cutover_verified: cutoverVerified,
+          completed_steps: completed,
+          total_steps: 4,
+          percent: Math.round((completed / 4) * 100),
+        },
+      };
+    }
+    return this.request<MigrationStateResponse>(
+      "/api/v1/orgs/" + orgId + "/projects/" + projectId + "/migrations/state"
+    );
+  }
+
+  async importMigrationEnv(
+    orgId: string,
+    projectId: string,
+    input: {
+      raw_env: string;
+      environment?: "production" | "preview" | "development";
+      overwrite?: boolean;
+      dry_run?: boolean;
+    }
+  ): Promise<MigrationEnvImportResponse> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "developer");
+      await sleep(120);
+      const env = input.environment || "production";
+      const parsed = parseDemoDotEnv(input.raw_env);
+      if (input.dry_run) {
+        return {
+          dry_run: true,
+          environment: env,
+          items: parsed.items,
+          skipped: parsed.skipped,
+          remap_hints: parsed.remap_hints,
+          duplicates: parsed.duplicates,
+          imported_count: 0,
+          updated_count: 0,
+          unchanged_keys: [],
+        };
+      }
+      let imported = 0;
+      let updated = 0;
+      for (const it of parsed.items) {
+        const idx = demoEnvVars.findIndex(
+          (v) => v.project_id === projectId && v.environment === env && v.key === it.key
+        );
+        if (idx >= 0) {
+          if (input.overwrite === false) continue;
+          demoEnvVars[idx] = { ...demoEnvVars[idx], updated_at: stamp(), is_secret: it.suggested_secret };
+          updated++;
+          imported++;
+        } else {
+          demoEnvVars.push({
+            id: "env_mig_" + Math.random().toString(16).slice(2, 8),
+            project_id: projectId,
+            key: it.key,
+            value: it.suggested_secret ? "••••••••" : it.masked_value,
+            has_value: true,
+            masked: it.suggested_secret,
+            key_version: "v1",
+            environment: env,
+            is_secret: it.suggested_secret,
+            description: "Imported via Vercel & Supabase Migration Wizard",
+            created_by: "usr_owner_01",
+            updated_by: "usr_owner_01",
+            created_at: stamp(),
+            updated_at: stamp(),
+          });
+          imported++;
+        }
+      }
+      const prev = (await this.getMigrationState(orgId, projectId)).migration_run;
+      const saved: MigrationRun = {
+        ...prev,
+        imported_env_count: prev.imported_env_count + imported,
+        steps: {
+          ...prev.steps,
+          env_imported: { done: imported > 0, environment: env, imported_count: imported, verified_at: stamp() },
+        },
+        updated_at: stamp(),
+      };
+      demoMigrationRuns.set(projectId, saved);
+      return {
+        dry_run: false,
+        environment: env,
+        items: parsed.items,
+        skipped: parsed.skipped,
+        remap_hints: parsed.remap_hints,
+        duplicates: parsed.duplicates,
+        imported_count: imported,
+        updated_count: updated,
+        unchanged_keys: [],
+        migration_run: saved,
+      };
+    }
+    return this.request<MigrationEnvImportResponse>(
+      "/api/v1/orgs/" + orgId + "/projects/" + projectId + "/migrations/env-import",
+      { method: "POST", body: JSON.stringify(input) },
+      0
+    );
+  }
+
+  async verifyMigrationPostgres(
+    orgId: string,
+    projectId: string,
+    input: { target_database_id: string; source_connection_url?: string }
+  ): Promise<MigrationVerifyPostgresResponse> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "developer");
+      await sleep(160);
+      const db = demoStore.databases.find((d) => d.project_id === projectId && d.id === input.target_database_id);
+      if (!db) throw new ApiClientError(404, "database_not_found", "Target database not found");
+      const targetTables = [
+        { name: "users", estimated_rows: 420 },
+        { name: "orders", estimated_rows: 1850 },
+        { name: "products", estimated_rows: 94 },
+      ];
+      const hasSource = Boolean(input.source_connection_url && input.source_connection_url.trim());
+      const prev = (await this.getMigrationState(orgId, projectId)).migration_run;
+      const saved: MigrationRun = {
+        ...prev,
+        target_database_id: db.id,
+        verified_table_count: targetTables.length,
+        steps: {
+          ...prev.steps,
+          db_verified: { done: true, target_database_id: db.id, table_count: targetTables.length, verified_at: stamp() },
+        },
+        updated_at: stamp(),
+      };
+      demoMigrationRuns.set(projectId, saved);
+      const cmdUri = db.masked_uri.replace("••••••••", "<POPDEPLOY_DB_PASSWORD>");
+      return {
+        target_database: {
+          id: db.id,
+          name: db.name,
+          engine: db.engine,
+          version: db.version,
+          region: db.region,
+          status: db.status,
+          masked_uri: db.masked_uri,
+        },
+        target_inspection: {
+          mode: "simulated",
+          reachable: true,
+          database_name: db.name,
+          server_version: "17.12",
+          tables: targetTables,
+          table_count: targetTables.length,
+          total_estimated_rows: 2364,
+          extensions: [
+            { name: "pgcrypto", version: "1.3" },
+            { name: "uuid-ossp", version: "1.1" },
+          ],
+          note: "Demo sandbox inspection; live mode connects read-only with a 5s timeout.",
+        },
+        source_inspection: hasSource
+          ? {
+              mode: "simulated",
+              reachable: true,
+              database_name: "postgres",
+              server_version: "15.8",
+              tables: [...targetTables, { name: "legacy_sessions", estimated_rows: 12 }],
+              table_count: 4,
+              total_estimated_rows: 2376,
+              extensions: [{ name: "pgcrypto", version: "1.3" }],
+              supabase_schemas: ["auth", "storage", "realtime"],
+              warnings: [
+                "Detected Supabase internal schemas (auth, storage, realtime). Use --schema=public --no-owner --no-acl with pg_dump so internal Supabase roles/triggers are not copied into PopDeploy Postgres.",
+              ],
+            }
+          : null,
+        parity_diff: hasSource
+          ? {
+              matched_tables: targetTables.map((t) => ({
+                table: t.name,
+                source_rows: t.estimated_rows,
+                target_rows: t.estimated_rows,
+                row_delta: 0,
+                parity_ok: true,
+              })),
+              missing_in_target: ["legacy_sessions"],
+              extra_in_target: [],
+              parity_percent: 75,
+            }
+          : null,
+        commands: {
+          export_and_import: `pg_dump "$SUPABASE_DIRECT_URL" --schema=public --no-owner --no-acl --clean --if-exists | psql "${cmdUri}"`,
+          export_to_file: `pg_dump "$SUPABASE_DIRECT_URL" --schema=public --no-owner --no-acl -F c -f supabase-public.dump`,
+          restore_file: `pg_restore --no-owner --no-acl --clean --if-exists -d "${cmdUri}" supabase-public.dump`,
+        },
+        migration_run: saved,
+      };
+    }
+    return this.request<MigrationVerifyPostgresResponse>(
+      "/api/v1/orgs/" + orgId + "/projects/" + projectId + "/migrations/verify-postgres",
+      { method: "POST", body: JSON.stringify(input) },
+      0
+    );
+  }
+
+  async verifyMigrationStorage(
+    orgId: string,
+    projectId: string,
+    input: { target_bucket_id: string; source_bucket_name?: string }
+  ): Promise<MigrationVerifyStorageResponse> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "developer");
+      await sleep(140);
+      const b = demoStore.buckets.find((x) => x.project_id === projectId && x.id === input.target_bucket_id);
+      if (!b) throw new ApiClientError(404, "bucket_not_found", "Target R2 bucket not found");
+      const src = input.source_bucket_name?.trim() || "avatars";
+      const prev = (await this.getMigrationState(orgId, projectId)).migration_run;
+      const saved: MigrationRun = {
+        ...prev,
+        target_bucket_id: b.id,
+        steps: {
+          ...prev.steps,
+          storage_verified: { done: true, target_bucket_id: b.id, object_count: b.object_count, verified_at: stamp() },
+        },
+        updated_at: stamp(),
+      };
+      demoMigrationRuns.set(projectId, saved);
+      return {
+        bucket: {
+          id: b.id,
+          name: b.name,
+          jurisdiction: b.jurisdiction,
+          public_access: b.public_access,
+          object_count: b.object_count,
+          total_size_bytes: b.total_size_bytes,
+        },
+        r2_mode: "stub",
+        sample_keys: ["uploads/logo.png", "receipts/2026-01.pdf"],
+        commands: {
+          rclone_copy: `rclone copy supabase-s3:${src} popdeploy-r2:${b.name} --progress --transfers=16 --checkers=32`,
+          aws_s3_sync: `aws s3 sync s3://${src} ./supabase-mirror --endpoint-url https://<SUPABASE_PROJECT_REF>.supabase.co/storage/v1/s3 && aws s3 sync ./supabase-mirror s3://${b.name} --endpoint-url https://<CLOUDFLARE_ACCOUNT_ID>.r2.cloudflarestorage.com`,
+        },
+        migration_run: saved,
+      };
+    }
+    return this.request<MigrationVerifyStorageResponse>(
+      "/api/v1/orgs/" + orgId + "/projects/" + projectId + "/migrations/verify-storage",
+      { method: "POST", body: JSON.stringify(input) },
+      0
+    );
+  }
+
+  async verifyMigrationCutover(
+    orgId: string,
+    projectId: string,
+    input: { target_domain_id?: string; run_probe?: boolean }
+  ): Promise<MigrationVerifyCutoverResponse> {
+    if (this.demoMode) {
+      assertDemoRole(this.activeRole, "developer");
+      await sleep(160);
+      const deploys = demoStore.deployments.filter((d) => d.project_id === projectId);
+      const latest = deploys[0] || null;
+      const dom = input.target_domain_id
+        ? demoCustomDomains.find((d) => d.project_id === projectId && d.id === input.target_domain_id) || null
+        : null;
+      const deploymentReady = Boolean(latest && ["ready", "succeeded", "live", "active"].includes(latest.status.toLowerCase()));
+      const domainReady = Boolean(dom && dom.dns_verified && dom.worker_route_status === "active");
+      const cutoverReady = deploymentReady && (!dom || domainReady);
+      const prev = (await this.getMigrationState(orgId, projectId)).migration_run;
+      const saved: MigrationRun = {
+        ...prev,
+        target_domain_id: dom?.id || prev.target_domain_id,
+        status: cutoverReady ? "completed" : prev.status,
+        steps: {
+          ...prev.steps,
+          cutover_verified: { done: cutoverReady, deployment_ready: deploymentReady, domain_ready: domainReady, verified_at: stamp() },
+        },
+        updated_at: stamp(),
+      };
+      demoMigrationRuns.set(projectId, saved);
+      return {
+        cutover_ready: cutoverReady,
+        deployment_ready: deploymentReady,
+        domain_ready: domainReady,
+        deployment: latest
+          ? {
+              id: latest.id,
+              status: latest.status,
+              environment: latest.environment,
+              preview_url: latest.preview_url,
+              created_at: latest.created_at,
+            }
+          : null,
+        domain: dom
+          ? {
+              id: dom.id,
+              hostname: dom.hostname,
+              dns_verified: dom.dns_verified,
+              ssl_status: dom.ssl_status,
+              worker_route_status: dom.worker_route_status || "unrouted",
+              cname_target: dom.cname_target,
+            }
+          : null,
+        probe: {
+          ran: input.run_probe !== false && Boolean(latest?.preview_url),
+          url: latest?.preview_url || "",
+          healthy: deploymentReady,
+          status_code: deploymentReady ? 200 : 0,
+          latency_ms: deploymentReady ? 42 : 0,
+        },
+        rollback_checklist: [
+          "Keep your Vercel project and Supabase database running in read-only standby for 24-48 hours after DNS cutover.",
+          "Lower your custom domain DNS TTL to 60 seconds before flipping the CNAME record to PopDeploy.",
+          "If any issue appears, restore the previous Vercel CNAME target — DNS rollback takes under 60 seconds.",
+          "Once traffic is steady on PopDeploy, revoke old Supabase service keys and pause the old Vercel deployment.",
+        ],
+        migration_run: saved,
+      };
+    }
+    return this.request<MigrationVerifyCutoverResponse>(
+      "/api/v1/orgs/" + orgId + "/projects/" + projectId + "/migrations/verify-cutover",
+      { method: "POST", body: JSON.stringify(input) },
+      0
+    );
+  }
+
 }
 
 
@@ -4077,3 +4501,70 @@ const demoWorkerLogs: WorkerRuntimeLog[] = [];
 // Upgrade 4 demo-mode security state
 const demoSecurityPolicies = new Map<string, OrgSecurityPolicy>();
 const demoSecurityAlerts = new Map<string, SecurityAlert[]>();
+
+// Upgrade 7 demo-mode migration runs + .env parser
+const demoMigrationRuns = new Map<string, MigrationRun>();
+
+function parseDemoDotEnv(raw: string): {
+  items: MigrationParsedEnvItem[];
+  skipped: MigrationSkippedEnvLine[];
+  remap_hints: MigrationRemapHint[];
+  duplicates: string[];
+} {
+  const items: MigrationParsedEnvItem[] = [];
+  const skipped: MigrationSkippedEnvLine[] = [];
+  const seen = new Map<string, number>();
+  const duplicates: string[] = [];
+  const keyRe = /^[A-Za-z_][A-Za-z0-9_]*$/;
+  const lines = raw.replace(/\r\n/g, "\n").split("\n");
+  lines.forEach((line, idx) => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) return;
+    const clean = trimmed.startsWith("export ") ? trimmed.slice(7).trim() : trimmed;
+    const eq = clean.indexOf("=");
+    if (eq <= 0) {
+      skipped.push({ line_number: idx + 1, reason: "missing '=' assignment", preview: clean.slice(0, 32) });
+      return;
+    }
+    const key = clean.slice(0, eq).trim();
+    if (!keyRe.test(key)) {
+      skipped.push({ line_number: idx + 1, reason: "invalid key name", preview: key.slice(0, 32) });
+      return;
+    }
+    let val = clean.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    } else {
+      const hashIdx = val.search(/\s#/);
+      if (hashIdx > 0) val = val.slice(0, hashIdx).trim();
+    }
+    const u = key.toUpperCase();
+    let hint: MigrationRemapHint | undefined;
+    if (["DATABASE_URL", "DIRECT_URL", "POSTGRES_URL", "POSTGRES_PRISMA_URL", "POSTGRES_URL_NON_POOLING", "SUPABASE_DB_URL"].includes(u)) {
+      hint = { key, category: "supabase_db", severity: "replace", advice: "Replace with your PopDeploy Postgres 17 connection URI after Step 2.", target_hint: "PopDeploy Databases" };
+    } else if (u.includes("SUPABASE")) {
+      hint = { key, category: "supabase_auth", severity: "remap", advice: "Remap Supabase URL/keys to PopDeploy API, Identity PATs, or R2 Storage.", target_hint: "Identity & Storage" };
+    } else if (u.startsWith("VERCEL_")) {
+      hint = { key, category: "vercel_runtime", severity: u === "VERCEL_URL" ? "remap" : "info", advice: "Vercel runtime variable — replace VERCEL_URL with your PopDeploy preview or custom domain.", target_hint: "Domains" };
+    }
+    const masked = val.length <= 4 ? "••••••••" : val.slice(0, 2) + "••••••" + val.slice(-2);
+    const item: MigrationParsedEnvItem = {
+      line_number: idx + 1,
+      key,
+      masked_value: masked,
+      value_length: val.length,
+      suggested_secret: !u.startsWith("NEXT_PUBLIC_") || u.includes("KEY"),
+      remap_hint: hint,
+    };
+    const prevIdx = seen.get(key);
+    if (prevIdx !== undefined) {
+      items[prevIdx] = item;
+      if (!duplicates.includes(key)) duplicates.push(key);
+    } else {
+      seen.set(key, items.length);
+      items.push(item);
+    }
+  });
+  const remap_hints = items.map((i) => i.remap_hint).filter((h): h is MigrationRemapHint => Boolean(h));
+  return { items, skipped, remap_hints, duplicates };
+}

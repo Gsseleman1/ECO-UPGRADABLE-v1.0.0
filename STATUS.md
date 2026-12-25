@@ -241,3 +241,19 @@
   - Black/Red/White **Continue with GitHub** and **Continue with Google** buttons with inline brand SVGs on `/login` (Sign In & Create Account tabs), plus clean `?oauth_error=...` handling.
   - Dedicated `/auth/callback` page (rendered without sidebar chrome) exchanges the single-use code, adopts the session, auto-launches the Guided Tour for new OAuth users (`is_new=true`), and navigates to `/`.
 - **Verification:** `gofmt -l .` clean, `go vet ./...`, 16/16 Go packages pass (`-race` + Postgres 17 integration), Next.js 15 builds 21/21 pages, and **21/21** Playwright E2E tests pass in both **demo mode** and **live mode** (including the 18-route zero-error audit).
+
+---
+
+## Upgrade 7 — Deeply Wired "Migrate from Vercel & Supabase" Engine & Wizard (December 25, 2026)
+
+Built a real, end-to-end migration engine and 4-step Console Wizard wired directly into PopDeploy's live subsystems (Git Auto-Deploy, Encrypted Env/Secrets, Postgres 17 + Quotas, R2 Storage + Quotas, Deployments, Observability probes, Custom Domains, and Audit Logs):
+
+- **Database Migration (`migrations/027_migration_wizard.sql`):** Idempotent `migration_runs` table with `steps_json` JSONB, target resource IDs, imported secret counts, verified table counts, and `(org_id, project_id, updated_at DESC)` index; implemented `GetLatestMigrationRun` & `UpsertMigrationRun` across `MemoryStore` and `PostgresStore`.
+- **Control Plane Migration Engine (`services/control-plane/internal/migrations/`):**
+  - `GET /api/v1/orgs/{orgId}/projects/{projectId}/migrations/state` — returns persisted `migration_run` plus a live real-time snapshot across Git Auto-Deploy, Env Vars, Postgres Databases, R2 Buckets, latest Deployment, and Custom Domains, with auto-computed 4-stage readiness percentage.
+  - `POST .../migrations/env-import` — full `.env` / `vercel env pull` parser (comments, `export`, single/double quotes, escapes, inline comments, key validation) with a **Vercel & Supabase Key Analyzer** flagging `SUPABASE_*`, `DATABASE_URL`, and `VERCEL_*` keys for remapping, masking all values in API responses, and upserting directly into PopDeploy's AES-256-GCM encrypted env store with audit logging (`migration.env_imported`).
+  - `POST .../migrations/verify-postgres` — strict 5-second timeout, read-only (`pgx.ReadOnly`) Postgres schema/table/row/extension inspector that never logs, stores, or echoes credentials; detects Supabase internal schemas (`auth`, `storage`, `realtime`), computes a side-by-side **Table Parity Diff**, and generates tailored `pg_dump --schema=public --no-owner --no-acl | psql` commands (`migration.postgres_verified`).
+  - `POST .../migrations/verify-storage` — inspects live PopDeploy R2 bucket object counts & byte totals and generates tailored `rclone copy` & `aws s3 sync` mirror commands (`migration.storage_verified`).
+  - `POST .../migrations/verify-cutover` — checks latest deployment & custom domain Worker routing, runs a safe live HTTP health probe against the preview URL, marks migration `completed` when ready, and returns an instant-rollback DNS cutover checklist (`migration.cutover_verified`).
+- **Console UI (`apps/console/src/app/migrate/page.tsx` + Sidebar + Landing Page + Overview + Guide):** Full Black/Red/White 4-step wizard with live readiness bar, inline GitHub connect, `.env` bulk importer & file upload, inline Postgres DB & R2 bucket quick-provisioning (respecting plan quotas), live parity diff table, one-click-copy CLI commands, and cutover verification.
+- **Full System Verification:** `gofmt` clean, `go vet ./...` clean, all Go packages pass `go test -race ./...` + `ECO_INTEGRATION=1` against Postgres 17.12, Next.js 15 builds 22/22 pages cleanly, and all 22/22 Playwright E2E tests pass in both **demo mode** and **live mode** (including `/migrate` in the full-platform zero-error audit).

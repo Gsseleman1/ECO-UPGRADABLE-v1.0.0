@@ -21,6 +21,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/jobs"
 	"github.com/eco-upgradable/control-plane/internal/metering"
 	"github.com/eco-upgradable/control-plane/internal/middleware"
+	"github.com/eco-upgradable/control-plane/internal/migrations"
 	"github.com/eco-upgradable/control-plane/internal/observability"
 	"github.com/eco-upgradable/control-plane/internal/orgs"
 	"github.com/eco-upgradable/control-plane/internal/payments"
@@ -456,6 +457,21 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("GET /api/v1/orgs/{orgId}/security/alerts", guard.RequireOrgRole(domain.RoleViewer, secH.ListAlerts))
 	mux.HandleFunc("POST /api/v1/orgs/{orgId}/security/alerts/{alertId}/ack", guard.RequireOrgRole(domain.RoleAdmin, secH.AcknowledgeAlert))
 	mux.HandleFunc("POST /api/v1/orgs/{orgId}/security/alerts/test", guard.RequireOrgRole(domain.RoleAdmin, secH.SendTestAlert))
+
+	// Upgrade 7: Deeply Wired "Migrate from Vercel & Supabase" Engine
+	migH := &migrations.Handler{
+		Store:            st,
+		Cipher:           ring,
+		R2:               r2,
+		Logger:           logger,
+		WorkersSubdomain: cfg.CloudflareWorkersSubdomain,
+		R2AccountID:      cfg.R2AccountID,
+	}
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/migrations/state", guard.RequireProjectRole(domain.RoleViewer, migH.GetState))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/projects/{projectId}/migrations/env-import", guard.RequireProjectRole(domain.RoleDeveloper, migH.ImportEnv))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/projects/{projectId}/migrations/verify-postgres", guard.RequireProjectRole(domain.RoleDeveloper, migH.VerifyPostgres))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/projects/{projectId}/migrations/verify-storage", guard.RequireProjectRole(domain.RoleDeveloper, migH.VerifyStorage))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/projects/{projectId}/migrations/verify-cutover", guard.RequireProjectRole(domain.RoleDeveloper, migH.VerifyCutover))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)

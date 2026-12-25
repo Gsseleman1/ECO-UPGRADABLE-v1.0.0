@@ -234,6 +234,13 @@ function OverviewPage() {
           >
             <Sparkles className="h-4 w-4 text-red-400" /> Start Guided Tour
           </button>
+          <Link
+            href="/migrate"
+            data-testid="overview-migrate-link"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 text-sm font-medium text-zinc-200 transition hover:border-red-500/40 hover:text-white"
+          >
+            Migrate Vercel + Supabase
+          </Link>
           <button
             type="button"
             onClick={openQuickstart}

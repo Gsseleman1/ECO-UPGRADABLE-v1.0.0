@@ -830,3 +830,21 @@ type ObservabilityRetentionPolicy struct {
 	LastPrunedAt         *time.Time `json:"last_pruned_at,omitempty"`
 	UpdatedAt            time.Time  `json:"updated_at"`
 }
+
+// Upgrade 7: Persisted Vercel & Supabase Migration Wizard run state.
+type MigrationRun struct {
+	ID                 string         `json:"id"`
+	OrgID              string         `json:"org_id"`
+	ProjectID          string         `json:"project_id"`
+	SourcePlatform     string         `json:"source_platform"` // vercel_supabase | vercel | supabase
+	Status             string         `json:"status"`          // in_progress | completed
+	Steps              map[string]any `json:"steps"`
+	TargetDatabaseID   string         `json:"target_database_id"`
+	TargetBucketID     string         `json:"target_bucket_id"`
+	TargetDomainID     string         `json:"target_domain_id"`
+	ImportedEnvCount   int            `json:"imported_env_count"`
+	VerifiedTableCount int            `json:"verified_table_count"`
+	CreatedBy          string         `json:"created_by"`
+	CreatedAt          time.Time      `json:"created_at"`
+	UpdatedAt          time.Time      `json:"updated_at"`
+}
