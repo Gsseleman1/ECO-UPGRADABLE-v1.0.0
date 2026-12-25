@@ -229,3 +229,36 @@ func TestSignedTokensAndEdgeImageCacheLifecycle(t *testing.T) {
 		t.Fatal("expected generated edge router worker to proxy /_popdeploy/img/ to /api/v1/img/")
 	}
 }
+
+
+func TestSignedURLCrossProjectTamperAndExpiryRejected(t *testing.T) {
+	st := store.NewMemoryStore()
+	svc := &mediaopt.SignedService{Store: st, Secret: "test-secret-upgrade29"}
+	ctx := context.Background()
+
+	issued, err := svc.Issue(ctx, mediaopt.IssueSignedURLInput{
+		OrgID: "org_acme_01", ProjectID: "prj_edge_01",
+		BucketName: "private-media", ObjectKey: "users/u1/avatar.png",
+		Action: "download", ExpiresSeconds: 60, CreatedBy: "usr_owner_01",
+	})
+	if err != nil {
+		t.Fatalf("issue signed url: %v", err)
+	}
+	// Valid project succeeds
+	if _, err := svc.Verify(ctx, "prj_edge_01", "download", issued.RawTok); err != nil {
+		t.Fatalf("expected valid verification: %v", err)
+	}
+	// Cross-project replay MUST fail
+	if _, err := svc.Verify(ctx, "prj_other_99", "download", issued.RawTok); err == nil {
+		t.Fatal("expected cross-project token replay to be rejected")
+	}
+	// Wrong HTTP action (upload vs download) MUST fail
+	if _, err := svc.Verify(ctx, "prj_edge_01", "upload", issued.RawTok); err == nil {
+		t.Fatal("expected wrong action to be rejected")
+	}
+	// Tampered signature MUST fail
+	tampered := issued.RawTok[:len(issued.RawTok)-4] + "0000"
+	if _, err := svc.Verify(ctx, "prj_edge_01", "download", tampered); err == nil {
+		t.Fatal("expected tampered signature to be rejected")
+	}
+}

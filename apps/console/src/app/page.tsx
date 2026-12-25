@@ -281,6 +281,30 @@ function OverviewPage() {
         </span>
       </Link>
 
+      {/* Upgrade 29: Immutable Full-Stack Release Manifests & 2x2 Isolation Gate quick-access strip */}
+      <Link
+        href="/deployments"
+        data-testid="overview-releases-strip"
+        className="group relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-xl border border-white/10 bg-[#0b0b0e] px-4 py-3 transition hover:border-red-500/45"
+      >
+        <div className="flex items-center gap-3">
+          <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-500/40 bg-red-600/15 text-xs font-bold text-red-400">
+            REL
+          </span>
+          <div>
+            <div className="text-sm font-semibold text-white">
+              Immutable Full-Stack Release Manifests &amp; 2×2 Isolation Gate
+            </div>
+            <div className="text-xs text-zinc-400">
+              SHA-256 artifact + env + flag snapshots, preflight gate, canary 5%/25%/100%, timed rollback, and transaction-scoped <code className="text-zinc-200">SET LOCAL</code> RLS.
+            </div>
+          </div>
+        </div>
+        <span className="text-xs font-medium text-red-400 group-hover:translate-x-0.5 transition">
+          Open Releases &rarr;
+        </span>
+      </Link>
+
       {/* Upgrade 26: Per-Project Edge WAF, Sliding-Window Rate Limiting & Geo/Bot Shield quick-access strip */}
       <Link
         href="/waf"

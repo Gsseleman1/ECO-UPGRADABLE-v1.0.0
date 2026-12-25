@@ -156,6 +156,11 @@ type MemoryStore struct {
 	wafPolicies map[string]domain.WafPolicy
 	wafRules    map[string]domain.WafRule
 	wafEvents   []domain.WafEvent
+
+	// Upgrade 29: Immutable Full-Stack Release Manifests, Idempotent Provisioning & Token Revocation
+	releaseManifests     map[string]domain.ReleaseManifest
+	idempotentOps        map[string]domain.IdempotentOperation
+	projectRevokedTokens map[string]domain.ProjectRevokedToken
 }
 
 type memberEntry struct {
@@ -230,6 +235,9 @@ func NewMemoryStore() *MemoryStore {
 		storageSignedTokens:   make(map[string]domain.StorageSignedToken),
 		wafPolicies:           make(map[string]domain.WafPolicy),
 		wafRules:              make(map[string]domain.WafRule),
+		releaseManifests:      make(map[string]domain.ReleaseManifest),
+		idempotentOps:         make(map[string]domain.IdempotentOperation),
+		projectRevokedTokens:  make(map[string]domain.ProjectRevokedToken),
 	}
 	s.seedDemoData()
 	return s

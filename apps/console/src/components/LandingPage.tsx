@@ -132,6 +132,12 @@ const COMPARE_ROWS: CompareRow[] = [
     supabase: "Manual pg_cron + pg_net",
   },
   {
+    capability: "Immutable Full-Stack Release Manifests, Preflight Gate & 2×2 Isolation Proof",
+    popdeploy: "Built-in (SHA-256 + Canary + SET LOCAL RLS)",
+    vercel: "Frontend-only releases",
+    supabase: "Separate DB migrations",
+  },
+  {
     capability: "Durable Background Queues (DLQ Replay) & Transactional Email Studio",
     popdeploy: "Built-in (HMAC Queues + {{var}} Templates)",
     vercel: "External QStash + Resend",

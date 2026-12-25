@@ -42,6 +42,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/store"
 	"github.com/eco-upgradable/control-plane/internal/templates"
 	"github.com/eco-upgradable/control-plane/internal/upgrades"
+	"github.com/eco-upgradable/control-plane/internal/releases"
 	"github.com/eco-upgradable/control-plane/internal/waf"
 	"github.com/eco-upgradable/control-plane/internal/webhooks"
 	"github.com/eco-upgradable/control-plane/internal/workers"
@@ -629,11 +630,13 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("POST /api/v1/baas/{projectId}/auth/signup", baasH.EndUserSignUp)
 	mux.HandleFunc("POST /api/v1/baas/{projectId}/auth/login", baasH.EndUserLogin)
 	mux.HandleFunc("GET /api/v1/baas/{projectId}/auth/user", baasH.EndUserGetMe)
+	mux.HandleFunc("POST /api/v1/baas/{projectId}/auth/logout", baasH.EndUserLogout)
 	mux.HandleFunc("GET /api/v1/baas/{projectId}/rest/{table}", baasH.HandleREST)
 	mux.HandleFunc("POST /api/v1/baas/{projectId}/rest/{table}", baasH.HandleREST)
 	mux.HandleFunc("PATCH /api/v1/baas/{projectId}/rest/{table}", baasH.HandleREST)
 	mux.HandleFunc("DELETE /api/v1/baas/{projectId}/rest/{table}", baasH.HandleREST)
 	mux.HandleFunc("GET /api/v1/baas/{projectId}/realtime/stream", baasH.RealtimeStream)
+	mux.HandleFunc("GET /api/v1/baas/{projectId}/realtime", baasH.RealtimeStream)
 
 	// Upgrade 18: Full Multi-File Static / SPA / SSR Edge Asset CDN, Atomic Rollbacks & Routing Rules
 	sitesH := &sites.Handler{
@@ -806,6 +809,19 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("POST /api/v1/waf/{projectId}/evaluate", wafH.PublicEvaluate)
 	mux.HandleFunc("OPTIONS /api/v1/waf/{projectId}/manifest.json", wafH.PublicPreflight)
 	mux.HandleFunc("GET /api/v1/waf/{projectId}/manifest.json", wafH.PublicManifestJSON)
+
+	// Upgrade 29: Immutable Full-Stack Release Manifests & Idempotent Provisioning Operations
+	releasesH := &releases.Handler{
+		Store:   st,
+		Service: &releases.Service{Store: st},
+	}
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/releases", guard.RequireProjectRole(domain.RoleViewer, releasesH.ListReleases))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/releases", guard.RequireProjectRole(domain.RoleDeveloper, releasesH.CreateRelease))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/releases/{releaseId}/preflight", guard.RequireProjectRole(domain.RoleDeveloper, releasesH.RunPreflight))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/releases/{releaseId}/promote", guard.RequireProjectRole(domain.RoleDeveloper, releasesH.PromoteRelease))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/releases/{releaseId}/rollback", guard.RequireProjectRole(domain.RoleDeveloper, releasesH.RollbackRelease))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/operations", guard.RequireProjectRole(domain.RoleViewer, releasesH.ListOperations))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/operations", guard.RequireProjectRole(domain.RoleDeveloper, releasesH.CreateOrResumeOperation))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)

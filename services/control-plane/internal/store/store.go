@@ -399,4 +399,21 @@ type Store interface {
 	RecordWafEvent(ctx context.Context, ev domain.WafEvent) (domain.WafEvent, error)
 	ListWafEvents(ctx context.Context, projectID, action string, limit int) ([]domain.WafEvent, error)
 	GetImageTransformSummary(ctx context.Context, projectID string) (domain.ImageTransformSummary, error)
+
+	// Upgrade 29: Immutable Full-Stack Release Manifests, Idempotent Provisioning & Token Revocation
+	ListReleaseManifests(ctx context.Context, projectID, environment string, limit int) ([]domain.ReleaseManifest, error)
+	GetReleaseManifest(ctx context.Context, projectID, releaseID string) (domain.ReleaseManifest, error)
+	GetLiveReleaseManifest(ctx context.Context, projectID, environment string) (domain.ReleaseManifest, error)
+	NextReleaseVersion(ctx context.Context, projectID, environment string) (int, error)
+	CreateReleaseManifest(ctx context.Context, m domain.ReleaseManifest) (domain.ReleaseManifest, error)
+	UpdateReleaseManifest(ctx context.Context, m domain.ReleaseManifest) (domain.ReleaseManifest, error)
+	ListIdempotentOperations(ctx context.Context, projectID string, limit int) ([]domain.IdempotentOperation, error)
+	GetIdempotentOperation(ctx context.Context, projectID, opID string) (domain.IdempotentOperation, error)
+	GetIdempotentOperationByKey(ctx context.Context, orgID, idempotencyKey string) (domain.IdempotentOperation, error)
+	AcquireIdempotentOperation(ctx context.Context, op domain.IdempotentOperation, leaseTTL time.Duration) (domain.OperationAcquireResult, error)
+	SaveOperationCheckpoint(ctx context.Context, opID, leaseOwner, providerRef string, checkpoint map[string]any, leaseTTL time.Duration) (domain.IdempotentOperation, error)
+	CompleteIdempotentOperation(ctx context.Context, opID, leaseOwner, providerRef string, checkpoint map[string]any) (domain.IdempotentOperation, error)
+	FailIdempotentOperation(ctx context.Context, opID, leaseOwner, lastErr string, requiresAttention bool) (domain.IdempotentOperation, error)
+	RevokeProjectToken(ctx context.Context, tok domain.ProjectRevokedToken) error
+	IsProjectTokenRevoked(ctx context.Context, projectID, jti string) (bool, error)
 }

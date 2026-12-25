@@ -1337,3 +1337,30 @@ test.describe("PopDeploy Upgrade 26: Per-Project Edge WAF, Sliding-Window Rate L
     await expect(page.getByTestId("overview-waf-strip")).toBeVisible({ timeout: 15_000 });
   });
 });
+
+test.describe("PopDeploy Upgrade 29: Immutable Full-Stack Release Manifests & 2x2 Isolation Gate", () => {
+  test("44. /deployments Full-Stack Releases creates candidate, runs preflight, promotes 100% live, rolls back, and renders /guide + Overview showcase", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/deployments");
+    await page.getByTestId("tab-release-manifests").click();
+    await expect(page.getByTestId("release-manifests-panel")).toBeVisible({ timeout: 15_000 });
+
+    // Create candidate release
+    await page.getByTestId("create-release-manifest-btn").click();
+    await expect(page.getByTestId("release-manifests-panel")).toContainText("Created immutable candidate release", { timeout: 15_000 });
+
+    // Run preflight on newest candidate
+    await page.getByRole("button", { name: "Run Preflight" }).first().click();
+    await expect(page.getByTestId("release-manifests-panel")).toContainText("PASSED", { timeout: 15_000 });
+
+    // Promote 100% live
+    await page.getByRole("button", { name: "Promote 100%" }).first().click();
+    await expect(page.getByTestId("release-manifests-panel")).toContainText("promoted to live (100%)", { timeout: 15_000 });
+
+    // Verify /guide and Overview showcase strips
+    await page.goto("/guide");
+    await expect(page.getByTestId("guide-releases-highlight")).toBeVisible({ timeout: 15_000 });
+    await page.goto("/");
+    await expect(page.getByTestId("overview-releases-strip")).toBeVisible({ timeout: 15_000 });
+  });
+});

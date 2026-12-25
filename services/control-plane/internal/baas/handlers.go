@@ -32,7 +32,10 @@ var (
 
 const baasJWTAudience = "popdeploy-baas"
 
+var errTokenRevoked = errors.New("token has been revoked")
+
 type EndUserClaims struct {
+	JTI       string `json:"jti,omitempty"`
 	Sub       string `json:"sub"`
 	Email     string `json:"email"`
 	Name      string `json:"name"`
@@ -76,7 +79,10 @@ func (h *Handler) signEndUserJWT(u domain.ProjectEndUser) (string, error) {
 		secret = "popdeploy-baas-dev-secret"
 	}
 	now := time.Now().UTC()
+	jtiBytes := make([]byte, 12)
+	_, _ = rand.Read(jtiBytes)
 	claims := EndUserClaims{
+		JTI:       "jwt_" + hex.EncodeToString(jtiBytes),
 		Sub:       u.ID,
 		Email:     u.Email,
 		Name:      u.Name,
@@ -98,7 +104,7 @@ func (h *Handler) signEndUserJWT(u domain.ProjectEndUser) (string, error) {
 	return input + "." + sig, nil
 }
 
-func (h *Handler) verifyEndUserJWT(token, expectedProjectID string) (EndUserClaims, error) {
+func (h *Handler) verifyEndUserJWT(ctx context.Context, token, expectedProjectID string) (EndUserClaims, error) {
 	parts := strings.Split(strings.TrimSpace(token), ".")
 	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
 		return EndUserClaims{}, errors.New("malformed token")
@@ -138,6 +144,11 @@ func (h *Handler) verifyEndUserJWT(token, expectedProjectID string) (EndUserClai
 	if time.Now().UTC().Unix() > c.Exp {
 		return EndUserClaims{}, errors.New("token expired")
 	}
+	if c.JTI != "" && h.Store != nil {
+		if revoked, err := h.Store.IsProjectTokenRevoked(ctx, expectedProjectID, c.JTI); err == nil && revoked {
+			return EndUserClaims{}, errTokenRevoked
+		}
+	}
 	return c, nil
 }
 
@@ -167,20 +178,29 @@ func (h *Handler) authenticateAPIKey(r *http.Request, projectID string) (domain.
 	return key, nil
 }
 
-func (h *Handler) optionalEndUser(r *http.Request, projectID string) (EndUserClaims, bool) {
+func extractEndUserBearer(r *http.Request) string {
 	authz := strings.TrimSpace(r.Header.Get("Authorization"))
-	if !strings.HasPrefix(strings.ToLower(authz), "bearer ") {
-		return EndUserClaims{}, false
+	if strings.HasPrefix(strings.ToLower(authz), "bearer ") {
+		return strings.TrimSpace(authz[7:])
 	}
-	tok := strings.TrimSpace(authz[7:])
+	return strings.TrimSpace(r.URL.Query().Get("token"))
+}
+
+func (h *Handler) optionalEndUserWithErr(r *http.Request, projectID string) (EndUserClaims, bool, error) {
+	tok := extractEndUserBearer(r)
 	if tok == "" {
-		return EndUserClaims{}, false
+		return EndUserClaims{}, false, nil
 	}
-	claims, err := h.verifyEndUserJWT(tok, projectID)
+	claims, err := h.verifyEndUserJWT(r.Context(), tok, projectID)
 	if err != nil {
-		return EndUserClaims{}, false
+		return EndUserClaims{}, false, err
 	}
-	return claims, true
+	return claims, true, nil
+}
+
+func (h *Handler) optionalEndUser(r *http.Request, projectID string) (EndUserClaims, bool) {
+	claims, ok, _ := h.optionalEndUserWithErr(r, projectID)
+	return claims, ok
 }
 
 // ---------- Console Management Endpoints (Developer Auth / RBAC) ----------
@@ -633,7 +653,15 @@ func (h *Handler) EndUserGetMe(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_api_key", err.Error(), nil)
 		return
 	}
-	claims, ok := h.optionalEndUser(r, projectID)
+	claims, ok, err := h.optionalEndUserWithErr(r, projectID)
+	if err != nil {
+		code := "invalid_token"
+		if errors.Is(err, errTokenRevoked) {
+			code = "token_revoked"
+		}
+		httputil.WriteError(w, r, http.StatusUnauthorized, code, err.Error(), nil)
+		return
+	}
 	if !ok {
 		httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_token", "valid end-user bearer token required", nil)
 		return
@@ -650,12 +678,55 @@ func (h *Handler) EndUserGetMe(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"user": u})
 }
 
+func (h *Handler) EndUserLogout(w http.ResponseWriter, r *http.Request) {
+	projectID := r.PathValue("projectId")
+	if _, err := h.authenticateAPIKey(r, projectID); err != nil {
+		httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_api_key", err.Error(), nil)
+		return
+	}
+	claims, ok, err := h.optionalEndUserWithErr(r, projectID)
+	if err != nil {
+		code := "invalid_token"
+		if errors.Is(err, errTokenRevoked) {
+			code = "token_revoked"
+		}
+		httputil.WriteError(w, r, http.StatusUnauthorized, code, err.Error(), nil)
+		return
+	}
+	if !ok || claims.JTI == "" {
+		httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_token", "valid end-user bearer token required", nil)
+		return
+	}
+	if err := h.Store.RevokeProjectToken(r.Context(), domain.ProjectRevokedToken{
+		JTI:       claims.JTI,
+		ProjectID: projectID,
+		UserID:    claims.Sub,
+		RevokedAt: time.Now().UTC(),
+		ExpiresAt: time.Unix(claims.Exp, 0).UTC(),
+	}); err != nil {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "revoke_failed", err.Error(), nil)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"revoked": true,
+		"jti":     claims.JTI,
+	})
+}
+
 // ---------- Public Realtime SSE Stream ----------
 
 func (h *Handler) RealtimeStream(w http.ResponseWriter, r *http.Request) {
 	projectID := r.PathValue("projectId")
 	if _, err := h.authenticateAPIKey(r, projectID); err != nil {
 		httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_api_key", err.Error(), nil)
+		return
+	}
+	if _, _, err := h.optionalEndUserWithErr(r, projectID); err != nil {
+		code := "invalid_token"
+		if errors.Is(err, errTokenRevoked) {
+			code = "token_revoked"
+		}
+		httputil.WriteError(w, r, http.StatusUnauthorized, code, err.Error(), nil)
 		return
 	}
 	table := strings.TrimSpace(r.URL.Query().Get("table"))

@@ -184,6 +184,10 @@ export default function GuidePage() {
             <div className="font-semibold text-white">AI Edge Gateway, Semantic Cache &amp; pgvector Studio</div>
             <p className="text-zinc-400">OpenAI-compatible LLM proxy across xAI, OpenAI, Anthropic, and Gemini with Redis semantic prompt caching ($0.00 on HIT), automatic fallback, hard monthly spend caps, and built-in Postgres <code className="text-zinc-200">pgvector</code> similarity search via <code className="text-zinc-200">pop.ai</code> on <Link href="/ai" className="text-red-400 underline">/ai</Link>.</p>
           </div>
+          <div data-testid="guide-releases-highlight" className="rounded-xl border border-red-500/30 bg-black/60 p-3.5 space-y-1">
+            <div className="font-semibold text-white">Immutable Full-Stack Release Manifests, Idempotent Operations &amp; 2×2 Isolation Gate</div>
+            <p className="text-zinc-400">Bind code SHA-256 artifact digest, schema version, env config digest, and feature flag snapshot into one immutable release with automated preflight gating, canary rollouts (5%/25%/100%), timed rollback, crash-resumable idempotent provisioning, transaction-scoped Postgres <code className="text-zinc-200">SET LOCAL</code> RLS, and instant end-user JWT revocation on <Link href="/deployments" className="text-red-400 underline">/deployments</Link>.</p>
+          </div>
           <div data-testid="guide-waf-highlight" className="rounded-xl border border-red-500/30 bg-black/60 p-3.5 space-y-1">
             <div className="font-semibold text-white">Per-Project Edge WAF, Sliding-Window Rate Limiting &amp; Geo/Bot Shield</div>
             <p className="text-zinc-400">Replace Vercel Enterprise Firewall ($2,500+/mo add-on) and third-party WAF bills with built-in per-project sliding-window rate limiting (429 + <code className="text-zinc-200">Retry-After</code>), CIDR/Geo blocking, Cloudflare Turnstile bot challenges, custom priority rules, and inline Edge Worker enforcement (<code className="text-zinc-200">/_popdeploy/waf</code>) via <code className="text-zinc-200">pop.waf</code> on <Link href="/waf" className="text-red-400 underline">/waf</Link>.</p>

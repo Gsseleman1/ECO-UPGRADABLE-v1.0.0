@@ -2,6 +2,7 @@ package baas
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -34,7 +35,12 @@ func (h *Handler) HandleREST(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var userPtr *EndUserClaims
-	if claims, ok := h.optionalEndUser(r, projectID); ok {
+	if claims, ok, err := h.optionalEndUserWithErr(r, projectID); err != nil {
+		if errors.Is(err, errTokenRevoked) {
+			httputil.WriteError(w, r, http.StatusUnauthorized, "token_revoked", err.Error(), nil)
+			return
+		}
+	} else if ok {
 		userPtr = &claims
 	}
 
@@ -61,7 +67,7 @@ func (h *Handler) HandleREST(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleRESTSelect(w http.ResponseWriter, r *http.Request, projectID, table, keyRole string, user *EndUserClaims, spec restQuerySpec) {
 	// Preliminary table-level check when no row context is needed
 	if uri, ok := h.resolveProjectPostgresURL(r.Context(), projectID); ok {
-		rows, err := h.pgQueryRows(r.Context(), uri, func() (string, []any) {
+		rows, err := h.pgQueryRows(r.Context(), uri, pgRLSContext(projectID, keyRole, user), func() (string, []any) {
 			return buildSelectSQL(table, spec)
 		})
 		if err != nil {
@@ -112,7 +118,7 @@ func (h *Handler) handleRESTInsert(w http.ResponseWriter, r *http.Request, proje
 			httputil.WriteError(w, r, http.StatusBadRequest, "invalid_payload", err.Error(), nil)
 			return
 		}
-		rows, err := h.pgQueryRows(r.Context(), uri, func() (string, []any) { return sqlStr, args })
+		rows, err := h.pgQueryRows(r.Context(), uri, pgRLSContext(projectID, keyRole, user), func() (string, []any) { return sqlStr, args })
 		if err != nil {
 			httputil.WriteError(w, r, http.StatusBadRequest, "insert_error", err.Error(), nil)
 			return
@@ -158,7 +164,7 @@ func (h *Handler) handleRESTUpdate(w http.ResponseWriter, r *http.Request, proje
 			httputil.WriteError(w, r, http.StatusBadRequest, "invalid_update", err.Error(), nil)
 			return
 		}
-		rows, err := h.pgQueryRows(r.Context(), uri, func() (string, []any) { return sqlStr, args })
+		rows, err := h.pgQueryRows(r.Context(), uri, pgRLSContext(projectID, keyRole, user), func() (string, []any) { return sqlStr, args })
 		if err != nil {
 			httputil.WriteError(w, r, http.StatusBadRequest, "update_error", err.Error(), nil)
 			return
@@ -201,7 +207,7 @@ func (h *Handler) handleRESTDelete(w http.ResponseWriter, r *http.Request, proje
 			httputil.WriteError(w, r, http.StatusBadRequest, "invalid_delete", err.Error(), nil)
 			return
 		}
-		rows, err := h.pgQueryRows(r.Context(), uri, func() (string, []any) { return sqlStr, args })
+		rows, err := h.pgQueryRows(r.Context(), uri, pgRLSContext(projectID, keyRole, user), func() (string, []any) { return sqlStr, args })
 		if err != nil {
 			httputil.WriteError(w, r, http.StatusBadRequest, "delete_error", err.Error(), nil)
 			return
@@ -271,7 +277,30 @@ func (h *Handler) emitRealtimeEvent(ctx context.Context, projectID, table, event
 	}
 }
 
-func (h *Handler) pgQueryRows(ctx context.Context, uri string, build func() (string, []any)) ([]map[string]any, error) {
+type rlsSessionContext struct {
+	ProjectID string
+	UserID    string
+	UserRole  string
+}
+
+func pgRLSContext(projectID, keyRole string, user *EndUserClaims) rlsSessionContext {
+	role := keyRole
+	if role == "" {
+		role = "anon"
+	}
+	uid := ""
+	if user != nil && user.Sub != "" {
+		uid = user.Sub
+		if user.Role != "" {
+			role = user.Role
+		} else if role == "anon" {
+			role = "authenticated"
+		}
+	}
+	return rlsSessionContext{ProjectID: projectID, UserID: uid, UserRole: role}
+}
+
+func (h *Handler) pgQueryRows(ctx context.Context, uri string, rls rlsSessionContext, build func() (string, []any)) ([]map[string]any, error) {
 	conn, err := h.connectProjectPostgres(ctx, uri)
 	if err != nil {
 		return nil, err
@@ -282,12 +311,33 @@ func (h *Handler) pgQueryRows(ctx context.Context, uri string, build func() (str
 	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	rows, err := conn.Query(qCtx, sqlStr, args...)
+	tx, err := conn.Begin(qCtx)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	return scanPGXRows(rows)
+	defer tx.Rollback(qCtx)
+
+	// Transaction-scoped SET LOCAL (is_local = true) so pooled Postgres/Neon connections never leak identity.
+	if _, err := tx.Exec(qCtx,
+		`SELECT set_config('popdeploy.user_id', $1, true), set_config('popdeploy.user_role', $2, true), set_config('popdeploy.project_id', $3, true)`,
+		rls.UserID, rls.UserRole, rls.ProjectID,
+	); err != nil {
+		return nil, err
+	}
+
+	rows, err := tx.Query(qCtx, sqlStr, args...)
+	if err != nil {
+		return nil, err
+	}
+	out, scanErr := scanPGXRows(rows)
+	rows.Close()
+	if scanErr != nil {
+		return nil, scanErr
+	}
+	if err := tx.Commit(qCtx); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func scanPGXRows(rows pgx.Rows) ([]map[string]any, error) {

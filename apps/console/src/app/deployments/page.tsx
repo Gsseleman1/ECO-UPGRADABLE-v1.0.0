@@ -3,6 +3,7 @@
 import { PreviewEnvironmentsPanel } from "@/components/PreviewEnvironmentsPanel";
 import { PreviewBranchesPanel } from "@/components/preview-branches/PreviewBranchesPanel";
 import { GitAutoDeployPanel } from "@/components/GitAutoDeployPanel";
+import { ReleaseManifestsPanel } from "@/components/ReleaseManifestsPanel";
 import { BuildPipelinePanel } from "@/components/BuildPipelinePanel";
 import { EdgeAssetCdnPanel } from "@/components/EdgeAssetCdnPanel";
 
@@ -31,7 +32,7 @@ export default function DeploymentsPage() {
   const [deployments, setDeployments] = useState<Deployment[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [tab, setTab] = useState<"deployments" | "previews" | "git">("deployments");
+  const [tab, setTab] = useState<"deployments" | "releases" | "previews" | "git">("deployments");
   const [rollingBackId, setRollingBackId] = useState<string | null>(null);
   const [expandedBundleDepId, setExpandedBundleDepId] = useState<string | null>(null);
   const [bundleCache, setBundleCache] = useState<Record<string, DeploymentBundle>>({});
@@ -206,11 +207,14 @@ export default function DeploymentsPage() {
 
       <div className="flex flex-wrap items-center gap-2 border-b border-[#27272a] pb-2 text-xs">
         <button type="button" onClick={() => setTab("deployments")} className={"rounded-lg px-3 py-1.5 font-medium transition-colors " + (tab === "deployments" ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:text-zinc-200")}>All Deployments</button>
+        <button type="button" data-testid="tab-release-manifests" onClick={() => setTab("releases")} className={"rounded-lg px-3 py-1.5 font-medium transition-colors " + (tab === "releases" ? "bg-red-600/20 text-red-300 border border-red-500/30" : "text-zinc-400 hover:text-zinc-200")}>Full-Stack Releases</button>
         <button type="button" data-testid="tab-preview-environments" onClick={() => setTab("previews")} className={"rounded-lg px-3 py-1.5 font-medium transition-colors " + (tab === "previews" ? "bg-zinc-800 text-red-300" : "text-zinc-400 hover:text-zinc-200")}>Preview Environments</button>
         <button type="button" onClick={() => setTab("git")} data-testid="tab-git-autodeploy" className={"rounded-lg px-3 py-1.5 font-medium transition-colors " + (tab === "git" ? "bg-red-600/20 text-red-300 border border-red-500/30" : "text-zinc-400 hover:text-zinc-200")}>Git Auto-Deploy</button>
       </div>
 
-      {tab === "git" && activeProject ? (
+      {tab === "releases" && activeProject ? (
+        <ReleaseManifestsPanel projectId={activeProject.id} canDeploy={canDeploy} />
+      ) : tab === "git" && activeProject ? (
         <GitAutoDeployPanel
           projectId={activeProject.id}
           canDeploy={canDeploy}
