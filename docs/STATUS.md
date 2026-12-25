@@ -367,3 +367,12 @@ Built a real, end-to-end migration engine and 4-step Console Wizard wired direct
   - New `/baas` (`Backend & SDK`) page with 4 Black/Red/White tabs (API Keys & SDK Quickstart, End-User Auth, Visual RLS Policy Builder, Auto-REST & Realtime Playground).
   - Updated `/guide`, `tutorial-steps.ts`, `LandingPage.tsx`, and `/` Overview with **"Why PopDeploy Beats Vercel + Supabase Together"** and full walkthroughs for BaaS, SQL Studio, Starter Templates, Live SSE Logs & Uptime Alerts, and Git-to-Build.
 - **Verification:** 23/23 Go packages pass with `-race` (including `TestBaaS_Auth_REST_RLS_Realtime` and `TestUpgrade17_PostgresBaaSRealtimeEndToEnd`), `@popdeploy/sdk` passes strict `tsc --noEmit`, 26/26 Next.js 15 pages build cleanly, and 34/34 Playwright E2E tests pass in both Demo Mode and Live Mode.
+
+### Upgrade 19 — Scheduled Cron Workers & Database Event Webhooks (2026-12-25)
+- **Database (`migrations/035_cron_and_db_webhooks.sql`):** Added idempotent `cron_jobs`, `cron_job_runs`, and `db_event_webhooks` tables with indexes (verified twice on Postgres 17.12).
+- **Go Control Plane (`internal/automation` + `internal/baas` hook):**
+  - 5-field cron parser (`ValidateCron`, `NextRunAfter`) supporting `*`, `*/n`, ranges, and comma lists.
+  - SSRF-safe HTTP dispatcher (`httputil.NewSafeHTTPClient`) with `X-PopDeploy-Signature: sha256=<hmac>`, `X-PopDeploy-Event`, and `X-PopDeploy-Delivery` headers, 30s cancellable scheduler loop, and automatic async `db_event_webhooks` fan-out whenever Auto-REST emits `INSERT`/`UPDATE`/`DELETE` (plus `observability.LogBroker` logging).
+  - 10 project-scoped API endpoints (`GET/POST/PATCH/DELETE /crons`, `POST /crons/{id}/run`, `GET /crons/{id}/runs`, `GET/POST/DELETE /db-webhooks`, `POST /db-webhooks/{id}/test`).
+- **Console UI + Tutorial & Showcase:** New `/automation` (`Cron & Triggers`) studio with Scheduled Cron Workers (presets, Enable/Pause, Run Now, Execution History drawer) and Database Event Webhooks (table + event toggles, delivery counters, Send Test Event), plus updated `/guide`, `LandingPage.tsx`, and Overview `/`.
+- **Verification:** `25/25` Go packages passed with `-race` (including `TestUpgrade19_PostgresCronAndDBWebhooksEndToEnd` on Postgres 17.12), `27/27` Next.js 15 pages built cleanly, `36/36` Playwright E2E passed in both Demo Mode and Live Mode.

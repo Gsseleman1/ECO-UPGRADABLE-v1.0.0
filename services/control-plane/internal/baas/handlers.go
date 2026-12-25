@@ -1,6 +1,7 @@
 package baas
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -50,6 +51,7 @@ type Handler struct {
 	FallbackDatabaseURL       string
 	AllowPrivateNetworkProbes bool
 	Obs                       *observability.Hub
+	OnDBEvent                 func(ctx context.Context, projectID, tableName, eventType string, record, oldRecord map[string]any)
 
 	memMu     sync.RWMutex
 	memTables map[string]map[string][]map[string]any // projectID -> table -> rows

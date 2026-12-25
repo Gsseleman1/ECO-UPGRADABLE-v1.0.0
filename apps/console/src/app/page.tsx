@@ -259,6 +259,26 @@ function OverviewPage() {
         </span>
       </Link>
 
+      {/* Upgrade 19: Scheduled Cron Workers & Database Event Webhooks quick-access strip */}
+      <Link
+        href="/automation"
+        data-testid="overview-automation-strip"
+        className="group relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-xl border border-white/10 bg-[#0b0b0e] px-4 py-3 transition hover:border-red-500/45"
+      >
+        <div className="flex items-center gap-3">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-red-500/35 bg-red-600/15 text-red-400">
+            <Rocket className="h-4 w-4" />
+          </span>
+          <span>
+            <span className="block text-sm font-semibold text-white">Cron Workers &amp; Postgres Event Webhooks</span>
+            <span className="block text-xs text-zinc-400">Schedule 5-field UTC edge jobs and trigger HMAC-signed Workers automatically on Postgres INSERT, UPDATE, and DELETE.</span>
+          </span>
+        </div>
+        <span className="text-xs font-semibold text-red-400 group-hover:text-red-300">
+          Open Cron &amp; Triggers →
+        </span>
+      </Link>
+
       {/* Page header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>

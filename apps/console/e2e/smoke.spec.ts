@@ -989,3 +989,55 @@ test.describe("Upgrade 18: Edge Asset CDN, Custom Redirects/Headers & Atomic Rol
     await expect(page.getByTestId("guide-edge-cdn-highlight")).toContainText(/Edge Asset CDN/i);
   });
 });
+
+test.describe("Upgrade 19: Scheduled Cron Workers & Database Event Webhooks", () => {
+  test("36. Upgrade 19: Create Cron Worker, Run Now + Execution History, DB Event Webhook + Send Test Event & /guide showcase", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/automation");
+    await expect(page.getByTestId("automation-page")).toBeVisible({ timeout: 15_000 });
+
+    // 1. Create a Scheduled Cron Worker
+    const cronName = "E2E Cron " + (Date.now() % 100000);
+    await page.getByTestId("cron-name-input").fill(cronName);
+    await page.getByTestId("cron-schedule-input").fill("*/5 * * * *");
+    await page.getByTestId("cron-url-input").fill("https://example.com/api/cron/e2e");
+    await page.getByTestId("cron-create-btn").click();
+
+    const cronRow = page.locator('[data-testid^="cron-row-"]', { hasText: cronName }).first();
+    await expect(cronRow).toBeVisible({ timeout: 10_000 });
+
+    // 2. Click Run Now and inspect Execution History drawer
+    await cronRow.locator('[data-testid^="cron-run-"]').click();
+    await expect(page.getByTestId("cron-runs-drawer")).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('[data-testid^="cron-run-row-"]').first()).toBeVisible({ timeout: 10_000 });
+
+    // Clean up created cron
+    await cronRow.locator('[data-testid^="cron-delete-"]').click();
+    await expect(page.locator('[data-testid^="cron-row-"]', { hasText: cronName })).toHaveCount(0, { timeout: 10_000 });
+
+    // 3. Switch to Database Event Webhooks tab, create webhook, send test event
+    await page.getByTestId("tab-db-webhooks").click();
+    await expect(page.getByTestId("db-webhooks-panel")).toBeVisible({ timeout: 10_000 });
+
+    const whName = "E2E DB Hook " + (Date.now() % 100000);
+    await page.getByTestId("db-webhook-name-input").fill(whName);
+    await page.getByTestId("db-webhook-table-input").fill("orders");
+    await page.getByTestId("db-webhook-url-input").fill("https://example.com/api/hooks/orders");
+    await page.getByTestId("db-webhook-create-btn").click();
+
+    const whRow = page.locator('[data-testid^="db-webhook-row-"]', { hasText: whName }).first();
+    await expect(whRow).toBeVisible({ timeout: 10_000 });
+
+    await whRow.locator('[data-testid^="db-webhook-test-"]').click();
+    await expect(page.getByTestId("db-webhook-notice")).toContainText(/Test event for/i, { timeout: 15_000 });
+
+    // Clean up created DB webhook
+    await whRow.locator('[data-testid^="db-webhook-delete-"]').click();
+    await expect(page.locator('[data-testid^="db-webhook-row-"]', { hasText: whName })).toHaveCount(0, { timeout: 10_000 });
+
+    // 4. Verify /guide showcases Cron Workers & DB Event Webhooks
+    await page.goto("/guide");
+    await expect(page.getByTestId("guide-automation-highlight")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("guide-automation-highlight")).toContainText(/Cron Workers & DB Event Webhooks/i);
+  });
+});

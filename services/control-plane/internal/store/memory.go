@@ -116,8 +116,11 @@ type MemoryStore struct {
 	realtimeSeq           int64
 
 	// Upgrade 18: Edge Asset CDN Manifests & Routing Rules
-	siteManifests map[string]domain.SiteAssetManifest
-	siteRules     map[string]domain.SiteRoutingRule
+	siteManifests   map[string]domain.SiteAssetManifest
+	siteRules       map[string]domain.SiteRoutingRule
+	cronJobs        map[string]domain.CronJob
+	cronJobRuns     map[string][]domain.CronJobRun
+	dbEventWebhooks map[string]domain.DBEventWebhook
 }
 
 type memberEntry struct {
@@ -174,6 +177,9 @@ func NewMemoryStore() *MemoryStore {
 		projectRealtimeEvents: make(map[string][]domain.ProjectRealtimeEvent),
 		siteManifests:         make(map[string]domain.SiteAssetManifest),
 		siteRules:             make(map[string]domain.SiteRoutingRule),
+		cronJobs:              make(map[string]domain.CronJob),
+		cronJobRuns:           make(map[string][]domain.CronJobRun),
+		dbEventWebhooks:       make(map[string]domain.DBEventWebhook),
 	}
 	s.seedDemoData()
 	return s

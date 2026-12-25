@@ -2168,3 +2168,4 @@ export interface TriggerBuildRequest {
 
 export * from "./baas";
 export * from "./sites";
+export * from "./automation";

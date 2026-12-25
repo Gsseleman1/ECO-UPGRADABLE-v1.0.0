@@ -155,7 +155,7 @@ export default function GuidePage() {
             Try Backend &amp; SDK <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
           <div className="rounded-xl border border-white/10 bg-black/60 p-3.5 space-y-1">
             <div className="font-semibold text-white">BaaS Auth + Auto-REST + RLS</div>
             <p className="text-zinc-400">Project-scoped end-user auth, Auto-REST CRUD API, Visual RLS builder, Realtime SSE streams, and zero-dependency <code className="text-zinc-200">@popdeploy/sdk</code>.</p>
@@ -167,6 +167,10 @@ export default function GuidePage() {
           <div className="rounded-xl border border-white/10 bg-black/60 p-3.5 space-y-1">
             <div className="font-semibold text-white">Postgres 17 SQL Studio + $0 Egress R2</div>
             <p className="text-zinc-400">In-browser SQL editor, table explorer, database branching, and Cloudflare R2 object storage with zero egress fees.</p>
+          </div>
+          <div data-testid="guide-automation-highlight" className="rounded-xl border border-red-500/30 bg-black/60 p-3.5 space-y-1">
+            <div className="font-semibold text-white">Cron Workers &amp; DB Event Webhooks</div>
+            <p className="text-zinc-400">Replace <code className="text-zinc-200">pg_cron</code>, Upstash QStash &amp; Vercel Cron with native 5-field HMAC-signed schedules and instant Postgres INSERT/UPDATE/DELETE triggers on <Link href="/automation" className="text-red-400 underline">/automation</Link>.</p>
           </div>
           <div className="rounded-xl border border-white/10 bg-black/60 p-3.5 space-y-1">
             <div className="font-semibold text-white">Live SSE Logs &amp; Uptime Alerts</div>

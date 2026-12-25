@@ -266,6 +266,9 @@ func (h *Handler) emitRealtimeEvent(ctx context.Context, projectID, table, event
 		ev = saved
 	}
 	h.broker().Publish(projectID, ev)
+	if h.OnDBEvent != nil {
+		h.OnDBEvent(ctx, projectID, table, eventType, record, oldRecord)
+	}
 }
 
 func (h *Handler) pgQueryRows(ctx context.Context, uri string, build func() (string, []any)) ([]map[string]any, error) {

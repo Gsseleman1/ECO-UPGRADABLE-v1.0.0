@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/eco-upgradable/control-plane/internal/automation"
 	"github.com/eco-upgradable/control-plane/internal/builds"
 	"github.com/eco-upgradable/control-plane/internal/cloudflare"
 	"github.com/eco-upgradable/control-plane/internal/config"
@@ -122,6 +123,14 @@ func main() {
 	}
 	monSvc.StartMonitorLoop(workerCtx, 30*time.Second)
 
+	autoSvc := &automation.Service{
+		Store:                     st,
+		Obs:                       obs,
+		Logger:                    logger,
+		AllowPrivateNetworkProbes: cfg.AllowPrivateNetworkProbes,
+	}
+	autoSvc.StartSchedulerLoop(workerCtx, 30*time.Second)
+
 	buildRunner := &builds.Runner{
 		Store:                     st,
 		Broker:                    builds.NewBuildLogBroker(),
@@ -138,7 +147,7 @@ func main() {
 
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           server.New(cfg, st, logger, server.Deps{R2: r2, Jobs: manager, Cipher: cipher, Obs: obs, MonitorService: monSvc, DeployAdapter: deployAdapter, CloudflareService: cfSvc, BuildRunner: buildRunner}),
+		Handler:           server.New(cfg, st, logger, server.Deps{R2: r2, Jobs: manager, Cipher: cipher, Obs: obs, MonitorService: monSvc, DeployAdapter: deployAdapter, CloudflareService: cfSvc, BuildRunner: buildRunner, AutomationService: autoSvc}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

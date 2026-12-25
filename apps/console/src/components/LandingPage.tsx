@@ -126,6 +126,12 @@ const COMPARE_ROWS: CompareRow[] = [
     supabase: "No",
   },
   {
+    capability: "Scheduled Cron Workers & Real-Time Postgres Event Webhooks",
+    popdeploy: "Built-in (HMAC-signed)",
+    vercel: "Cron only (no DB triggers)",
+    supabase: "Manual pg_cron + pg_net",
+  },
+  {
     capability: "Managed Postgres 17 + Instant Branching",
     popdeploy: "Built-in",
     vercel: "Add-on / Third-party",

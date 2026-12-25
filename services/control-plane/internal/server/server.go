@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/eco-upgradable/control-plane/internal/audit"
+	"github.com/eco-upgradable/control-plane/internal/automation"
 	"github.com/eco-upgradable/control-plane/internal/baas"
 	"github.com/eco-upgradable/control-plane/internal/billing"
 	"github.com/eco-upgradable/control-plane/internal/builds"
@@ -69,6 +70,8 @@ type Deps struct {
 	BuildRunner *builds.Runner
 	// Upgrade 17 (optional; built from config if nil)
 	BaaSBroker *baas.RealtimeBroker
+	// Upgrade 19 (optional; built from config if nil)
+	AutomationService *automation.Service
 }
 
 // New builds the HTTP handler with explicit dependencies.
@@ -559,6 +562,17 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("POST /api/v1/orgs/{orgId}/templates/deploy", guard.RequireOrgRole(domain.RoleDeveloper, tplH.Deploy))
 	mux.HandleFunc("GET /api/v1/orgs/{orgId}/templates/launches", guard.RequireOrgRole(domain.RoleViewer, tplH.ListLaunches))
 
+	// Upgrade 19: Scheduled Cron Workers & Database Event Webhooks
+	autoSvc := deps.AutomationService
+	if autoSvc == nil {
+		autoSvc = &automation.Service{
+			Store:                     st,
+			Obs:                       obs,
+			Logger:                    logger,
+			AllowPrivateNetworkProbes: cfg.AllowPrivateNetworkProbes,
+		}
+	}
+
 	// Upgrade 17: Project End-User Auth (BaaS), Auto-REST API, Visual RLS & Realtime Stream
 	baasBroker := deps.BaaSBroker
 	if baasBroker == nil {
@@ -572,6 +586,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 		FallbackDatabaseURL:       cfg.TenantDatabaseURL,
 		AllowPrivateNetworkProbes: cfg.AllowPrivateNetworkProbes,
 		Obs:                       obs,
+		OnDBEvent:                 autoSvc.DispatchDBEvent,
 	}
 	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/baas/keys", guard.RequireProjectRole(domain.RoleViewer, baasH.ListKeys))
 	mux.HandleFunc("POST /api/v1/orgs/{orgId}/projects/{projectId}/baas/keys", guard.RequireProjectRole(domain.RoleDeveloper, baasH.CreateKey))
@@ -604,6 +619,19 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/sites/rules", guard.RequireProjectRole(domain.RoleViewer, sitesH.ListRules))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/sites/rules", guard.RequireProjectRole(domain.RoleDeveloper, sitesH.CreateRule))
 	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/sites/rules/{ruleId}", guard.RequireProjectRole(domain.RoleDeveloper, sitesH.DeleteRule))
+
+	// Upgrade 19: Scheduled Cron Workers & Database Event Webhooks
+	autoH := &automation.Handler{Store: st, Service: autoSvc}
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/crons", guard.RequireProjectRole(domain.RoleViewer, autoH.ListCrons))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/crons", guard.RequireProjectRole(domain.RoleDeveloper, autoH.CreateCron))
+	mux.HandleFunc("PATCH /api/v1/projects/{projectId}/crons/{cronId}", guard.RequireProjectRole(domain.RoleDeveloper, autoH.UpdateCron))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/crons/{cronId}", guard.RequireProjectRole(domain.RoleDeveloper, autoH.DeleteCron))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/crons/{cronId}/run", guard.RequireProjectRole(domain.RoleDeveloper, autoH.RunCronNow))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/crons/{cronId}/runs", guard.RequireProjectRole(domain.RoleViewer, autoH.ListCronRuns))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/db-webhooks", guard.RequireProjectRole(domain.RoleViewer, autoH.ListDBWebhooks))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/db-webhooks", guard.RequireProjectRole(domain.RoleDeveloper, autoH.CreateDBWebhook))
+	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/db-webhooks/{webhookId}", guard.RequireProjectRole(domain.RoleDeveloper, autoH.DeleteDBWebhook))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/db-webhooks/{webhookId}/test", guard.RequireProjectRole(domain.RoleDeveloper, autoH.TestDBWebhook))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)

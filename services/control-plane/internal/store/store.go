@@ -301,4 +301,20 @@ type Store interface {
 	ListSiteRoutingRules(ctx context.Context, projectID string) ([]domain.SiteRoutingRule, error)
 	CreateSiteRoutingRule(ctx context.Context, rule domain.SiteRoutingRule) (domain.SiteRoutingRule, error)
 	DeleteSiteRoutingRule(ctx context.Context, projectID, ruleID string) error
+
+	// Upgrade 19: Scheduled Cron Workers & Database Event Webhooks
+	ListCronJobs(ctx context.Context, projectID string) ([]domain.CronJob, error)
+	ListDueCronJobs(ctx context.Context, now time.Time) ([]domain.CronJob, error)
+	GetCronJob(ctx context.Context, projectID, cronID string) (domain.CronJob, error)
+	CreateCronJob(ctx context.Context, job domain.CronJob) (domain.CronJob, error)
+	UpdateCronJob(ctx context.Context, job domain.CronJob) (domain.CronJob, error)
+	DeleteCronJob(ctx context.Context, projectID, cronID string) error
+	InsertCronJobRun(ctx context.Context, run domain.CronJobRun) (domain.CronJobRun, error)
+	ListCronJobRuns(ctx context.Context, projectID, cronID string, limit int) ([]domain.CronJobRun, error)
+	ListDBEventWebhooks(ctx context.Context, projectID string) ([]domain.DBEventWebhook, error)
+	ListMatchingDBEventWebhooks(ctx context.Context, projectID, tableName, eventType string) ([]domain.DBEventWebhook, error)
+	GetDBEventWebhook(ctx context.Context, projectID, webhookID string) (domain.DBEventWebhook, error)
+	CreateDBEventWebhook(ctx context.Context, wh domain.DBEventWebhook) (domain.DBEventWebhook, error)
+	UpdateDBEventWebhook(ctx context.Context, wh domain.DBEventWebhook) (domain.DBEventWebhook, error)
+	DeleteDBEventWebhook(ctx context.Context, projectID, webhookID string) error
 }
