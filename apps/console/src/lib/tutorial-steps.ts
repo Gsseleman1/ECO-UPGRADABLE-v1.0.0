@@ -186,9 +186,55 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
       "Always create and verify your own email/password Owner account before disabling Demo Sign-In in production so you never lock yourself out.",
     keywords: ["security", "hardening", "settings", "alerts", "rate limit", "demo login", "score", "readiness", "webhook"],
   },
+  {
+    id: "baas-sdk",
+    number: 9,
+    title: "Backend & SDK (BaaS Auth, Auto-REST, Visual RLS & Realtime)",
+    shortTitle: "Backend & SDK",
+    category: "Data & Storage",
+    href: "/baas",
+    ctaLabel: "Open Backend & SDK",
+    summary:
+      "Everything developers love about Supabase — built directly into your PopDeploy project alongside Cloudflare Edge Workers. Provision pk_live_* / sk_live_* API keys, authenticate your app's end-users, query Postgres via Auto-REST, build Row-Level Security visually, and stream live postgres_changes over SSE using @popdeploy/sdk.",
+    howTo: [
+      "Open Backend & SDK (/baas) and generate an anon (pk_live_*) key for browser apps or a service_role (sk_live_*) key for trusted backend workers.",
+      "Switch to Visual RLS Policies to apply 1-click Owner-Only or Public Read rules, then test End-User sign-up in the End-User Auth tab.",
+      "Use the Auto-REST & Realtime Playground to run POST/GET/DELETE queries and watch live postgres_changes events stream in — then copy the @popdeploy/sdk quickstart into your app.",
+    ],
+    proTip:
+      "Unlike stitching Vercel + Supabase together across two bills and two dashboards, PopDeploy keeps your Edge Workers, Postgres 17, R2 Storage, End-User Auth, Auto-REST, and Realtime under one RBAC-governed project.",
+    keywords: ["baas", "sdk", "popdeploy/sdk", "end-user", "auth", "auto-rest", "rls", "row level security", "realtime", "supabase", "sse", "api keys"],
+  },
+  {
+    id: "sql-studio-templates",
+    number: 10,
+    title: "SQL Studio, Starter Templates, Live SSE Logs & Git-to-Build",
+    shortTitle: "SQL Studio & Builds",
+    category: "Core",
+    href: "/templates",
+    ctaLabel: "Open Templates",
+    summary:
+      "Launch full-stack starters in 1 click (/templates), browse tables and run live Postgres queries in SQL Studio (/databases), stream real-time logs with automatic 5xx/downtime uptime alerts (/observability), and ship from GitHub with framework auto-detection & live SSE build logs (/deployments).",
+    howTo: [
+      "Visit Templates (/templates) to deploy a complete Edge API + Postgres or SaaS starter in a single click.",
+      "Open Databases (/databases) and launch SQL Studio to inspect schemas, browse rows, and save reusable SQL queries.",
+      "Open Deployments (/deployments) for the Git-to-Build pipeline with live build logs & PR previews, and Observability (/observability) for live SSE logs and uptime monitors.",
+    ],
+    proTip:
+      "Every upgrade works in both Demo Mode and Live Production with real Postgres 17, Cloudflare Workers, and R2 Storage.",
+    keywords: ["sql studio", "templates", "starter", "git to build", "build logs", "pr previews", "uptime", "alerts", "live logs", "sse"],
+  },
 ];
 
 export const FIRST_FIVE_MINUTES: FirstFiveMinutesItem[] = [
+  {
+    id: "enable-baas-sdk",
+    title: "Enable BaaS Auth, Auto-REST & @popdeploy/sdk",
+    description: "Generate a project API key, configure a Visual RLS policy, and stream Realtime database changes.",
+    href: "/baas",
+    actionLabel: "Open Backend & SDK",
+    estimatedTime: "1 min",
+  },
   {
     id: "first-deploy",
     title: "Trigger your first Edge Deployment",

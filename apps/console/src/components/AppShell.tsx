@@ -41,6 +41,7 @@ const NAV_ITEMS = [
   { href: "/templates", label: "Templates", icon: LayoutTemplate },
   { href: "/deployments", label: "Deployments", icon: Rocket },
   { href: "/databases", label: "Databases", icon: Database },
+  { href: "/baas", label: "Backend & SDK", icon: Zap },
   { href: "/storage", label: "Storage (R2)", icon: HardDrive },
   { href: "/domains", label: "Domains", icon: Globe },
   { href: "/observability", label: "Observability", icon: Terminal },

@@ -1,0 +1,15 @@
+{
+  "name": "@popdeploy/sdk",
+  "version": "1.0.0",
+  "description": "Zero-dependency TypeScript/JavaScript SDK for PopDeploy BaaS (End-User Auth, Auto-REST Postgres API & Realtime Change Streams)",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "license": "MIT"
+}

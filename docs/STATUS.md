@@ -343,3 +343,16 @@ Built a real, end-to-end migration engine and 4-step Console Wizard wired direct
 - **Protected routes (`apps/console/src/components/AppShell.tsx`):** when `ready && !signedIn && !demoMode`, any route other than `/`, `/welcome`, `/login`, `/verify-email`, `/auth/callback`, `/privacy`, `/terms`, `/guide` shows a short "Redirecting to sign in..." gate and redirects to `/login?next=<route>`.
 - **Regression test:** Playwright test 32 seeds a stale demo session, simulates a reachable API with `demo_login_enabled: false`, and asserts `/` renders the landing page with no Acme Cloud / Edge Commerce API / KiliPay Ledger / `@acmecloud.dev` text, the stale session is wiped, `/deployments` redirects to `/login`, `/login` hides all demo controls, and public routes stay reachable.
 - **Verification:** `25/25` Next.js 15 pages built cleanly; `32/32` Playwright E2E passing in Demo Mode (API offline) and `32/32` in Live Mode. Manual check against a local API with `AUTH_ALLOW_DEMO_LOGIN=false` and a stale `demo_jwt_owner` session: `/` shows the landing page, stale token/flag wiped, protected routes redirect to `/login`, no demo text or demo controls.
+
+## Upgrade 17 — Project End-User Auth (BaaS), Auto-Generated REST API, Visual RLS Policy Builder, Realtime Change Stream & `@popdeploy/sdk` (Complete)
+- **Database (`migrations/033_project_baas_realtime.sql`):** Adds `project_api_keys`, `project_end_users`, `project_rls_policies`, and `project_realtime_events` (idempotent, verified twice on Postgres 17.12).
+- **Control Plane (`services/control-plane/internal/baas/` + `internal/store/baas_*.go`):**
+  - Project-scoped `anon` (`pk_live_*`) & `service_role` (`sk_live_*`) API keys with SHA-256 hashing and revocation.
+  - Project End-User Auth (`/api/v1/baas/{projectId}/auth/signup|login|user`) with project-scoped HS256 JWTs, ban/unban, and delete controls.
+  - Auto-Generated REST API (`/api/v1/baas/{projectId}/rest/{table}`) supporting `GET` (`select`, `limit` <= 500, `offset`, `order`, `eq`/`neq`/`gt`/`lt`/`ilike`), `POST`, `PATCH`, and `DELETE` with strict identifier regex validation, parameterized SQL, internal table blocking for `anon`, live Postgres + in-memory fallback, Visual RLS policy enforcement, and automatic `postgres_changes` SSE broadcast.
+  - CORS updated to allow `apikey` and `X-API-Key` headers.
+- **Zero-Dependency SDK (`packages/sdk`):** `@popdeploy/sdk` with `createClient(projectUrl, apiKey)`, `.auth`, `.from(table)`, and `.channel(table).on("postgres_changes", ...).subscribe()`.
+- **Console UI + Tutorial & Showcase Updates:**
+  - New `/baas` (`Backend & SDK`) page with 4 Black/Red/White tabs (API Keys & SDK Quickstart, End-User Auth, Visual RLS Policy Builder, Auto-REST & Realtime Playground).
+  - Updated `/guide`, `tutorial-steps.ts`, `LandingPage.tsx`, and `/` Overview with **"Why PopDeploy Beats Vercel + Supabase Together"** and full walkthroughs for BaaS, SQL Studio, Starter Templates, Live SSE Logs & Uptime Alerts, and Git-to-Build.
+- **Verification:** 23/23 Go packages pass with `-race` (including `TestBaaS_Auth_REST_RLS_Realtime` and `TestUpgrade17_PostgresBaaSRealtimeEndToEnd`), `@popdeploy/sdk` passes strict `tsc --noEmit`, 26/26 Next.js 15 pages build cleanly, and 34/34 Playwright E2E tests pass in both Demo Mode and Live Mode.

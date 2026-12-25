@@ -107,6 +107,13 @@ type MemoryStore struct {
 	buildRuns    map[string]domain.BuildRun
 	buildLogs    map[string][]domain.BuildRunLog
 	buildLogSeq  int64
+
+	// Upgrade 17: Project End-User Auth (BaaS), Visual RLS & Realtime
+	projectAPIKeys        map[string]domain.ProjectAPIKey
+	projectEndUsers       map[string]domain.ProjectEndUser
+	projectRLSPolicies    map[string]domain.ProjectRLSPolicy
+	projectRealtimeEvents map[string][]domain.ProjectRealtimeEvent
+	realtimeSeq           int64
 }
 
 type memberEntry struct {
@@ -116,47 +123,51 @@ type memberEntry struct {
 
 func NewMemoryStore() *MemoryStore {
 	s := &MemoryStore{
-		users:                make(map[string]domain.User),
-		orgs:                 make(map[string]domain.Organization),
-		members:              make(map[string]map[string]memberEntry),
-		projects:             make(map[string]domain.Project),
-		deployments:          make(map[string]domain.Deployment),
-		buckets:              make(map[string]domain.R2Bucket),
-		objects:              make(map[string]map[string]domain.R2Object),
-		databases:            make(map[string]domain.DatabaseInstance),
-		releases:             make(map[string]domain.UpgradeRelease),
-		upgradeRuns:          make(map[string]domain.UpgradeRun),
-		jobs:                 make(map[string]domain.Job),
-		r2Configs:            make(map[string]domain.R2BucketConfig),
-		webhooks:             make(map[string]domain.Webhook),
-		envVars:              make(map[string]domain.EnvVar),
-		apiTokens:            make(map[string]domain.APIToken),
-		bundles:              make(map[string]domain.DeploymentBundle),
-		paymentCustomers:     make(map[string]domain.PaymentCustomer),
-		checkoutSessions:     make(map[string]domain.CheckoutSession),
-		userMFA:              make(map[string]domain.UserMFA),
-		orgSSOConfigs:        make(map[string]domain.OrgSSOConfig),
-		dbBackups:            make(map[string]domain.DatabaseBackup),
-		gitConnections:       make(map[string]domain.GitConnection),
-		gitDeliveries:        make(map[string][]domain.GitHubWebhookDelivery),
-		billingPlans:         make(map[string]domain.BillingPlan),
-		subscriptions:        make(map[string]domain.OrgSubscription),
-		invoices:             make(map[string]domain.Invoice),
-		regions:              make(map[string]domain.Region),
-		obsRollups:           make(map[string]domain.ObservabilityMetricRollup),
-		paymentWebhookEvents: make(map[string]domain.PaymentWebhookEvent),
-		obsRetentionPolicies: make(map[string]domain.ObservabilityRetentionPolicy),
-		authTokens:           make(map[string]domain.AuthToken),
-		oauthIdentities:      make(map[string]domain.OAuthIdentity),
-		securityAlerts:       make(map[string][]domain.SecurityAlert),
-		securityPolicies:     make(map[string]domain.OrgSecurityPolicy),
-		migrationRuns:        make(map[string]domain.MigrationRun),
-		sqlSavedQueries:      make(map[string]domain.SQLSavedQuery),
-		uptimeMonitors:       make(map[string]domain.UptimeMonitor),
-		uptimeIncidents:      make(map[string]domain.UptimeIncident),
-		buildConfigs:         make(map[string]domain.ProjectBuildConfig),
-		buildRuns:            make(map[string]domain.BuildRun),
-		buildLogs:            make(map[string][]domain.BuildRunLog),
+		users:                 make(map[string]domain.User),
+		orgs:                  make(map[string]domain.Organization),
+		members:               make(map[string]map[string]memberEntry),
+		projects:              make(map[string]domain.Project),
+		deployments:           make(map[string]domain.Deployment),
+		buckets:               make(map[string]domain.R2Bucket),
+		objects:               make(map[string]map[string]domain.R2Object),
+		databases:             make(map[string]domain.DatabaseInstance),
+		releases:              make(map[string]domain.UpgradeRelease),
+		upgradeRuns:           make(map[string]domain.UpgradeRun),
+		jobs:                  make(map[string]domain.Job),
+		r2Configs:             make(map[string]domain.R2BucketConfig),
+		webhooks:              make(map[string]domain.Webhook),
+		envVars:               make(map[string]domain.EnvVar),
+		apiTokens:             make(map[string]domain.APIToken),
+		bundles:               make(map[string]domain.DeploymentBundle),
+		paymentCustomers:      make(map[string]domain.PaymentCustomer),
+		checkoutSessions:      make(map[string]domain.CheckoutSession),
+		userMFA:               make(map[string]domain.UserMFA),
+		orgSSOConfigs:         make(map[string]domain.OrgSSOConfig),
+		dbBackups:             make(map[string]domain.DatabaseBackup),
+		gitConnections:        make(map[string]domain.GitConnection),
+		gitDeliveries:         make(map[string][]domain.GitHubWebhookDelivery),
+		billingPlans:          make(map[string]domain.BillingPlan),
+		subscriptions:         make(map[string]domain.OrgSubscription),
+		invoices:              make(map[string]domain.Invoice),
+		regions:               make(map[string]domain.Region),
+		obsRollups:            make(map[string]domain.ObservabilityMetricRollup),
+		paymentWebhookEvents:  make(map[string]domain.PaymentWebhookEvent),
+		obsRetentionPolicies:  make(map[string]domain.ObservabilityRetentionPolicy),
+		authTokens:            make(map[string]domain.AuthToken),
+		oauthIdentities:       make(map[string]domain.OAuthIdentity),
+		securityAlerts:        make(map[string][]domain.SecurityAlert),
+		securityPolicies:      make(map[string]domain.OrgSecurityPolicy),
+		migrationRuns:         make(map[string]domain.MigrationRun),
+		sqlSavedQueries:       make(map[string]domain.SQLSavedQuery),
+		uptimeMonitors:        make(map[string]domain.UptimeMonitor),
+		uptimeIncidents:       make(map[string]domain.UptimeIncident),
+		buildConfigs:          make(map[string]domain.ProjectBuildConfig),
+		buildRuns:             make(map[string]domain.BuildRun),
+		buildLogs:             make(map[string][]domain.BuildRunLog),
+		projectAPIKeys:        make(map[string]domain.ProjectAPIKey),
+		projectEndUsers:       make(map[string]domain.ProjectEndUser),
+		projectRLSPolicies:    make(map[string]domain.ProjectRLSPolicy),
+		projectRealtimeEvents: make(map[string][]domain.ProjectRealtimeEvent),
 	}
 	s.seedDemoData()
 	return s

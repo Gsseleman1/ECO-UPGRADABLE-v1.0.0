@@ -1,0 +1,709 @@
+package baas
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/eco-upgradable/control-plane/internal/databases"
+	"github.com/eco-upgradable/control-plane/internal/domain"
+	"github.com/eco-upgradable/control-plane/internal/httputil"
+	"github.com/eco-upgradable/control-plane/internal/identity"
+	"github.com/eco-upgradable/control-plane/internal/observability"
+	"github.com/eco-upgradable/control-plane/internal/store"
+)
+
+var (
+	identRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,62}$`)
+	emailRe = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
+)
+
+const baasJWTAudience = "popdeploy-baas"
+
+type EndUserClaims struct {
+	Sub       string `json:"sub"`
+	Email     string `json:"email"`
+	Name      string `json:"name"`
+	ProjectID string `json:"project_id"`
+	Role      string `json:"role"`
+	Aud       string `json:"aud"`
+	Iat       int64  `json:"iat"`
+	Exp       int64  `json:"exp"`
+}
+
+type Handler struct {
+	Store                     store.Store
+	Broker                    *RealtimeBroker
+	JWTSecret                 string
+	Cipher                    databases.SecretCipher
+	FallbackDatabaseURL       string
+	AllowPrivateNetworkProbes bool
+	Obs                       *observability.Hub
+
+	memMu     sync.RWMutex
+	memTables map[string]map[string][]map[string]any // projectID -> table -> rows
+	memSeq    int64
+}
+
+func (h *Handler) broker() *RealtimeBroker {
+	if h.Broker == nil {
+		h.Broker = NewRealtimeBroker()
+	}
+	return h.Broker
+}
+
+func hashAPIKey(raw string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(raw)))
+	return hex.EncodeToString(sum[:])
+}
+
+func (h *Handler) signEndUserJWT(u domain.ProjectEndUser) (string, error) {
+	secret := h.JWTSecret
+	if secret == "" {
+		secret = "popdeploy-baas-dev-secret"
+	}
+	now := time.Now().UTC()
+	claims := EndUserClaims{
+		Sub:       u.ID,
+		Email:     u.Email,
+		Name:      u.Name,
+		ProjectID: u.ProjectID,
+		Role:      u.Role,
+		Aud:       baasJWTAudience,
+		Iat:       now.Unix(),
+		Exp:       now.Add(24 * time.Hour).Unix(),
+	}
+	hdrBytes, _ := json.Marshal(map[string]string{"alg": "HS256", "typ": "JWT"})
+	payBytes, err := json.Marshal(claims)
+	if err != nil {
+		return "", err
+	}
+	input := base64.RawURLEncoding.EncodeToString(hdrBytes) + "." + base64.RawURLEncoding.EncodeToString(payBytes)
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(input))
+	sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return input + "." + sig, nil
+}
+
+func (h *Handler) verifyEndUserJWT(token, expectedProjectID string) (EndUserClaims, error) {
+	parts := strings.Split(strings.TrimSpace(token), ".")
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+		return EndUserClaims{}, errors.New("malformed token")
+	}
+	hdrBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return EndUserClaims{}, errors.New("invalid token header")
+	}
+	var hdr struct {
+		Alg string `json:"alg"`
+	}
+	if err := json.Unmarshal(hdrBytes, &hdr); err != nil || hdr.Alg != "HS256" {
+		return EndUserClaims{}, errors.New("unsupported jwt alg")
+	}
+	secret := h.JWTSecret
+	if secret == "" {
+		secret = "popdeploy-baas-dev-secret"
+	}
+	input := parts[0] + "." + parts[1]
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(input))
+	expectedSig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	if !hmac.Equal([]byte(expectedSig), []byte(parts[2])) {
+		return EndUserClaims{}, errors.New("invalid token signature")
+	}
+	payBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return EndUserClaims{}, errors.New("invalid token payload")
+	}
+	var c EndUserClaims
+	if err := json.Unmarshal(payBytes, &c); err != nil {
+		return EndUserClaims{}, errors.New("invalid claims")
+	}
+	if c.Aud != baasJWTAudience || c.ProjectID != expectedProjectID || c.Sub == "" {
+		return EndUserClaims{}, errors.New("token project mismatch")
+	}
+	if time.Now().UTC().Unix() > c.Exp {
+		return EndUserClaims{}, errors.New("token expired")
+	}
+	return c, nil
+}
+
+func extractAPIKey(r *http.Request) string {
+	if k := strings.TrimSpace(r.Header.Get("apikey")); k != "" {
+		return k
+	}
+	if k := strings.TrimSpace(r.Header.Get("X-API-Key")); k != "" {
+		return k
+	}
+	return strings.TrimSpace(r.URL.Query().Get("apikey"))
+}
+
+func (h *Handler) authenticateAPIKey(r *http.Request, projectID string) (domain.ProjectAPIKey, error) {
+	raw := extractAPIKey(r)
+	if raw == "" {
+		return domain.ProjectAPIKey{}, errors.New("missing apikey header or query parameter")
+	}
+	key, err := h.Store.GetProjectAPIKeyByHash(r.Context(), projectID, hashAPIKey(raw))
+	if err != nil {
+		return domain.ProjectAPIKey{}, errors.New("invalid project api key")
+	}
+	if key.RevokedAt != nil {
+		return domain.ProjectAPIKey{}, errors.New("api key has been revoked")
+	}
+	_ = h.Store.TouchProjectAPIKey(r.Context(), key.ID, time.Now().UTC())
+	return key, nil
+}
+
+func (h *Handler) optionalEndUser(r *http.Request, projectID string) (EndUserClaims, bool) {
+	authz := strings.TrimSpace(r.Header.Get("Authorization"))
+	if !strings.HasPrefix(strings.ToLower(authz), "bearer ") {
+		return EndUserClaims{}, false
+	}
+	tok := strings.TrimSpace(authz[7:])
+	if tok == "" {
+		return EndUserClaims{}, false
+	}
+	claims, err := h.verifyEndUserJWT(tok, projectID)
+	if err != nil {
+		return EndUserClaims{}, false
+	}
+	return claims, true
+}
+
+// ---------- Console Management Endpoints (Developer Auth / RBAC) ----------
+
+func (h *Handler) ListKeys(w http.ResponseWriter, r *http.Request) {
+	project, _ := identity.CurrentProject(r.Context())
+	keys, err := h.Store.ListProjectAPIKeys(r.Context(), project.ID)
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"project_id": project.ID,
+		"keys":       keys,
+	})
+}
+
+func (h *Handler) CreateKey(w http.ResponseWriter, r *http.Request) {
+	project, _ := identity.CurrentProject(r.Context())
+	user, _ := identity.CurrentUser(r.Context())
+
+	var req struct {
+		Name string `json:"name"`
+		Role string `json:"role"`
+	}
+	if err := httputil.DecodeJSON(r, &req); err != nil {
+		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" {
+		req.Name = "Default Key"
+	}
+	role := strings.ToLower(strings.TrimSpace(req.Role))
+	if role == "" {
+		role = "anon"
+	}
+	if role != "anon" && role != "service_role" {
+		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_role", "role must be anon or service_role", nil)
+		return
+	}
+
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "rng_error", "failed to generate key", nil)
+		return
+	}
+	prefix := "pk_live_"
+	if role == "service_role" {
+		prefix = "sk_live_"
+	}
+	rawKey := prefix + hex.EncodeToString(buf)
+	keyPrefix := rawKey[:16] + "..."
+
+	created, err := h.Store.CreateProjectAPIKey(r.Context(), domain.ProjectAPIKey{
+		ProjectID: project.ID,
+		Name:      req.Name,
+		Role:      role,
+		KeyPrefix: keyPrefix,
+		KeyHash:   hashAPIKey(rawKey),
+		CreatedBy: user.Email,
+		CreatedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
+		return
+	}
+
+	httputil.WriteJSON(w, http.StatusCreated, map[string]any{
+		"key":     created,
+		"raw_key": rawKey,
+	})
+}
+
+func (h *Handler) RevokeKey(w http.ResponseWriter, r *http.Request) {
+	project, _ := identity.CurrentProject(r.Context())
+	keyID := r.PathValue("keyId")
+	if err := h.Store.RevokeProjectAPIKey(r.Context(), project.ID, keyID, time.Now().UTC()); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			httputil.WriteError(w, r, http.StatusNotFound, "not_found", "api key not found", nil)
+			return
+		}
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"revoked": true, "id": keyID})
+}
+
+func (h *Handler) ListEndUsers(w http.ResponseWriter, r *http.Request) {
+	project, _ := identity.CurrentProject(r.Context())
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	users, err := h.Store.ListProjectEndUsers(r.Context(), project.ID, limit)
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"project_id": project.ID,
+		"users":      users,
+	})
+}
+
+func (h *Handler) ToggleBanEndUser(w http.ResponseWriter, r *http.Request) {
+	project, _ := identity.CurrentProject(r.Context())
+	userID := r.PathValue("userId")
+	u, err := h.Store.GetProjectEndUser(r.Context(), project.ID, userID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			httputil.WriteError(w, r, http.StatusNotFound, "not_found", "end user not found", nil)
+			return
+		}
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
+		return
+	}
+	var req struct {
+		Banned *bool `json:"banned"`
+	}
+	_ = httputil.DecodeJSON(r, &req)
+	if req.Banned != nil {
+		u.Banned = *req.Banned
+	} else {
+		u.Banned = !u.Banned
+	}
+	updated, err := h.Store.UpdateProjectEndUser(r.Context(), u)
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"user": updated})
+}
+
+func (h *Handler) DeleteEndUser(w http.ResponseWriter, r *http.Request) {
+	project, _ := identity.CurrentProject(r.Context())
+	userID := r.PathValue("userId")
+	if err := h.Store.DeleteProjectEndUser(r.Context(), project.ID, userID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			httputil.WriteError(w, r, http.StatusNotFound, "not_found", "end user not found", nil)
+			return
+		}
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": userID})
+}
+
+// BuildRLSSQL generates deterministic, safe Postgres RLS SQL from validated identifiers.
+func BuildRLSSQL(schemaName, tableName, policyName, command, usingExpr, checkExpr string, roles []string) (string, error) {
+	if schemaName == "" {
+		schemaName = "public"
+	}
+	if !identRe.MatchString(schemaName) {
+		return "", errors.New("invalid schema_name identifier")
+	}
+	if !identRe.MatchString(tableName) {
+		return "", errors.New("invalid table_name identifier")
+	}
+	if !identRe.MatchString(policyName) {
+		return "", errors.New("invalid policy_name identifier (use letters, digits, underscores)")
+	}
+	cmd := strings.ToUpper(strings.TrimSpace(command))
+	switch cmd {
+	case "SELECT", "INSERT", "UPDATE", "DELETE", "ALL":
+	default:
+		return "", errors.New("command must be SELECT, INSERT, UPDATE, DELETE, or ALL")
+	}
+	if len(roles) == 0 {
+		roles = []string{"authenticated"}
+	}
+	validRoles := make([]string, 0, len(roles))
+	for _, rl := range roles {
+		rl = strings.ToLower(strings.TrimSpace(rl))
+		switch rl {
+		case "public", "anon", "authenticated", "service_role":
+			validRoles = append(validRoles, rl)
+		default:
+			return "", fmt.Errorf("unsupported role %q (allowed: public, anon, authenticated, service_role)", rl)
+		}
+	}
+	usingExpr = strings.TrimSpace(usingExpr)
+	checkExpr = strings.TrimSpace(checkExpr)
+	// Reject statement separators or SQL comments in expressions
+	for _, expr := range []string{usingExpr, checkExpr} {
+		if strings.Contains(expr, ";") || strings.Contains(expr, "--") || strings.Contains(expr, "/*") {
+			return "", errors.New("policy expression must not contain semicolons or SQL comments")
+		}
+	}
+	if usingExpr == "" && cmd != "INSERT" {
+		usingExpr = "true"
+	}
+	if checkExpr == "" && cmd == "INSERT" {
+		checkExpr = "true"
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, `ALTER TABLE "%s"."%s" ENABLE ROW LEVEL SECURITY;
+`, schemaName, tableName)
+	fmt.Fprintf(&b, `DROP POLICY IF EXISTS "%s" ON "%s"."%s";
+`, policyName, schemaName, tableName)
+	fmt.Fprintf(&b, `CREATE POLICY "%s" ON "%s"."%s" FOR %s TO %s`, policyName, schemaName, tableName, cmd, strings.Join(validRoles, ", "))
+	if usingExpr != "" && cmd != "INSERT" {
+		fmt.Fprintf(&b, " USING (%s)", usingExpr)
+	}
+	if checkExpr != "" && (cmd == "INSERT" || cmd == "UPDATE" || cmd == "ALL") {
+		fmt.Fprintf(&b, " WITH CHECK (%s)", checkExpr)
+	}
+	b.WriteString(";")
+	return b.String(), nil
+}
+
+func (h *Handler) ListRLSPolicies(w http.ResponseWriter, r *http.Request) {
+	project, _ := identity.CurrentProject(r.Context())
+	policies, err := h.Store.ListProjectRLSPolicies(r.Context(), project.ID)
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"project_id": project.ID,
+		"policies":   policies,
+	})
+}
+
+func (h *Handler) CreateRLSPolicy(w http.ResponseWriter, r *http.Request) {
+	project, _ := identity.CurrentProject(r.Context())
+	var req struct {
+		SchemaName string   `json:"schema_name"`
+		TableName  string   `json:"table_name"`
+		PolicyName string   `json:"policy_name"`
+		Command    string   `json:"command"`
+		UsingExpr  string   `json:"using_expr"`
+		CheckExpr  string   `json:"check_expr"`
+		Roles      []string `json:"roles"`
+		Enabled    *bool    `json:"enabled"`
+		ApplyNow   bool     `json:"apply_now"`
+	}
+	if err := httputil.DecodeJSON(r, &req); err != nil {
+		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
+		return
+	}
+	if req.SchemaName == "" {
+		req.SchemaName = "public"
+	}
+	if req.Command == "" {
+		req.Command = "SELECT"
+	}
+	if len(req.Roles) == 0 {
+		req.Roles = []string{"authenticated"}
+	}
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+
+	sqlText, err := BuildRLSSQL(req.SchemaName, req.TableName, req.PolicyName, req.Command, req.UsingExpr, req.CheckExpr, req.Roles)
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_policy", err.Error(), nil)
+		return
+	}
+
+	appliedLive := false
+	applyNote := ""
+	if req.ApplyNow {
+		if err := h.applyRLSSQLToLiveDB(r.Context(), project.ID, req.SchemaName, req.TableName, sqlText); err != nil {
+			applyNote = err.Error()
+		} else {
+			appliedLive = true
+		}
+	}
+
+	pol, err := h.Store.CreateProjectRLSPolicy(r.Context(), domain.ProjectRLSPolicy{
+		ProjectID:  project.ID,
+		SchemaName: req.SchemaName,
+		TableName:  req.TableName,
+		PolicyName: req.PolicyName,
+		Command:    strings.ToUpper(strings.TrimSpace(req.Command)),
+		UsingExpr:  strings.TrimSpace(req.UsingExpr),
+		CheckExpr:  strings.TrimSpace(req.CheckExpr),
+		Roles:      req.Roles,
+		Enabled:    enabled,
+		AppliedSQL: sqlText,
+		CreatedAt:  time.Now().UTC(),
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			httputil.WriteError(w, r, http.StatusConflict, "policy_exists", "a policy with that name already exists on this table", nil)
+			return
+		}
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
+		return
+	}
+
+	httputil.WriteJSON(w, http.StatusCreated, map[string]any{
+		"policy":       pol,
+		"applied_live": appliedLive,
+		"apply_note":   applyNote,
+	})
+}
+
+func (h *Handler) DeleteRLSPolicy(w http.ResponseWriter, r *http.Request) {
+	project, _ := identity.CurrentProject(r.Context())
+	policyID := r.PathValue("policyId")
+	if err := h.Store.DeleteProjectRLSPolicy(r.Context(), project.ID, policyID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			httputil.WriteError(w, r, http.StatusNotFound, "not_found", "rls policy not found", nil)
+			return
+		}
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": policyID})
+}
+
+func (h *Handler) ListRealtimeEvents(w http.ResponseWriter, r *http.Request) {
+	project, _ := identity.CurrentProject(r.Context())
+	table := strings.TrimSpace(r.URL.Query().Get("table"))
+	limit := 50
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	events, err := h.Store.ListProjectRealtimeEvents(r.Context(), project.ID, table, limit)
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"project_id":         project.ID,
+		"active_subscribers": h.broker().SubscriberCount(project.ID),
+		"events":             events,
+	})
+}
+
+// ---------- Public Project BaaS End-User Auth Endpoints ----------
+
+func (h *Handler) EndUserSignUp(w http.ResponseWriter, r *http.Request) {
+	projectID := r.PathValue("projectId")
+	if _, err := h.authenticateAPIKey(r, projectID); err != nil {
+		httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_api_key", err.Error(), nil)
+		return
+	}
+	var req struct {
+		Email    string         `json:"email"`
+		Password string         `json:"password"`
+		Name     string         `json:"name"`
+		Metadata map[string]any `json:"metadata"`
+	}
+	if err := httputil.DecodeJSON(r, &req); err != nil {
+		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if !emailRe.MatchString(email) {
+		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_email", "a valid email address is required", nil)
+		return
+	}
+	if len(req.Password) < 6 {
+		httputil.WriteError(w, r, http.StatusBadRequest, "weak_password", "password must be at least 6 characters", nil)
+		return
+	}
+	pwHash, err := identity.HashPassword(req.Password)
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_password", err.Error(), nil)
+		return
+	}
+	now := time.Now().UTC()
+	created, err := h.Store.CreateProjectEndUser(r.Context(), domain.ProjectEndUser{
+		ProjectID:      projectID,
+		Email:          email,
+		Name:           strings.TrimSpace(req.Name),
+		PasswordHash:   pwHash,
+		Role:           "authenticated",
+		Metadata:       req.Metadata,
+		EmailConfirmed: true,
+		Banned:         false,
+		LastSignInAt:   &now,
+		CreatedAt:      now,
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			httputil.WriteError(w, r, http.StatusConflict, "user_exists", "an account with this email already exists in this project", nil)
+			return
+		}
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
+		return
+	}
+	tok, err := h.signEndUserJWT(created)
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "token_error", "failed to sign session token", nil)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusCreated, map[string]any{
+		"access_token": tok,
+		"token_type":   "bearer",
+		"expires_in":   86400,
+		"user":         created,
+	})
+}
+
+func (h *Handler) EndUserLogin(w http.ResponseWriter, r *http.Request) {
+	projectID := r.PathValue("projectId")
+	if _, err := h.authenticateAPIKey(r, projectID); err != nil {
+		httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_api_key", err.Error(), nil)
+		return
+	}
+	var req struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := httputil.DecodeJSON(r, &req); err != nil {
+		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
+		return
+	}
+	u, err := h.Store.GetProjectEndUserByEmail(r.Context(), projectID, req.Email)
+	if err != nil || !identity.VerifyPassword(u.PasswordHash, req.Password) {
+		httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_credentials", "invalid email or password", nil)
+		return
+	}
+	if u.Banned {
+		httputil.WriteError(w, r, http.StatusForbidden, "user_banned", "this user account has been suspended", nil)
+		return
+	}
+	now := time.Now().UTC()
+	u.LastSignInAt = &now
+	updated, err := h.Store.UpdateProjectEndUser(r.Context(), u)
+	if err == nil {
+		u = updated
+	}
+	tok, err := h.signEndUserJWT(u)
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "token_error", "failed to sign session token", nil)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"access_token": tok,
+		"token_type":   "bearer",
+		"expires_in":   86400,
+		"user":         u,
+	})
+}
+
+func (h *Handler) EndUserGetMe(w http.ResponseWriter, r *http.Request) {
+	projectID := r.PathValue("projectId")
+	if _, err := h.authenticateAPIKey(r, projectID); err != nil {
+		httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_api_key", err.Error(), nil)
+		return
+	}
+	claims, ok := h.optionalEndUser(r, projectID)
+	if !ok {
+		httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_token", "valid end-user bearer token required", nil)
+		return
+	}
+	u, err := h.Store.GetProjectEndUser(r.Context(), projectID, claims.Sub)
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusUnauthorized, "user_not_found", "user no longer exists", nil)
+		return
+	}
+	if u.Banned {
+		httputil.WriteError(w, r, http.StatusForbidden, "user_banned", "this user account has been suspended", nil)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"user": u})
+}
+
+// ---------- Public Realtime SSE Stream ----------
+
+func (h *Handler) RealtimeStream(w http.ResponseWriter, r *http.Request) {
+	projectID := r.PathValue("projectId")
+	if _, err := h.authenticateAPIKey(r, projectID); err != nil {
+		httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_api_key", err.Error(), nil)
+		return
+	}
+	table := strings.TrimSpace(r.URL.Query().Get("table"))
+	if table != "" && table != "*" && !identRe.MatchString(table) {
+		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_table", "invalid table name", nil)
+		return
+	}
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "streaming_unsupported", "streaming unsupported", nil)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	ch, unsub := h.broker().Subscribe(projectID, table)
+	defer unsub()
+
+	// Send connected event immediately
+	connPayload, _ := json.Marshal(map[string]any{
+		"project_id": projectID,
+		"table":      table,
+		"status":     "subscribed",
+		"timestamp":  time.Now().UTC().Format(time.RFC3339),
+	})
+	fmt.Fprintf(w, "event: connected\ndata: %s\n\n", connPayload)
+	flusher.Flush()
+
+	keepalive := time.NewTicker(15 * time.Second)
+	defer keepalive.Stop()
+
+	ctx := r.Context()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-keepalive.C:
+			fmt.Fprint(w, ": keepalive\n\n")
+			flusher.Flush()
+		case ev := <-ch:
+			data, err := json.Marshal(ev)
+			if err != nil {
+				continue
+			}
+			fmt.Fprintf(w, "id: %d\nevent: postgres_changes\ndata: %s\n\n", ev.ID, data)
+			flusher.Flush()
+		}
+	}
+}

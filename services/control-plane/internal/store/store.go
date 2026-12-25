@@ -271,4 +271,25 @@ type Store interface {
 	ListBuildRuns(ctx context.Context, projectID string, limit int) ([]domain.BuildRun, error)
 	AppendBuildLog(ctx context.Context, entry domain.BuildRunLog) (domain.BuildRunLog, error)
 	ListBuildLogs(ctx context.Context, buildID string, limit int) ([]domain.BuildRunLog, error)
+
+	// Upgrade 17: Project End-User Auth (BaaS), Auto-REST, Visual RLS & Realtime
+	ListProjectAPIKeys(ctx context.Context, projectID string) ([]domain.ProjectAPIKey, error)
+	GetProjectAPIKeyByHash(ctx context.Context, projectID, keyHash string) (domain.ProjectAPIKey, error)
+	CreateProjectAPIKey(ctx context.Context, key domain.ProjectAPIKey) (domain.ProjectAPIKey, error)
+	RevokeProjectAPIKey(ctx context.Context, projectID, keyID string, revokedAt time.Time) error
+	TouchProjectAPIKey(ctx context.Context, keyID string, usedAt time.Time) error
+
+	ListProjectEndUsers(ctx context.Context, projectID string, limit int) ([]domain.ProjectEndUser, error)
+	GetProjectEndUserByEmail(ctx context.Context, projectID, email string) (domain.ProjectEndUser, error)
+	GetProjectEndUser(ctx context.Context, projectID, userID string) (domain.ProjectEndUser, error)
+	CreateProjectEndUser(ctx context.Context, user domain.ProjectEndUser) (domain.ProjectEndUser, error)
+	UpdateProjectEndUser(ctx context.Context, user domain.ProjectEndUser) (domain.ProjectEndUser, error)
+	DeleteProjectEndUser(ctx context.Context, projectID, userID string) error
+
+	ListProjectRLSPolicies(ctx context.Context, projectID string) ([]domain.ProjectRLSPolicy, error)
+	CreateProjectRLSPolicy(ctx context.Context, pol domain.ProjectRLSPolicy) (domain.ProjectRLSPolicy, error)
+	DeleteProjectRLSPolicy(ctx context.Context, projectID, policyID string) error
+
+	InsertProjectRealtimeEvent(ctx context.Context, ev domain.ProjectRealtimeEvent) (domain.ProjectRealtimeEvent, error)
+	ListProjectRealtimeEvents(ctx context.Context, projectID, tableName string, limit int) ([]domain.ProjectRealtimeEvent, error)
 }

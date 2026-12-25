@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/eco-upgradable/control-plane/internal/audit"
+	"github.com/eco-upgradable/control-plane/internal/baas"
 	"github.com/eco-upgradable/control-plane/internal/billing"
 	"github.com/eco-upgradable/control-plane/internal/builds"
 	"github.com/eco-upgradable/control-plane/internal/bundles"
@@ -65,6 +66,8 @@ type Deps struct {
 	Workers *workers.Handler
 	// Upgrade 15 (optional; built from config if nil)
 	BuildRunner *builds.Runner
+	// Upgrade 17 (optional; built from config if nil)
+	BaaSBroker *baas.RealtimeBroker
 }
 
 // New builds the HTTP handler with explicit dependencies.
@@ -554,6 +557,39 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("GET /api/v1/templates", tplH.List)
 	mux.HandleFunc("POST /api/v1/orgs/{orgId}/templates/deploy", guard.RequireOrgRole(domain.RoleDeveloper, tplH.Deploy))
 	mux.HandleFunc("GET /api/v1/orgs/{orgId}/templates/launches", guard.RequireOrgRole(domain.RoleViewer, tplH.ListLaunches))
+
+	// Upgrade 17: Project End-User Auth (BaaS), Auto-REST API, Visual RLS & Realtime Stream
+	baasBroker := deps.BaaSBroker
+	if baasBroker == nil {
+		baasBroker = baas.NewRealtimeBroker()
+	}
+	baasH := &baas.Handler{
+		Store:                     st,
+		Broker:                    baasBroker,
+		JWTSecret:                 cfg.JWTSecret,
+		Cipher:                    ring,
+		FallbackDatabaseURL:       cfg.TenantDatabaseURL,
+		AllowPrivateNetworkProbes: cfg.AllowPrivateNetworkProbes,
+		Obs:                       obs,
+	}
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/baas/keys", guard.RequireProjectRole(domain.RoleViewer, baasH.ListKeys))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/projects/{projectId}/baas/keys", guard.RequireProjectRole(domain.RoleDeveloper, baasH.CreateKey))
+	mux.HandleFunc("DELETE /api/v1/orgs/{orgId}/projects/{projectId}/baas/keys/{keyId}", guard.RequireProjectRole(domain.RoleDeveloper, baasH.RevokeKey))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/baas/users", guard.RequireProjectRole(domain.RoleViewer, baasH.ListEndUsers))
+	mux.HandleFunc("PATCH /api/v1/orgs/{orgId}/projects/{projectId}/baas/users/{userId}/ban", guard.RequireProjectRole(domain.RoleDeveloper, baasH.ToggleBanEndUser))
+	mux.HandleFunc("DELETE /api/v1/orgs/{orgId}/projects/{projectId}/baas/users/{userId}", guard.RequireProjectRole(domain.RoleDeveloper, baasH.DeleteEndUser))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/baas/rls", guard.RequireProjectRole(domain.RoleViewer, baasH.ListRLSPolicies))
+	mux.HandleFunc("POST /api/v1/orgs/{orgId}/projects/{projectId}/baas/rls", guard.RequireProjectRole(domain.RoleDeveloper, baasH.CreateRLSPolicy))
+	mux.HandleFunc("DELETE /api/v1/orgs/{orgId}/projects/{projectId}/baas/rls/{policyId}", guard.RequireProjectRole(domain.RoleDeveloper, baasH.DeleteRLSPolicy))
+	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/baas/realtime/events", guard.RequireProjectRole(domain.RoleViewer, baasH.ListRealtimeEvents))
+	mux.HandleFunc("POST /api/v1/baas/{projectId}/auth/signup", baasH.EndUserSignUp)
+	mux.HandleFunc("POST /api/v1/baas/{projectId}/auth/login", baasH.EndUserLogin)
+	mux.HandleFunc("GET /api/v1/baas/{projectId}/auth/user", baasH.EndUserGetMe)
+	mux.HandleFunc("GET /api/v1/baas/{projectId}/rest/{table}", baasH.HandleREST)
+	mux.HandleFunc("POST /api/v1/baas/{projectId}/rest/{table}", baasH.HandleREST)
+	mux.HandleFunc("PATCH /api/v1/baas/{projectId}/rest/{table}", baasH.HandleREST)
+	mux.HandleFunc("DELETE /api/v1/baas/{projectId}/rest/{table}", baasH.HandleREST)
+	mux.HandleFunc("GET /api/v1/baas/{projectId}/realtime/stream", baasH.RealtimeStream)
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusNotFound, "route_not_found", "no route matches "+r.Method+" "+r.URL.Path, nil)

@@ -1,0 +1,299 @@
+// @popdeploy/sdk — Zero-dependency client for PopDeploy BaaS (Auth, Auto-REST & Realtime)
+
+export interface PopDeployUser {
+  id: string;
+  project_id: string;
+  email: string;
+  name: string;
+  role: string;
+  metadata?: Record<string, unknown>;
+  email_confirmed: boolean;
+  banned: boolean;
+  last_sign_in_at?: string;
+  created_at: string;
+}
+
+export interface PopDeploySession {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+  user: PopDeployUser;
+}
+
+export interface PopDeployResult<T> {
+  data: T | null;
+  count?: number;
+  error: { code: string; message: string; status: number } | null;
+}
+
+export interface RealtimeChangePayload<T = Record<string, unknown>> {
+  id: number;
+  project_id: string;
+  schema_name: string;
+  table_name: string;
+  event_type: "INSERT" | "UPDATE" | "DELETE";
+  record: T;
+  old_record: T;
+  actor_user_id?: string;
+  created_at: string;
+}
+
+export interface ClientOptions {
+  /** Base PopDeploy API URL (defaults to https://api.popdeploy.dev or derived from projectUrl). */
+  apiBaseUrl?: string;
+  fetch?: typeof fetch;
+}
+
+interface FilterItem {
+  col: string;
+  op: "eq" | "neq" | "gt" | "lt" | "ilike";
+  val: string;
+}
+
+function parseProjectEndpoint(projectUrl: string, apiBaseUrl?: string): { baseUrl: string; projectId: string } {
+  const trimmed = projectUrl.replace(/\/+$/, "");
+  // Accept full URL like https://api.popdeploy.dev/api/v1/baas/proj_123 OR bare project ID
+  const m = trimmed.match(/^(https?:\/\/[^/]+)\/api\/v1\/baas\/([^/]+)$/);
+  if (m) {
+    return { baseUrl: m[1], projectId: m[2] };
+  }
+  const base = (apiBaseUrl || "https://api.popdeploy.dev").replace(/\/+$/, "");
+  return { baseUrl: base, projectId: trimmed };
+}
+
+class QueryBuilder<T = Record<string, unknown>> implements PromiseLike<PopDeployResult<T[]>> {
+  private cols = "*";
+  private filters: FilterItem[] = [];
+  private orderSpec = "";
+  private limitNum?: number;
+  private offsetNum?: number;
+
+  constructor(
+    private readonly client: PopDeployClient,
+    private readonly table: string
+  ) {}
+
+  select(columns = "*"): this {
+    this.cols = columns;
+    return this;
+  }
+
+  eq(column: string, value: string | number | boolean): this {
+    this.filters.push({ col: column, op: "eq", val: String(value) });
+    return this;
+  }
+
+  neq(column: string, value: string | number | boolean): this {
+    this.filters.push({ col: column, op: "neq", val: String(value) });
+    return this;
+  }
+
+  gt(column: string, value: string | number): this {
+    this.filters.push({ col: column, op: "gt", val: String(value) });
+    return this;
+  }
+
+  lt(column: string, value: string | number): this {
+    this.filters.push({ col: column, op: "lt", val: String(value) });
+    return this;
+  }
+
+  ilike(column: string, pattern: string): this {
+    this.filters.push({ col: column, op: "ilike", val: pattern });
+    return this;
+  }
+
+  order(column: string, opts?: { ascending?: boolean }): this {
+    const dir = opts?.ascending === false ? "desc" : "asc";
+    this.orderSpec = `${column}.${dir}`;
+    return this;
+  }
+
+  limit(count: number): this {
+    this.limitNum = count;
+    return this;
+  }
+
+  offset(count: number): this {
+    this.offsetNum = count;
+    return this;
+  }
+
+  private buildQuery(includeSelect: boolean): string {
+    const params = new URLSearchParams();
+    if (includeSelect && this.cols && this.cols !== "*") params.set("select", this.cols);
+    if (this.orderSpec) params.set("order", this.orderSpec);
+    if (this.limitNum !== undefined) params.set("limit", String(this.limitNum));
+    if (this.offsetNum !== undefined) params.set("offset", String(this.offsetNum));
+    for (const f of this.filters) {
+      params.append(f.col, `${f.op}.${f.val}`);
+    }
+    const qs = params.toString();
+    return qs ? `?${qs}` : "";
+  }
+
+  async execute(): Promise<PopDeployResult<T[]>> {
+    return this.client._request<T[]>("GET", `/rest/${encodeURIComponent(this.table)}${this.buildQuery(true)}`);
+  }
+
+  then<TResult1 = PopDeployResult<T[]>, TResult2 = never>(
+    onfulfilled?: ((value: PopDeployResult<T[]>) => TResult1 | PromiseLike<TResult1>) | null,
+    onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null
+  ): Promise<TResult1 | TResult2> {
+    return this.execute().then(onfulfilled, onrejected);
+  }
+
+  async insert(row: Record<string, unknown>): Promise<PopDeployResult<T[]>> {
+    return this.client._request<T[]>("POST", `/rest/${encodeURIComponent(this.table)}`, row);
+  }
+
+  async update(patch: Record<string, unknown>): Promise<PopDeployResult<T[]>> {
+    return this.client._request<T[]>("PATCH", `/rest/${encodeURIComponent(this.table)}${this.buildQuery(false)}`, patch);
+  }
+
+  async delete(): Promise<PopDeployResult<T[]>> {
+    return this.client._request<T[]>("DELETE", `/rest/${encodeURIComponent(this.table)}${this.buildQuery(false)}`);
+  }
+}
+
+class RealtimeChannel {
+  private listeners: Array<{
+    event: string;
+    callback: (payload: RealtimeChangePayload) => void;
+  }> = [];
+  private es: EventSource | null = null;
+
+  constructor(
+    private readonly client: PopDeployClient,
+    private readonly table: string
+  ) {}
+
+  on(
+    event: "postgres_changes",
+    callback: (payload: RealtimeChangePayload) => void
+  ): this {
+    this.listeners.push({ event, callback });
+    return this;
+  }
+
+  subscribe(): { unsubscribe: () => void } {
+    const url = this.client._realtimeUrl(this.table);
+    if (typeof EventSource !== "undefined") {
+      this.es = new EventSource(url);
+      this.es.addEventListener("postgres_changes", (ev: MessageEvent) => {
+        try {
+          const parsed = JSON.parse(ev.data) as RealtimeChangePayload;
+          for (const l of this.listeners) {
+            if (l.event === "postgres_changes") l.callback(parsed);
+          }
+        } catch {
+          // ignore malformed event frames
+        }
+      });
+    }
+    return {
+      unsubscribe: () => {
+        if (this.es) {
+          this.es.close();
+          this.es = null;
+        }
+      },
+    };
+  }
+}
+
+export class PopDeployClient {
+  private readonly baseUrl: string;
+  private readonly projectId: string;
+  private readonly apiKey: string;
+  private readonly fetchImpl: typeof fetch;
+  private accessToken: string | null = null;
+
+  public readonly auth: {
+    signUp: (params: { email: string; password: string; name?: string; metadata?: Record<string, unknown> }) => Promise<PopDeployResult<PopDeploySession>>;
+    signInWithPassword: (params: { email: string; password: string }) => Promise<PopDeployResult<PopDeploySession>>;
+    getUser: () => Promise<PopDeployResult<PopDeployUser>>;
+    signOut: () => Promise<{ error: null }>;
+  };
+
+  constructor(projectUrl: string, apiKey: string, options?: ClientOptions) {
+    const parsed = parseProjectEndpoint(projectUrl, options?.apiBaseUrl);
+    this.baseUrl = parsed.baseUrl;
+    this.projectId = parsed.projectId;
+    this.apiKey = apiKey;
+    this.fetchImpl = options?.fetch ?? globalThis.fetch.bind(globalThis);
+
+    this.auth = {
+      signUp: async (params) => {
+        const res = await this._rawRequest<PopDeploySession>("POST", "/auth/signup", params);
+        if (res.data?.access_token) this.accessToken = res.data.access_token;
+        return res;
+      },
+      signInWithPassword: async (params) => {
+        const res = await this._rawRequest<PopDeploySession>("POST", "/auth/login", params);
+        if (res.data?.access_token) this.accessToken = res.data.access_token;
+        return res;
+      },
+      getUser: async () => {
+        const res = await this._rawRequest<{ user: PopDeployUser }>("GET", "/auth/user");
+        return { data: res.data?.user ?? null, error: res.error };
+      },
+      signOut: async () => {
+        this.accessToken = null;
+        return { error: null };
+      },
+    };
+  }
+
+  from<T = Record<string, unknown>>(table: string): QueryBuilder<T> {
+    return new QueryBuilder<T>(this, table);
+  }
+
+  channel(table = "*"): RealtimeChannel {
+    return new RealtimeChannel(this, table);
+  }
+
+  _realtimeUrl(table: string): string {
+    const params = new URLSearchParams({ apikey: this.apiKey });
+    if (table && table !== "*") params.set("table", table);
+    return `${this.baseUrl}/api/v1/baas/${encodeURIComponent(this.projectId)}/realtime/stream?${params.toString()}`;
+  }
+
+  async _rawRequest<T>(method: string, path: string, body?: unknown): Promise<PopDeployResult<T>> {
+    const headers: Record<string, string> = {
+      apikey: this.apiKey,
+      "Content-Type": "application/json",
+    };
+    if (this.accessToken) {
+      headers["Authorization"] = `Bearer ${this.accessToken}`;
+    }
+    const resp = await this.fetchImpl(`${this.baseUrl}/api/v1/baas/${encodeURIComponent(this.projectId)}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const errObj = (json as { error?: { code?: string; message?: string } }).error;
+      return {
+        data: null,
+        error: {
+          code: errObj?.code ?? "request_failed",
+          message: errObj?.message ?? resp.statusText,
+          status: resp.status,
+        },
+      };
+    }
+    return { data: json as T, error: null };
+  }
+
+  async _request<T>(method: string, path: string, body?: unknown): Promise<PopDeployResult<T>> {
+    const res = await this._rawRequest<{ data?: T; count?: number }>(method, path, body);
+    if (res.error) return { data: null, error: res.error };
+    return { data: (res.data?.data ?? null) as T | null, count: res.data?.count, error: null };
+  }
+}
+
+export function createClient(projectUrl: string, apiKey: string, options?: ClientOptions): PopDeployClient {
+  return new PopDeployClient(projectUrl, apiKey, options);
+}

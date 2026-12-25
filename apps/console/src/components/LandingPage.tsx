@@ -42,9 +42,9 @@ const STACK = [
   },
   {
     icon: Globe,
-    title: "Custom Domains & Auth",
-    desc: "Attach your own domains with automatic DNS verification and SSL, plus secure email sign-up, verification and password reset.",
-    points: ["DNS verification", "Automatic SSL", "Email auth & MFA"],
+    title: "BaaS Auth, Auto-REST & Realtime",
+    desc: "Built-in End-User Auth, Auto-Generated Postgres REST API, Visual RLS Policy Builder, Realtime SSE streams, and @popdeploy/sdk — plus custom domains & SSL.",
+    points: ["End-User Auth & Visual RLS", "Auto-REST + Realtime SSE", "@popdeploy/sdk + Custom SSL"],
   },
 ];
 

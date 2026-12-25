@@ -287,14 +287,14 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
     await page.getByTestId("open-guided-tour-btn").click();
     const modal = page.getByTestId("guided-tour-modal");
     await expect(modal).toBeVisible();
-    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 1 of 8");
+    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 1 of 10");
 
     await modal.getByTestId("guided-tour-next").click();
-    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 2 of 8");
+    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 2 of 10");
     await expect(modal).toContainText("Edge Deployments & GitHub Auto-Deploy");
 
     await modal.getByTestId("guided-tour-pill-observability").click();
-    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 6 of 8");
+    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 6 of 10");
     await expect(modal).toContainText("Live Worker Observability & Logs");
 
     await modal.getByTestId("guided-tour-take-me-there").click();
@@ -319,9 +319,9 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
     await expect(page.getByTestId("guide-card-databases")).toBeHidden();
 
     await page.getByTestId("checklist-toggle-first-deploy").click();
-    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 5 completed (20%)");
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 6 completed (17%)");
     await page.reload();
-    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 5 completed (20%)");
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 6 completed (17%)");
   });
 
   test("19. /welcome displays Why PopDeploy Replaces Vercel + Supabase comparison table", async ({ page }) => {
@@ -904,5 +904,46 @@ test.describe("Upgrade 16: production never falls back to Demo Mode", () => {
       await page.waitForTimeout(800);
       expect(new URL(page.url()).pathname).toBe(route);
     }
+  });
+});
+
+
+test.describe("Upgrade 17: Backend & SDK (BaaS) + Guide Showcase", () => {
+  test("33. Upgrade 17: /baas API Keys, End-User Auth, Visual RLS, and Auto-REST & Realtime Playground", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/baas");
+    await expect(page.getByRole("heading", { name: /Backend & SDK/i })).toBeVisible({ timeout: 15_000 });
+
+    // 1. Generate an anon API key and verify pk_live_ secret is revealed
+    await page.getByPlaceholder(/Key name/i).fill("E2E Web Client");
+    await page.getByRole("button", { name: /Generate API Key/i }).click();
+    await expect(page.locator("code", { hasText: "pk_live_" }).first()).toBeVisible({ timeout: 10_000 });
+
+    // 2. Switch to End-User Auth tab and create a test end-user
+    await page.getByRole("button", { name: /End-User Auth/i }).click();
+    const euEmail = "e2e-baas-" + Date.now() + "@popdeploy.dev";
+    await page.getByPlaceholder("customer@yourapp.com").fill(euEmail);
+    await page.getByPlaceholder("Full name").fill("E2E Customer");
+    await page.getByRole("button", { name: /Create End-User/i }).click();
+    await expect(page.getByText(euEmail).first()).toBeVisible({ timeout: 10_000 });
+
+    // 3. Switch to Visual RLS Policies tab and create a policy
+    await page.getByRole("button", { name: /Visual RLS Policies/i }).click();
+    await page.getByRole("button", { name: /Authenticated full access/i }).click();
+    await page.getByPlaceholder(/Policy name/i).fill("e2e_auth_policy_" + (Date.now() % 10000));
+    await page.getByRole("button", { name: /Save & Apply RLS Policy/i }).click();
+    await expect(page.getByText(/e2e_auth_policy_/i).first()).toBeVisible({ timeout: 10_000 });
+
+    // 4. Switch to Auto-REST & Realtime tab and run a POST request
+    await page.getByRole("button", { name: /Auto-REST & Realtime/i }).click();
+    await page.getByRole("button", { name: /Run POST Request/i }).click();
+    await expect(page.getByText(/Edge Pro Pack/i).first()).toBeVisible({ timeout: 10_000 });
+  });
+
+  test("34. Upgrade 17: /guide showcases Why PopDeploy Beats Vercel + Supabase and BaaS walkthrough", async ({ page }) => {
+    await page.goto("/guide");
+    await expect(page.getByTestId("why-popdeploy-wins-card")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/Why PopDeploy Beats Vercel \+ Supabase Together/i)).toBeVisible();
+    await expect(page.getByText(/@popdeploy\/sdk/i).first()).toBeVisible();
   });
 });

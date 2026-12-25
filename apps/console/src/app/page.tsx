@@ -239,6 +239,26 @@ function OverviewPage() {
         </span>
       </Link>
 
+      {/* Upgrade 17: BaaS Auth, Auto-REST, Visual RLS & @popdeploy/sdk quick-access strip */}
+      <Link
+        href="/baas"
+        data-testid="overview-baas-strip"
+        className="group relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-xl border border-white/10 bg-[#0b0b0e] px-4 py-3 transition hover:border-red-500/45"
+      >
+        <span className="flex items-center gap-3">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-red-500/35 bg-red-500/15 text-red-400">
+            <Database className="h-4 w-4" />
+          </span>
+          <span>
+            <span className="block text-sm font-semibold text-white">Backend &amp; SDK (BaaS Auth · Auto-REST · Visual RLS · Realtime)</span>
+            <span className="block text-xs text-zinc-400">Generate pk_live_* keys, manage app end-users, enforce Row-Level Security visually, and stream postgres_changes via @popdeploy/sdk.</span>
+          </span>
+        </span>
+        <span className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-black px-3 py-1.5 text-xs font-semibold text-white transition group-hover:border-red-500/50 group-hover:text-red-300">
+          Open Backend &amp; SDK <ChevronRight className="h-3.5 w-3.5" />
+        </span>
+      </Link>
+
       {/* Page header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>

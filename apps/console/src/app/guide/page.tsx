@@ -131,6 +131,50 @@ export default function GuidePage() {
         </div>
       </div>
 
+      {/* Upgrade 17: Why PopDeploy Beats Vercel + Supabase Together */}
+      <section
+        data-testid="why-popdeploy-wins-card"
+        className="rounded-2xl border border-red-500/30 bg-gradient-to-br from-red-950/25 via-[#0b0b0e] to-[#09090b] p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-semibold uppercase tracking-wider text-red-400">
+              One Unified Platform vs. Stitching Two Clouds
+            </div>
+            <h2 className="mt-1 text-xl font-bold text-white">
+              Why PopDeploy Beats Vercel + Supabase Together
+            </h2>
+            <p className="mt-1 text-xs text-zinc-400">
+              Stop paying two bills, syncing secrets across two dashboards, and paying egress fees. PopDeploy unifies edge compute, database, storage, and BaaS in one console.
+            </p>
+          </div>
+          <Link
+            href="/baas"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-500"
+          >
+            Try Backend &amp; SDK <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="rounded-xl border border-white/10 bg-black/60 p-3.5 space-y-1">
+            <div className="font-semibold text-white">BaaS Auth + Auto-REST + RLS</div>
+            <p className="text-zinc-400">Project-scoped end-user auth, Auto-REST CRUD API, Visual RLS builder, Realtime SSE streams, and zero-dependency <code className="text-zinc-200">@popdeploy/sdk</code>.</p>
+          </div>
+          <div className="rounded-xl border border-white/10 bg-black/60 p-3.5 space-y-1">
+            <div className="font-semibold text-white">Git-to-Build &amp; 1-Click Templates</div>
+            <p className="text-zinc-400">Auto-detects Next.js, Vite, Astro, Hono, and Workers with live SSE build logs, PR previews, and instant starter templates.</p>
+          </div>
+          <div className="rounded-xl border border-white/10 bg-black/60 p-3.5 space-y-1">
+            <div className="font-semibold text-white">Postgres 17 SQL Studio + $0 Egress R2</div>
+            <p className="text-zinc-400">In-browser SQL editor, table explorer, database branching, and Cloudflare R2 object storage with zero egress fees.</p>
+          </div>
+          <div className="rounded-xl border border-white/10 bg-black/60 p-3.5 space-y-1">
+            <div className="font-semibold text-white">Live SSE Logs &amp; Uptime Alerts</div>
+            <p className="text-zinc-400">Real-time edge log streaming plus automatic downtime and 5xx spike alerting built right into Observability.</p>
+          </div>
+        </div>
+      </section>
+
       {/* Your First 5 Minutes Checklist */}
       <section
         data-testid="first-five-minutes-card"
