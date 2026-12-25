@@ -23,6 +23,7 @@ import { useConsole } from "@/components/ConsoleProvider";
 import { LandingPage } from "@/components/LandingPage";
 import { UsageSummaryCard } from "@/components/UsageSummaryCard";
 import { OnboardingChecklist } from "@/components/onboarding-checklist";
+import { openGuidedTour } from "@/lib/tutorial-steps";
 import { EmptyState, ErrorBanner, SkeletonCards, SkeletonTable } from "@/components/ui";
 
 function relativeTime(iso?: string): string {
@@ -227,10 +228,18 @@ function OverviewPage() {
         <div className="flex items-center gap-2">
           <button
             type="button"
+            onClick={openGuidedTour}
+            data-testid="overview-start-tour-btn"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/35 bg-red-500/10 px-3 py-2.5 text-sm font-medium text-red-200 transition hover:bg-red-500/20 hover:text-white"
+          >
+            <Sparkles className="h-4 w-4 text-red-400" /> Start Guided Tour
+          </button>
+          <button
+            type="button"
             onClick={openQuickstart}
             className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0d0d10] px-3 py-2.5 text-sm font-medium text-zinc-300 transition hover:border-white/20 hover:text-white"
           >
-            <Sparkles className="h-4 w-4 text-red-400" /> Quickstart
+            Quickstart
           </button>
           <Link
             href="/deployments"

@@ -150,9 +150,17 @@ export default function LoginPage() {
         password: suPassword,
         org_name: suOrg.trim() || undefined,
       });
-      if (res.verification_preview_token && typeof window !== "undefined") {
+      if (typeof window !== "undefined") {
         try {
-          window.sessionStorage.setItem("popdeploy_verify_preview", res.verification_preview_token);
+          window.sessionStorage.setItem("popdeploy_launch_tour", "1");
+          if (res.verification_preview_token) {
+            window.sessionStorage.setItem("popdeploy_verify_preview", res.verification_preview_token);
+          }
+          if (res.verification_error) {
+            window.sessionStorage.setItem("popdeploy_verify_error", res.verification_error);
+          } else {
+            window.sessionStorage.removeItem("popdeploy_verify_error");
+          }
         } catch {
           // ignore storage failures
         }

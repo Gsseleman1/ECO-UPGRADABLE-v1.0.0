@@ -1,0 +1,238 @@
+export type GuideCategory =
+  | "Core"
+  | "Data & Storage"
+  | "Edge & Routing"
+  | "Operations & Security";
+
+export interface TutorialStep {
+  id: string;
+  number: number;
+  title: string;
+  shortTitle: string;
+  category: GuideCategory;
+  href: string;
+  ctaLabel: string;
+  summary: string;
+  howTo: [string, string, string];
+  proTip: string;
+  keywords: string[];
+}
+
+export interface FirstFiveMinutesItem {
+  id: string;
+  title: string;
+  description: string;
+  href: string;
+  actionLabel: string;
+  estimatedTime: string;
+}
+
+export const TOUR_OPEN_EVENT = "popdeploy:open-tour";
+export const TOUR_LAUNCH_STORAGE_KEY = "popdeploy_launch_tour";
+export const TOUR_COMPLETED_STEPS_KEY = "popdeploy.tour.completedSteps";
+export const TOUR_FINISHED_KEY = "popdeploy.tour.completed";
+export const GUIDE_CHECKLIST_KEY = "popdeploy.guide.checklist";
+
+export const TUTORIAL_STEPS: TutorialStep[] = [
+  {
+    id: "overview",
+    number: 1,
+    title: "Welcome & Workspace Overview",
+    shortTitle: "Overview",
+    category: "Core",
+    href: "/",
+    ctaLabel: "Open Overview",
+    summary:
+      "Your command center for everything running on PopDeploy. Switch organizations and projects from the top bar, monitor live KPIs, and check platform health at a glance.",
+    howTo: [
+      "Use the Organization & Project switcher in the top-left bar to jump between workspaces or create a new project.",
+      "Review the 4 live KPI cards for active Edge Deployments, Postgres 17 Databases, R2 Storage, and Edge Status.",
+      "Open Quickstart or Guided Tour anytime from the Overview header whenever you want a refresher.",
+    ],
+    proTip:
+      "PopDeploy isolates resources by Organization and enforces role-based access (Owner, Admin, Developer, Viewer) so teammates only see and change what they should.",
+    keywords: ["overview", "workspace", "organization", "project", "roles", "dashboard", "kpi"],
+  },
+  {
+    id: "deployments",
+    number: 2,
+    title: "Edge Deployments & GitHub Auto-Deploy",
+    shortTitle: "Deployments",
+    category: "Core",
+    href: "/deployments",
+    ctaLabel: "Open Deployments",
+    summary:
+      "Ship Cloudflare Workers globally in seconds. Trigger manual or bundle deployments, or connect your GitHub repository for automatic deploys on every git push and branch previews.",
+    howTo: [
+      "Click Trigger Deployment to ship a release immediately, or upload a Worker bundle from your laptop.",
+      "Open the Git Auto-Deploy tab, enter your GitHub repo (owner/repo), and copy the unique Webhook URL and secret.",
+      "Add the webhook in GitHub Settings → Webhooks, or click Simulate Git Push to test production and branch preview deploys.",
+    ],
+    proTip:
+      "Pushes to your production branch update live traffic, while pushes to feature branches automatically spin up isolated Preview deployments with commit metadata.",
+    keywords: ["deploy", "deployments", "worker", "github", "webhook", "auto-deploy", "branch", "preview", "git push"],
+  },
+  {
+    id: "databases",
+    number: 3,
+    title: "Managed Postgres 17 Databases",
+    shortTitle: "Databases",
+    category: "Data & Storage",
+    href: "/databases",
+    ctaLabel: "Open Databases",
+    summary:
+      "Provision serverless Neon-backed Postgres 17 databases with one click, create instant copy-on-write branches for staging or testing, and reveal encrypted connection strings safely.",
+    howTo: [
+      "Click Provision Database, pick a name and region, and PopDeploy creates a ready-to-use Postgres 17 instance.",
+      "Use Create Branch on any database to spin up an isolated staging or feature branch in seconds.",
+      "Click Reveal Connection String to copy your encrypted DATABASE_URL for local development or Env Vars.",
+    ],
+    proTip:
+      "Store your database URL inside Env Vars (encrypted with AES-256-GCM) so your Worker deployments always receive secrets securely without hardcoding them in Git.",
+    keywords: ["database", "postgres", "neon", "sql", "branch", "connection string", "migrations"],
+  },
+  {
+    id: "storage",
+    number: 4,
+    title: "Edge Object Storage (R2)",
+    shortTitle: "Storage (R2)",
+    category: "Data & Storage",
+    href: "/storage",
+    ctaLabel: "Open Storage",
+    summary:
+      "Store user uploads, images, backups, and static assets on Cloudflare R2 with zero egress fees. Manage bucket visibility, CORS rules, and live Cloudflare R2 synchronization.",
+    howTo: [
+      "Click Create Bucket to provision a new R2 bucket scoped to your active project.",
+      "Configure CORS origins and public/private access policies directly from the bucket card.",
+      "Use Sync R2 to pull live bucket metrics and verify alignment with your Cloudflare account.",
+    ],
+    proTip:
+      "Pair private R2 buckets with signed URLs or a Cloudflare Worker proxy so sensitive user files are never exposed directly to the public internet.",
+    keywords: ["storage", "r2", "bucket", "s3", "cors", "files", "uploads", "object"],
+  },
+  {
+    id: "domains",
+    number: 5,
+    title: "Custom Domains & Worker Routing",
+    shortTitle: "Domains",
+    category: "Edge & Routing",
+    href: "/domains",
+    ctaLabel: "Open Domains",
+    summary:
+      "Attach your own domain (like app.yourdomain.com) with guided DNS verification, automatic SSL certificates, and one-click routing straight to your project's Cloudflare Worker.",
+    howTo: [
+      "Enter your hostname and click Add Domain to generate the required TXT verification and CNAME routing records.",
+      "Add both records in your DNS provider (Cloudflare DNS recommended) and click Verify DNS.",
+      "Once verified, click Bind to Worker to route live HTTPS traffic directly to your deployed Worker.",
+    ],
+    proTip:
+      "Turn Cloudflare Proxy (orange cloud) off while verifying TXT records if your DNS provider warns about CNAME flattening, then verify and bind in one click.",
+    keywords: ["domain", "custom domain", "dns", "txt", "cname", "ssl", "tls", "worker", "routing"],
+  },
+  {
+    id: "observability",
+    number: 6,
+    title: "Live Worker Observability & Logs",
+    shortTitle: "Observability",
+    category: "Edge & Routing",
+    href: "/observability",
+    ctaLabel: "Open Observability",
+    summary:
+      "Watch your edge traffic in real time. Inspect Cloudflare GraphQL metrics over 1h, 24h, or 7d windows, search structured Worker logs, and run live edge probes with latency and cf-ray details.",
+    howTo: [
+      "Switch between 1h, 24h, and 7d time windows to inspect requests, error rates, and latency charts.",
+      "Click Probe Live Worker to send a real HTTP health check and immediately capture status, latency, and cf-ray.",
+      "Filter the live log stream by severity (Info, Warn, Error) or keyword, and toggle Auto-Refresh for live tailing.",
+    ],
+    proTip:
+      "After every production deploy or domain bind, click Probe Live Worker once to confirm your edge endpoint returns HTTP 200 with low latency.",
+    keywords: ["observability", "logs", "metrics", "analytics", "probe", "latency", "cf-ray", "monitoring"],
+  },
+  {
+    id: "billing",
+    number: 7,
+    title: "Plan Quotas & Billing",
+    shortTitle: "Billing & Quotas",
+    category: "Operations & Security",
+    href: "/billing",
+    ctaLabel: "Open Billing",
+    summary:
+      "Stay in control of your resource limits with transparent free-tier guardrails, real-time quota usage bars, and seamless upgrades across Free, Pro, and Enterprise plans (USD & TZS).",
+    howTo: [
+      "Check the Plan Quotas & Guardrails card to see live usage across projects, databases, R2 buckets, domains, and daily deploys.",
+      "Compare Free, Pro, and Enterprise tiers with instant USD and TZS pricing transparency.",
+      "Upgrade your plan or manage payment methods anytime before hitting a free-tier limit.",
+    ],
+    proTip:
+      "PopDeploy warns you visually before you hit a free-tier ceiling and returns clear quota_exceeded messages so nothing fails silently.",
+    keywords: ["billing", "quotas", "free tier", "plan", "upgrade", "pricing", "usd", "tzs", "usage"],
+  },
+  {
+    id: "settings",
+    number: 8,
+    title: "Production Hardening & Security Alerts",
+    shortTitle: "Security & Settings",
+    category: "Operations & Security",
+    href: "/settings",
+    ctaLabel: "Open Settings",
+    summary:
+      "Lock down your platform for real customers. Track your live 0–100 Production Readiness Score, configure security alert emails and webhooks, review per-route rate limits, and disable Demo Sign-In.",
+    howTo: [
+      "Review your Production Readiness Score (Grade A–F) and follow any Railway remediation hints on the checklist.",
+      "Configure your security alert email and webhook URL, then click Save Policy.",
+      "Click Send Test Alert to verify delivery, acknowledge incoming alerts, and set AUTH_ALLOW_DEMO_LOGIN=false once ready.",
+    ],
+    proTip:
+      "Always create and verify your own email/password Owner account before disabling Demo Sign-In in production so you never lock yourself out.",
+    keywords: ["security", "hardening", "settings", "alerts", "rate limit", "demo login", "score", "readiness", "webhook"],
+  },
+];
+
+export const FIRST_FIVE_MINUTES: FirstFiveMinutesItem[] = [
+  {
+    id: "first-deploy",
+    title: "Trigger your first Edge Deployment",
+    description: "Ship a Cloudflare Worker to the global edge and confirm it goes Active.",
+    href: "/deployments",
+    actionLabel: "Go to Deployments",
+    estimatedTime: "1 min",
+  },
+  {
+    id: "connect-github",
+    title: "Connect GitHub Auto-Deploy",
+    description: "Link a repository webhook so every git push ships automatically with branch previews.",
+    href: "/deployments",
+    actionLabel: "Open Git Auto-Deploy",
+    estimatedTime: "1 min",
+  },
+  {
+    id: "provision-db",
+    title: "Provision a Postgres 17 Database",
+    description: "Create a managed Neon Postgres instance and copy its encrypted connection string.",
+    href: "/databases",
+    actionLabel: "Go to Databases",
+    estimatedTime: "1 min",
+  },
+  {
+    id: "probe-observability",
+    title: "Probe your Live Worker & inspect logs",
+    description: "Run a one-click live edge probe to verify HTTP 200 status, latency, and cf-ray.",
+    href: "/observability",
+    actionLabel: "Go to Observability",
+    estimatedTime: "1 min",
+  },
+  {
+    id: "check-security",
+    title: "Review your Production Readiness Score",
+    description: "Inspect your 0–100 hardening checklist and set up a security alert email or webhook.",
+    href: "/settings",
+    actionLabel: "Go to Settings",
+    estimatedTime: "1 min",
+  },
+];
+
+export function openGuidedTour() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(TOUR_OPEN_EVENT));
+  }
+}

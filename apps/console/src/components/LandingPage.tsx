@@ -104,6 +104,65 @@ const PLANS: Plan[] = [
   },
 ];
 
+
+type CompareRow = {
+  capability: string;
+  popdeploy: string;
+  vercel: string;
+  supabase: string;
+};
+
+const COMPARE_ROWS: CompareRow[] = [
+  {
+    capability: "Edge Deployments, GitHub Auto-Deploy & Branch Previews",
+    popdeploy: "Built-in",
+    vercel: "Yes",
+    supabase: "Edge Functions only",
+  },
+  {
+    capability: "Managed Postgres 17 + Instant Branching",
+    popdeploy: "Built-in",
+    vercel: "Add-on / Third-party",
+    supabase: "Yes",
+  },
+  {
+    capability: "S3-Compatible Edge Storage (R2 · $0 Egress)",
+    popdeploy: "Built-in",
+    vercel: "Blob add-on",
+    supabase: "Storage",
+  },
+  {
+    capability: "Auth, RBAC, MFA, SSO & Email Verification",
+    popdeploy: "Built-in",
+    vercel: "Bring your own",
+    supabase: "Auth",
+  },
+  {
+    capability: "Custom Domains + Direct Worker Routing",
+    popdeploy: "Built-in",
+    vercel: "Yes",
+    supabase: "Paid add-on",
+  },
+  {
+    capability: "Live Worker Metrics, Edge Probe & Logs",
+    popdeploy: "Built-in",
+    vercel: "Limited on free",
+    supabase: "Partial",
+  },
+  {
+    capability: "Production Hardening Score & Security Alerts",
+    popdeploy: "Built-in",
+    vercel: "Enterprise only",
+    supabase: "Enterprise only",
+  },
+  {
+    capability: "USD Cards + East Africa Mobile Money (M-Pesa / Tigo / Airtel)",
+    popdeploy: "Built-in",
+    vercel: "Cards only",
+    supabase: "Cards only",
+  },
+];
+
 function Logo({ size = "md" }: { size?: "md" | "sm" }) {
   return (
     <Link href="/welcome" className="flex items-center gap-2.5" aria-label="PopDeploy home">
@@ -199,6 +258,7 @@ export function LandingPage() {
           <div className="hidden items-center gap-8 text-sm text-zinc-400 md:flex">
             <a href="#features" className="transition hover:text-white">Features</a>
             <a href="#stack" className="transition hover:text-white">Stack</a>
+            <a href="#compare" className="transition hover:text-white">Compare</a>
             <a href="#pricing" className="transition hover:text-white">Pricing</a>
           </div>
           <div className="flex items-center gap-2 sm:gap-3">
@@ -224,16 +284,16 @@ export function LandingPage() {
           <div>
             <div className="inline-flex items-center gap-2 rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1 text-xs font-medium text-red-300">
               <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
-              Cloudflare-first · Built for East Africa &amp; global developers
+              Replaces Vercel + Supabase · One unified cloud, zero glue code
             </div>
             <h1 className="mt-6 text-4xl font-extrabold leading-[1.05] tracking-tight text-white sm:text-5xl lg:text-6xl">
               Deploy Edge Workers, R2 Storage &amp; Postgres{" "}
               <span className="bg-gradient-to-r from-red-500 to-red-300 bg-clip-text text-transparent">in seconds</span>
             </h1>
             <p className="mt-6 max-w-xl text-base leading-relaxed text-zinc-400 sm:text-lg">
-              PopDeploy is the unified cloud platform on the global Cloudflare Edge. Push your code, get a live Worker,
-              object storage and a serverless Postgres database — one console, one workflow, from Dar es Salaam to anywhere
-              on earth.
+              PopDeploy replaces both Vercel and Supabase in one unified Cloudflare-first platform. Push your code and get
+              Edge Workers, GitHub auto-deploy, serverless Postgres 17, R2 storage, Auth, custom domains and live observability
+              — one dashboard, one bill, from Dar es Salaam to anywhere on earth.
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
               <Link
@@ -313,6 +373,75 @@ export function LandingPage() {
                 </div>
               );
             })}
+          </div>
+        </section>
+
+
+        {/* Compare: Unified Replacement for Vercel + Supabase */}
+        <section id="compare" data-testid="landing-compare-section" className="mx-auto max-w-7xl scroll-mt-24 px-5 py-16 sm:px-8">
+          <div className="max-w-3xl">
+            <p className="font-mono text-xs uppercase tracking-[0.2em] text-red-500">One Platform, Not Two Bills</p>
+            <h2 className="mt-3 text-3xl font-bold tracking-tight text-white sm:text-4xl">
+              Why PopDeploy Replaces Vercel + Supabase
+            </h2>
+            <p className="mt-3 text-zinc-400">
+              Stop stitching together separate hosting, database, storage, auth and billing dashboards. PopDeploy unifies
+              your edge compute and backend data plane into one console, one RBAC model, and one transparent bill.
+            </p>
+          </div>
+
+          <div className="mt-10 overflow-hidden rounded-2xl border border-white/10 bg-[#0a0a0d] shadow-[0_0_50px_rgba(239,68,68,0.08)]">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-white/10 bg-[#0f0f13]">
+                    <th className="px-6 py-4 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                      Capability
+                    </th>
+                    <th className="border-x border-red-500/25 bg-red-600/[0.12] px-6 py-4 text-xs font-semibold uppercase tracking-wider text-white">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Zap className="h-3.5 w-3.5 fill-red-500 text-red-500" />
+                        PopDeploy (Unified)
+                      </span>
+                    </th>
+                    <th className="px-6 py-4 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                      Vercel
+                    </th>
+                    <th className="px-6 py-4 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                      Supabase
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.07]">
+                  {COMPARE_ROWS.map((row) => (
+                    <tr key={row.capability} className="transition hover:bg-white/[0.02]">
+                      <td className="px-6 py-4 font-medium text-zinc-100">{row.capability}</td>
+                      <td className="border-x border-red-500/20 bg-red-600/[0.06] px-6 py-4">
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-red-500/35 bg-red-500/15 px-2.5 py-0.5 text-xs font-semibold text-white">
+                          <Check className="h-3.5 w-3.5 text-red-400" />
+                          {row.popdeploy}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 text-zinc-400">{row.vercel}</td>
+                      <td className="px-6 py-4 text-zinc-400">{row.supabase}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#0d0d10] px-6 py-4">
+            <p className="text-sm text-zinc-300">
+              <span className="font-semibold text-white">Zero glue code.</span> Your Edge Workers, Postgres 17 databases,
+              R2 buckets, Custom Domains and Security Alerts share one workspace and one audit log.
+            </p>
+            <Link
+              href={SIGNUP}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-red-500"
+            >
+              Switch to PopDeploy Free <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
           </div>
         </section>
 
@@ -399,6 +528,7 @@ export function LandingPage() {
           <div className="flex items-center gap-6 text-xs text-zinc-500">
             <a href="#features" className="hover:text-white">Features</a>
             <a href="#stack" className="hover:text-white">Stack</a>
+            <a href="#compare" className="hover:text-white">Compare</a>
             <a href="#pricing" className="hover:text-white">Pricing</a>
             <Link href="/login" className="hover:text-white">Sign In</Link>
           </div>

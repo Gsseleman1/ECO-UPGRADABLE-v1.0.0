@@ -12,11 +12,13 @@ export function EmailVerificationBanner() {
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
+  const [deliveryErr, setDeliveryErr] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
     try {
       setPreview(window.sessionStorage.getItem("popdeploy_verify_preview"));
+      setDeliveryErr(window.sessionStorage.getItem("popdeploy_verify_error"));
     } catch {
       // ignore
     }
@@ -34,6 +36,10 @@ export function EmailVerificationBanner() {
         return;
       }
       setSent(true);
+      if (res.verification_sent) {
+        setDeliveryErr(null);
+        try { window.sessionStorage.removeItem("popdeploy_verify_error"); } catch { /* ignore */ }
+      }
       if (res.verification_preview_token) setPreview(res.verification_preview_token);
       notify(
         res.verification_sent ? "Verification email sent" : "Could not send verification email",
@@ -55,7 +61,7 @@ export function EmailVerificationBanner() {
       <span className="flex items-center gap-2">
         <MailWarning className="h-3.5 w-3.5 shrink-0 text-red-400" />
         <span>
-          Please verify your email address <span className="font-mono text-zinc-400">({user.email})</span>.
+          Please verify your email address <span className="font-mono text-zinc-400">({user.email})</span>.{deliveryErr && <span className="ml-1.5 text-amber-300">({deliveryErr})</span>}
           {preview && (
             <>
               {" "}

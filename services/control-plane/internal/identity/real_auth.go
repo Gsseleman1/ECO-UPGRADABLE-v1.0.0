@@ -244,7 +244,7 @@ func (h *Handler) Signup(w http.ResponseWriter, r *http.Request) {
 	}
 	org.Role = domain.RoleOwner
 
-	rawVerify, _ := h.sendVerificationEmail(r.Context(), user)
+	rawVerify, mailErr := h.sendVerificationEmail(r.Context(), user)
 	_ = h.Store.AppendAuditLog(r.Context(), domain.AuditLog{
 		OrgID: org.ID, ActorID: user.ID, ActorEmail: user.Email,
 		Action: "auth.signup", ResourceType: "user", ResourceID: user.ID,
@@ -269,7 +269,10 @@ func (h *Handler) Signup(w http.ResponseWriter, r *http.Request) {
 		"org":               org,
 		"project":           project,
 		"memberships":       memberships,
-		"verification_sent": true,
+		"verification_sent": mailErr == nil,
+	}
+	if mailErr != nil {
+		resp["verification_error"] = "verification email could not be delivered; use Resend Verification after checking mail settings"
 	}
 	if h.mailer().DevPreview() && rawVerify != "" {
 		resp["verification_preview_token"] = rawVerify

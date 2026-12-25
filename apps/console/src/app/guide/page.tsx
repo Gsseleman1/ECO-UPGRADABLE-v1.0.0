@@ -1,0 +1,346 @@
+"use client";
+
+import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  ArrowRight,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Circle,
+  Clock,
+  Compass,
+  Lightbulb,
+  RotateCcw,
+  Search,
+  Sparkles,
+} from "lucide-react";
+import {
+  FIRST_FIVE_MINUTES,
+  GUIDE_CHECKLIST_KEY,
+  type GuideCategory,
+  TUTORIAL_STEPS,
+  openGuidedTour,
+} from "@/lib/tutorial-steps";
+
+const CATEGORIES: Array<"All" | GuideCategory> = [
+  "All",
+  "Core",
+  "Data & Storage",
+  "Edge & Routing",
+  "Operations & Security",
+];
+
+function readChecklist(): string[] {
+  try {
+    const raw = window.localStorage.getItem(GUIDE_CHECKLIST_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeChecklist(ids: string[]) {
+  try {
+    window.localStorage.setItem(GUIDE_CHECKLIST_KEY, JSON.stringify(ids));
+  } catch {
+    // ignore storage failures
+  }
+}
+
+export default function GuidePage() {
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState<"All" | GuideCategory>("All");
+  const [expandedIds, setExpandedIds] = useState<string[]>(["overview", "deployments"]);
+  const [checkedIds, setCheckedIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    setCheckedIds(readChecklist());
+  }, []);
+
+  const toggleChecked = (id: string) => {
+    setCheckedIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      writeChecklist(next);
+      return next;
+    });
+  };
+
+  const resetChecklist = () => {
+    setCheckedIds([]);
+    writeChecklist([]);
+  };
+
+  const toggleExpanded = (id: string) => {
+    setExpandedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const filteredSteps = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return TUTORIAL_STEPS.filter((step) => {
+      if (category !== "All" && step.category !== category) return false;
+      if (!q) return true;
+      return (
+        step.title.toLowerCase().includes(q) ||
+        step.summary.toLowerCase().includes(q) ||
+        step.proTip.toLowerCase().includes(q) ||
+        step.howTo.some((h) => h.toLowerCase().includes(q)) ||
+        step.keywords.some((k) => k.toLowerCase().includes(q))
+      );
+    });
+  }, [search, category]);
+
+  const checklistPct = Math.round((checkedIds.length / FIRST_FIVE_MINUTES.length) * 100);
+
+  return (
+    <div className="space-y-6">
+      {/* Hero Header */}
+      <div className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-white/10 bg-gradient-to-br from-[#12090b] via-[#09090b] to-[#09090b] p-6">
+        <div className="max-w-2xl">
+          <div className="inline-flex items-center gap-2 rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1 text-xs font-medium text-red-300">
+            <BookOpen className="h-3.5 w-3.5" /> Interactive PopDeploy Handbook
+          </div>
+          <h1 className="mt-3 text-3xl font-bold tracking-tight text-white">
+            Quickstart Guide &amp; Feature Walkthrough
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-zinc-400">
+            Everything you need to go from a fresh workspace to a hardened production app on PopDeploy —
+            step-by-step instructions, pro tips, and direct links into every feature.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={openGuidedTour}
+            data-testid="guide-launch-tour-btn"
+            className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-red-500"
+          >
+            <Compass className="h-4 w-4" /> Launch Interactive Tour
+          </button>
+          <Link
+            href="/deployments"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0d0d10] px-4 py-2.5 text-sm font-medium text-zinc-200 transition hover:border-white/30 hover:text-white"
+          >
+            Deploy Now <ArrowRight className="h-4 w-4" />
+          </Link>
+        </div>
+      </div>
+
+      {/* Your First 5 Minutes Checklist */}
+      <section
+        data-testid="first-five-minutes-card"
+        className="rounded-2xl border border-white/10 bg-[#09090b] p-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-red-400" />
+              <h2 className="text-lg font-semibold text-white">Your First 5 Minutes on PopDeploy</h2>
+            </div>
+            <p className="mt-1 text-xs text-zinc-400">
+              Tick off each milestone as you explore — your progress saves automatically in this browser.
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <span
+              data-testid="guide-checklist-progress"
+              className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs font-medium text-zinc-200"
+            >
+              {checkedIds.length} / {FIRST_FIVE_MINUTES.length} completed ({checklistPct}%)
+            </span>
+            {checkedIds.length > 0 && (
+              <button
+                type="button"
+                onClick={resetChecklist}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1 text-xs text-zinc-400 transition hover:border-white/25 hover:text-white"
+              >
+                <RotateCcw className="h-3 w-3" /> Reset
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+          <div
+            className="h-full rounded-full bg-red-600 transition-all duration-300"
+            style={{ width: checklistPct + "%" }}
+          />
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-2.5 lg:grid-cols-2">
+          {FIRST_FIVE_MINUTES.map((item) => {
+            const done = checkedIds.includes(item.id);
+            return (
+              <div
+                key={item.id}
+                data-testid={"checklist-item-" + item.id}
+                className={
+                  "flex items-start justify-between gap-3 rounded-xl border p-3.5 transition " +
+                  (done
+                    ? "border-red-500/30 bg-red-500/[0.06]"
+                    : "border-white/10 bg-[#0d0d10] hover:border-white/20")
+                }
+              >
+                <button
+                  type="button"
+                  onClick={() => toggleChecked(item.id)}
+                  data-testid={"checklist-toggle-" + item.id}
+                  aria-pressed={done}
+                  className="flex flex-1 items-start gap-3 text-left"
+                >
+                  {done ? (
+                    <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-red-400" />
+                  ) : (
+                    <Circle className="mt-0.5 h-5 w-5 shrink-0 text-zinc-500" />
+                  )}
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={
+                          "text-sm font-medium " + (done ? "text-zinc-300 line-through" : "text-white")
+                        }
+                      >
+                        {item.title}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded bg-white/[0.05] px-1.5 py-0.5 text-[10px] text-zinc-400">
+                        <Clock className="h-2.5 w-2.5" /> {item.estimatedTime}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-zinc-400">{item.description}</p>
+                  </div>
+                </button>
+                <Link
+                  href={item.href}
+                  className="shrink-0 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-red-500/40 hover:text-white"
+                >
+                  {item.actionLabel}
+                </Link>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Search & Category Filter */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative min-w-[260px] flex-1 max-w-md">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search features, e.g. GitHub, Postgres, R2, DNS, logs..."
+            data-testid="guide-search-input"
+            className="w-full rounded-lg border border-white/10 bg-[#0d0d10] py-2 pl-9 pr-3 text-sm text-white placeholder-zinc-500 focus:border-red-500/60 focus:outline-none"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {CATEGORIES.map((cat) => {
+            const active = category === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategory(cat)}
+                data-testid={"guide-cat-" + cat.toLowerCase().replace(/[^a-z0-9]+/g, "-")}
+                className={
+                  "rounded-lg border px-3 py-1.5 text-xs font-medium transition " +
+                  (active
+                    ? "border-red-500/50 bg-red-600/20 text-white"
+                    : "border-white/10 bg-[#0d0d10] text-zinc-400 hover:border-white/25 hover:text-white")
+                }
+              >
+                {cat}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Expandable Feature Walkthrough Cards */}
+      {filteredSteps.length === 0 ? (
+        <div className="rounded-xl border border-white/10 bg-[#09090b] p-8 text-center text-sm text-zinc-400">
+          No guide topics match &ldquo;{search}&rdquo;. Try clearing your filter or searching for{" "}
+          <span className="text-white">Deployments</span>, <span className="text-white">Postgres</span>, or{" "}
+          <span className="text-white">Domains</span>.
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {filteredSteps.map((step) => {
+            const expanded = expandedIds.includes(step.id) || search.trim().length > 0;
+            return (
+              <article
+                key={step.id}
+                data-testid={"guide-card-" + step.id}
+                className="overflow-hidden rounded-xl border border-white/10 bg-[#09090b] transition hover:border-white/20"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                  <button
+                    type="button"
+                    onClick={() => toggleExpanded(step.id)}
+                    className="flex flex-1 items-center gap-3 text-left"
+                  >
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-red-500/35 bg-red-500/10 font-mono text-xs font-bold text-red-400">
+                      {step.number}
+                    </span>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base font-semibold text-white">{step.title}</h3>
+                        <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-400">
+                          {step.category}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-zinc-400">{step.summary}</p>
+                    </div>
+                  </button>
+
+                  <div className="flex items-center gap-2">
+                    <Link
+                      href={step.href}
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-500/35 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-200 transition hover:bg-red-500/20"
+                    >
+                      {step.ctaLabel} <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => toggleExpanded(step.id)}
+                      aria-label={expanded ? "Collapse walkthrough" : "Expand walkthrough"}
+                      className="rounded-lg border border-white/10 p-1.5 text-zinc-400 transition hover:border-white/25 hover:text-white"
+                    >
+                      {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                {expanded && (
+                  <div className="space-y-4 border-t border-white/10 bg-[#0d0d10] px-5 py-4">
+                    <ol className="space-y-2">
+                      {step.howTo.map((line, i) => (
+                        <li key={i} className="flex items-start gap-2.5 text-sm text-zinc-300">
+                          <Check className="mt-1 h-3.5 w-3.5 shrink-0 text-red-400" />
+                          <span>{line}</span>
+                        </li>
+                      ))}
+                    </ol>
+                    <div className="flex items-start gap-2.5 rounded-lg border border-red-500/20 bg-red-500/[0.06] px-3.5 py-2.5 text-xs text-zinc-200">
+                      <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" />
+                      <span>
+                        <strong className="text-white">Pro Tip:</strong> {step.proTip}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

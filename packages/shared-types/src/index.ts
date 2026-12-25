@@ -1223,6 +1223,8 @@ export interface SignupResponse extends AuthSessionResponse {
   org: Organization;
   project: Project;
   verification_sent: boolean;
+  /** Present when the verification email could not be delivered at signup time. */
+  verification_error?: string;
   /** Only present when the API runs without RESEND_API_KEY (dev log mailer). */
   verification_preview_token?: string;
 }

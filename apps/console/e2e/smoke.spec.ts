@@ -278,3 +278,113 @@ test.describe("PopDeploy Upgrade 4: Production Hardening & Security Alerts", () 
     await expect(firstAlert.getByTestId("alert-acked-badge")).toBeVisible();
   });
 });
+
+test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase Positioning & Zero-Error Audit", () => {
+  test("17. Guided Tour modal opens from header, steps through features, and navigates with Take me there", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/");
+
+    await page.getByTestId("open-guided-tour-btn").click();
+    const modal = page.getByTestId("guided-tour-modal");
+    await expect(modal).toBeVisible();
+    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 1 of 8");
+
+    await modal.getByTestId("guided-tour-next").click();
+    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 2 of 8");
+    await expect(modal).toContainText("Edge Deployments & GitHub Auto-Deploy");
+
+    await modal.getByTestId("guided-tour-pill-observability").click();
+    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 6 of 8");
+    await expect(modal).toContainText("Live Worker Observability & Logs");
+
+    await modal.getByTestId("guided-tour-take-me-there").click();
+    await expect(modal).toBeHidden();
+    await expect(page).toHaveURL(/\/observability/);
+    await expect(page.getByRole("heading", { name: /Observability/i }).first()).toBeVisible();
+  });
+
+  test("18. /guide handbook supports search, category filters, and persisted First 5 Minutes checklist", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/guide");
+    await expect(page.getByRole("heading", { name: /Quickstart Guide/i })).toBeVisible();
+
+    await page.getByTestId("guide-search-input").fill("Postgres");
+    await expect(page.getByTestId("guide-card-databases")).toBeVisible();
+    await expect(page.getByTestId("guide-card-domains")).toBeHidden();
+
+    await page.getByTestId("guide-search-input").fill("");
+    await page.getByTestId("guide-cat-edge-routing").click();
+    await expect(page.getByTestId("guide-card-domains")).toBeVisible();
+    await expect(page.getByTestId("guide-card-observability")).toBeVisible();
+    await expect(page.getByTestId("guide-card-databases")).toBeHidden();
+
+    await page.getByTestId("checklist-toggle-first-deploy").click();
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 5 completed (20%)");
+    await page.reload();
+    await expect(page.getByTestId("guide-checklist-progress")).toContainText("1 / 5 completed (20%)");
+  });
+
+  test("19. /welcome displays Why PopDeploy Replaces Vercel + Supabase comparison table", async ({ page }) => {
+    await page.goto("/welcome");
+    const compare = page.getByTestId("landing-compare-section");
+    await expect(compare).toBeVisible();
+    await expect(compare.getByRole("heading", { name: /Why PopDeploy Replaces Vercel \+ Supabase/i })).toBeVisible();
+    await expect(compare).toContainText("PopDeploy (Unified)");
+    await expect(compare).toContainText("Managed Postgres 17 + Instant Branching");
+    await expect(compare).toContainText("USD Cards + East Africa Mobile Money");
+  });
+
+  test("20. Full-platform zero-error audit across all 17 Console routes", async ({ page }) => {
+    await signIn(page);
+
+    const pageErrors: string[] = [];
+    const consoleErrors: string[] = [];
+    const serverErrors: string[] = [];
+
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        const text = msg.text();
+        if (USE_DEMO_MODE && text.includes("ERR_CONNECTION_REFUSED")) return;
+        consoleErrors.push(text);
+      }
+    });
+    page.on("response", (res) => {
+      if (res.status() >= 500) {
+        serverErrors.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    const routes = [
+      "/",
+      "/deployments",
+      "/databases",
+      "/storage",
+      "/domains",
+      "/observability",
+      "/billing",
+      "/usage",
+      "/upgrades",
+      "/settings",
+      "/audit",
+      "/env",
+      "/identity",
+      "/guide",
+      "/welcome",
+      "/verify-email",
+      "/login",
+    ];
+
+    for (const route of routes) {
+      await page.goto(route, { waitUntil: "domcontentloaded" });
+      await page.waitForTimeout(350);
+      await expect(page.locator("body")).not.toBeEmpty();
+    }
+
+    expect(pageErrors, "Uncaught JS page errors").toEqual([]);
+    expect(consoleErrors, "Console errors").toEqual([]);
+    expect(serverErrors, "HTTP 5xx responses").toEqual([]);
+  });
+});

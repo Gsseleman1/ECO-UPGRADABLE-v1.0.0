@@ -22,6 +22,7 @@ import {
 import { apiClient } from "@/lib/api";
 import { useConsole } from "@/components/ConsoleProvider";
 import { CopyButton } from "@/components/ui";
+import { openGuidedTour } from "@/lib/tutorial-steps";
 
 const DISMISS_KEY = "eco.onboarding.dismissed";
 
@@ -243,15 +244,24 @@ export function OnboardingChecklist() {
             {activeProject && !loading ? " · " + complete + " of " + steps.length + " steps complete" : ""}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={show}
-          data-testid="onboarding-show"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300 transition hover:bg-red-500/20"
-        >
-          <Sparkles className="h-3.5 w-3.5" />
-          Quickstart · Show onboarding
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={openGuidedTour}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-red-500"
+          >
+            Start Guided Tour
+          </button>
+          <button
+            type="button"
+            onClick={show}
+            data-testid="onboarding-show"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300 transition hover:bg-red-500/20"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Quickstart · Show onboarding
+          </button>
+        </div>
       </div>
     );
   }

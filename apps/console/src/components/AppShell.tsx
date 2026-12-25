@@ -5,7 +5,9 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
+  BookOpen,
   Check,
+  Compass,
   ChevronDown,
   ChevronRight,
   Database,
@@ -29,6 +31,8 @@ import { apiClient } from "@/lib/api";
 import { useConsole } from "./ConsoleProvider";
 import { EmailVerificationBanner } from "./EmailVerificationBanner";
 import { JobsDrawerButton } from "./JobsDrawer";
+import { GuidedTourModal } from "./GuidedTourModal";
+import { openGuidedTour } from "@/lib/tutorial-steps";
 
 const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: Activity },
@@ -43,6 +47,7 @@ const NAV_ITEMS = [
   { href: "/audit", label: "Audit Log", icon: ScrollText },
   { href: "/usage", label: "Usage & Billing", icon: Receipt },
   { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/guide", label: "Guide", icon: BookOpen },
 ];
 
 const ROLES: OrgRole[] = ["owner", "admin", "developer", "viewer"];
@@ -492,6 +497,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <LogIn className="h-3.5 w-3.5" /> Sign In
               </Link>
             )}
+            <button
+              type="button"
+              onClick={openGuidedTour}
+              data-testid="open-guided-tour-btn"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-[#0d0d10] px-3 text-xs font-medium text-zinc-200 transition hover:border-red-500/40 hover:bg-red-500/10 hover:text-white"
+            >
+              <Compass className="h-3.5 w-3.5 text-red-400" />
+              <span className="hidden sm:inline">Guided Tour</span>
+            </button>
             <JobsDrawerButton variant="bell" />
             <ProfileMenu />
           </div>
@@ -533,6 +547,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         </main>
       </div>
+      <GuidedTourModal />
     </div>
   );
 }
