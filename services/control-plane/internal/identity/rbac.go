@@ -177,6 +177,10 @@ func (g *Guard) RequireProjectRole(minRole domain.OrgRole, next http.HandlerFunc
 			httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to load project", nil)
 			return
 		}
+		if pathOrgID := r.PathValue("orgId"); pathOrgID != "" && project.OrgID != pathOrgID {
+			httputil.WriteError(w, r, http.StatusNotFound, "project_not_found", "project not found in this organization", nil)
+			return
+		}
 		user, _ := CurrentUser(r.Context())
 		role, err := g.Store.GetOrgMemberRole(r.Context(), project.OrgID, user.ID)
 		if err != nil {

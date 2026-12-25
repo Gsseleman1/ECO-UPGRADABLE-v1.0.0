@@ -264,7 +264,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		IsolationLevel: req.IsolationLevel,
 	})
 	if err != nil {
-		httputil.WriteError(w, r, http.StatusInternalServerError, "provision_error", "failed to provision tenant database: "+err.Error(), nil)
+		httputil.WriteError(w, r, http.StatusInternalServerError, "provision_error", "failed to provision tenant database", nil)
 		return
 	}
 

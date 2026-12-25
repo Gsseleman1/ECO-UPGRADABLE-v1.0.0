@@ -377,7 +377,7 @@ export default function LoginPage() {
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@acmecloud.dev"
+                placeholder="you@company.com"
                 className={inputCls + " font-mono"}
               />
             </label>

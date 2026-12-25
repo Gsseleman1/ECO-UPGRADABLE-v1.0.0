@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +26,9 @@ type Handler struct {
 
 	// Upgrade 6: OAuth 2.0 sign-in (GitHub & Google)
 	OAuth OAuthConfig
+
+	// Upgrade 9: per-email + per-IP brute-force login lockout
+	Lockout *LoginLockout
 }
 
 type loginRequest struct {
@@ -51,6 +55,25 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	if email == "" || !strings.Contains(email, "@") {
 		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_email", "a valid email address is required", nil)
 		return
+	}
+	if len(req.Password) > MaxBcryptPasswordBytes {
+		httputil.WriteError(w, r, http.StatusBadRequest, "password_too_long", "password must be at most 72 bytes", nil)
+		return
+	}
+	clientIP := ClientIPFromRequest(r)
+	if h.Lockout != nil {
+		if locked, retryAfter := h.Lockout.Check(email, clientIP); locked {
+			secs := int(retryAfter.Seconds())
+			if secs < 1 {
+				secs = 1
+			}
+			w.Header().Set("Retry-After", strconv.Itoa(secs))
+			httputil.WriteError(w, r, http.StatusTooManyRequests, "account_temporarily_locked",
+				"too many failed login attempts; please try again later",
+				map[string]any{"retry_after_seconds": secs},
+			)
+			return
+		}
 	}
 	// SSO domain enforcement check (Production Batch 1)
 	if parts := strings.Split(strings.ToLower(email), "@"); len(parts) == 2 && parts[1] != "" {
@@ -81,7 +104,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		}
 		if existing.PasswordHash != "" {
 			if !VerifyPassword(existing.PasswordHash, req.Password) {
-				httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_credentials", "invalid email or password", nil)
+				h.handleFailedLogin(w, r, email, clientIP, existing.ID)
 				return
 			}
 		}
@@ -92,7 +115,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	} else {
 		if !h.AllowDemoLogin {
 			// Demo login disabled: unknown accounts cannot be auto-provisioned without signing up.
-			httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_credentials", "invalid email or password", nil)
+			h.handleFailedLogin(w, r, email, clientIP, "")
 			return
 		}
 		var err error
@@ -136,6 +159,9 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if h.Lockout != nil {
+		h.Lockout.Reset(email, clientIP)
+	}
 	token, err := h.Signer.Sign(user.ID, user.Email, user.Name)
 	if err != nil {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "token_error", "failed to sign session token", nil)
@@ -318,8 +344,8 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_email", "a valid email address is required", nil)
 		return
 	}
-	if len(req.Password) < 8 {
-		httputil.WriteError(w, r, http.StatusBadRequest, "weak_password", "password must be at least 8 characters", nil)
+	if msg := validateNewPassword(req.Password); msg != "" {
+		httputil.WriteError(w, r, http.StatusBadRequest, "weak_password", msg, nil)
 		return
 	}
 	hash, err := HashPassword(req.Password)
@@ -459,4 +485,40 @@ func (h *Handler) RevokeToken(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"revoked": true, "token": tok})
+}
+
+func (h *Handler) handleFailedLogin(w http.ResponseWriter, r *http.Request, email, clientIP, userID string) {
+	if h.Lockout != nil {
+		if locked, retryAfter := h.Lockout.RecordFailure(email, clientIP); locked {
+			secs := int(retryAfter.Seconds())
+			if secs < 1 {
+				secs = 1
+			}
+			if userID != "" {
+				if orgID := h.userPrimaryOrgID(r, userID); orgID != "" {
+					_ = h.Store.AppendAuditLog(r.Context(), domain.AuditLog{
+						OrgID: orgID, ActorID: userID, ActorEmail: email,
+						Action: "auth.login_locked", ResourceType: "user", ResourceID: userID,
+						Summary:  "Temporary login lockout triggered after repeated failed attempts from " + clientIP,
+						Metadata: map[string]any{"client_ip": clientIP, "retry_after_seconds": secs},
+					})
+					_, _ = h.Store.CreateSecurityAlert(r.Context(), domain.SecurityAlert{
+						OrgID:    orgID,
+						Severity: "high",
+						Category: "brute_force",
+						Title:    "Repeated failed login attempts detected",
+						Message:  "Temporary login lockout triggered for " + email + " from IP " + clientIP + ".",
+						Metadata: map[string]any{"email": email, "client_ip": clientIP, "retry_after_seconds": secs},
+					})
+				}
+			}
+			w.Header().Set("Retry-After", strconv.Itoa(secs))
+			httputil.WriteError(w, r, http.StatusTooManyRequests, "account_temporarily_locked",
+				"too many failed login attempts; please try again later",
+				map[string]any{"retry_after_seconds": secs},
+			)
+			return
+		}
+	}
+	httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_credentials", "invalid email or password", nil)
 }

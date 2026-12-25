@@ -233,7 +233,7 @@ export default function IdentityPage() {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="engineer@acmecloud.dev"
+              placeholder="engineer@company.com"
               className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-red-500 focus:outline-none"
             />
           </div>

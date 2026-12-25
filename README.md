@@ -2,7 +2,7 @@
 
 > **Rebrand note:** The platform formerly known as **ECO UPGRADABLE** is now **PopDeploy**. Internal identifiers are intentionally unchanged for backward compatibility: environment variables (`ECO_*`), the `eco_pat_` token prefix, `X-Eco-*` webhook headers, API routes, database tables/migrations, Go module and pnpm package names, and the legacy `eco-cli` binary (still built by `make build-cli` alongside `popdeploy`, with identical commands and flags).
 
-> **Status: Phase 2 Complete — Developer Preview (v0.10.0)** — Phase 1 (Batches 1–9) and Phase 2 (Batches 1–4) are complete and verified. APIs and CLI are usable end to end against a local control plane; several data-plane integrations run in safe **stub** mode by default (see [Preview boundaries](#developer-preview-boundaries)). Not yet intended for production workloads.
+> **Status: Production v1.0.0+ (Upgrades 1–9 Hardened)** — Live at [popdeploy.dev](https://popdeploy.dev) with real Postgres (Neon), Cloudflare Workers & R2, Resend email, GitHub & Google OAuth 2.0, Stripe & Flutterwave billing, Vercel & Supabase Migration Engine, and full security hardening (SSRF IP guard, brute-force lockout, body limits, HSTS/CSP, RBAC/IDOR enforcement).
 
 Cloudflare-first unified cloud platform combining a Supabase-style data & identity experience with a Vercel-style edge deployment & upgrade workflow.
 

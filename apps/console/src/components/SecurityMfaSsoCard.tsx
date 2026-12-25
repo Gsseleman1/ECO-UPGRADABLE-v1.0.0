@@ -352,7 +352,7 @@ export function SecurityMfaSsoCard({ orgId }: { orgId: string }) {
               value={issuerUrl}
               onChange={(e) => setIssuerUrl(e.target.value)}
               required
-              placeholder="https://idp.acmecloud.dev"
+              placeholder="https://idp.company.com"
               className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 text-zinc-100 focus:border-red-500 focus:outline-none"
             />
           </div>
@@ -383,7 +383,7 @@ export function SecurityMfaSsoCard({ orgId }: { orgId: string }) {
             <input
               value={domainsText}
               onChange={(e) => setDomainsText(e.target.value)}
-              placeholder="acmecloud.dev, acme.co.tz"
+              placeholder="company.com, company.co.tz"
               className="w-full rounded-lg border border-[#27272a] bg-zinc-950 px-3 py-2 font-mono text-zinc-100 focus:border-red-500 focus:outline-none"
             />
           </div>

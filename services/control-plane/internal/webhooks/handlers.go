@@ -15,9 +15,10 @@ import (
 )
 
 type Handler struct {
-	Store      store.Store
-	Dispatcher *Dispatcher
-	Obs        *observability.Hub
+	Store                     store.Store
+	Dispatcher                *Dispatcher
+	Obs                       *observability.Hub
+	AllowPrivateNetworkProbes bool
 }
 
 func validURL(raw string) bool {
@@ -87,6 +88,10 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	req.URL = strings.TrimSpace(req.URL)
 	if !validURL(req.URL) {
 		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_webhook_url", "url must be an absolute http(s) URL", nil)
+		return
+	}
+	if err := httputil.ValidatePublicURL(r.Context(), req.URL, h.AllowPrivateNetworkProbes); err != nil {
+		httputil.WriteError(w, r, http.StatusBadRequest, "ssrf_blocked", "webhook url blocked by SSRF guard: "+err.Error(), nil)
 		return
 	}
 	events, bad := normalizeEvents(req.Events)
@@ -166,6 +171,10 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		u := strings.TrimSpace(*req.URL)
 		if !validURL(u) {
 			httputil.WriteError(w, r, http.StatusBadRequest, "invalid_webhook_url", "url must be an absolute http(s) URL", nil)
+			return
+		}
+		if err := httputil.ValidatePublicURL(r.Context(), u, h.AllowPrivateNetworkProbes); err != nil {
+			httputil.WriteError(w, r, http.StatusBadRequest, "ssrf_blocked", "webhook url blocked by SSRF guard: "+err.Error(), nil)
 			return
 		}
 		wh.URL = u

@@ -451,10 +451,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="flex h-[72px] items-center gap-2.5 px-5">
           <Zap className="h-7 w-7 fill-red-500 text-red-500 drop-shadow-[0_0_10px_rgba(239,68,68,0.45)]" strokeWidth={1.5} />
           <span className="text-xl font-bold tracking-tight text-white">PopDeploy</span>
-          {/* Visually hidden legacy descriptor, kept in the DOM for existing smoke-test text matching */}
-          <span aria-hidden className="pointer-events-none absolute h-px w-px overflow-hidden opacity-0">
-            Cloudflare-First Plane
-          </span>
         </div>
 
         <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-2">

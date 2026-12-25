@@ -40,7 +40,7 @@ func TestBatch4WebhooksAndDBLifecycleInPostgres(t *testing.T) {
 	if err := mgr.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Config{JWTSecret: "integration-secret", CORSAllowedOrigins: []string{"http://localhost:3000"}, JobStepDelayMs: 20}
+	cfg := config.Config{JWTSecret: "integration-secret", CORSAllowedOrigins: []string{"http://localhost:3000"}, JobStepDelayMs: 20, AllowPrivateNetworkProbes: true}
 	newSrv := func(s store.Store, m *jobs.Manager) *httptest.Server {
 		return httptest.NewServer(server.New(cfg, s, logger, server.Deps{R2: storage.NewStubR2Client("https://it.r2.cloudflarestorage.com", "", "", ""), Jobs: m, Obs: obs, Webhooks: disp}))
 	}

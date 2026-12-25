@@ -1,10 +1,19 @@
 # PopDeploy — Platform Status
 
 **Current Release:** `v1.0.0` — **Production-Ready Foundation Complete**
-**Last Updated:** December 19, 2026
+**Last Updated:** December 25, 2026
 **Architecture:** Go Modular Monolith Control Plane + Cloudflare-First Data Plane + Next.js 15 Console + `popdeploy v1.0.0`
 
 ---
+
+## Upgrade 9 — Full-System Audit, Safe Legacy Brand Scrub & Advanced Security Hardening (December 25, 2026)
+
+- **SSRF Outbound IP Defense (`internal/httputil/ssrf.go`):** Added `IsPrivateOrReservedIP`, `ValidatePublicHost`, `ValidatePublicURL`, `ValidatePublicPostgresURL`, and `NewSafeHTTPClient` (dial-time IP verification + redirect validation blocking `127.0.0.0/8`, `::1`, RFC1918 `10/8`, `172.16/12`, `192.168/16`, link-local & cloud metadata `169.254.0.0/16`, `fe80::/10`, CGNAT `100.64.0.0/10`, and `0.0.0.0/8`). Wired into all 4 outbound sinks: `migrations/verify-postgres`, `migrations/verify-cutover`, `workers/logs/probe`, `webhooks` (`Create`/`Update`/`deliver`), and `security` (`AlertWebhookURL` / `SendTestAlert`). Controlled via `ALLOW_PRIVATE_NETWORK_PROBES` (defaults to `false`).
+- **Brute-Force Lockout & Auth Hardening (`internal/identity/lockout.go`, `token.go`, `password.go`, `handlers.go`):** Added thread-safe bounded per-email + per-IP login failure tracker (8 failed attempts / 15 min → `HTTP 429 account_temporarily_locked` with `Retry-After`, audit log, and `brute_force` security alert; resets on successful login). Enforced 72-byte bcrypt ceiling across `HashPassword`, `VerifyPassword`, `Register`, `Signup`, `ResetPassword`, and `Login`. Hardened `TokenSigner.Verify` to decode the JWT header and strictly require `alg == "HS256"` (blocking `alg: none` and algorithm confusion).
+- **DoS Limits, Error Hygiene, RBAC, CORS & Security Headers:** Added global `middleware.MaxBodySize` (2 MB default API cap, 25 MB upload cap → `413 payload_too_large`), sanitized all 15 HTTP 500 raw `err.Error()` leaks, enforced `orgId == project.OrgID` in `Guard.RequireProjectRole`, strengthened API headers (`HSTS`, strict `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`), tightened production CORS defaults, and added `poweredByHeader: false` + full security headers (HSTS, CSP, X-Frame-Options, Referrer-Policy, Permissions-Policy) in `apps/console/next.config.ts`.
+- **Production Security Readiness:** Extended `GET /api/v1/orgs/{orgId}/security/overview` (and Demo Mode parity in `/settings`) with live readiness checks for `ssrf_guard`, `brute_force_lockout`, `request_size_limits`, and `oauth_providers`.
+- **Safe Legacy Brand Scrub:** Updated `/healthz` service name from `eco-control-plane` to `popdeploy-control-plane`, removed hidden `Cloudflare-First Plane` span, scrubbed visible `acmecloud.dev` form placeholders and outdated preview README banner while preserving Go module paths, Postgres DB name, `@eco/*` workspace packages, and `ECO_*` env var compatibility.
+- **Verification:** `gofmt` & `go vet` clean, **18/18** Go unit packages (`-race`) including new `TestUpgrade9_*` security tests + Postgres 17.12 integration suite (`-race`), Next.js production build (**24/24** pages), and Playwright E2E suite in both demo and live modes.
 
 ## Milestone 1 — Real User Sign-Up, Passwords & Email Verification (December 24, 2026)
 

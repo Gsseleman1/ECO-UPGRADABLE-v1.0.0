@@ -19,20 +19,21 @@ import (
 
 // Handler serves Upgrade 7's deeply wired Vercel & Supabase Migration Engine endpoints.
 type Handler struct {
-	Store            store.Store
-	Cipher           envvars.Cipher
-	R2               storage.R2Client
-	HTTPClient       *http.Client
-	Logger           *slog.Logger
-	WorkersSubdomain string
-	R2AccountID      string
+	Store                     store.Store
+	Cipher                    envvars.Cipher
+	R2                        storage.R2Client
+	HTTPClient                *http.Client
+	Logger                    *slog.Logger
+	WorkersSubdomain          string
+	R2AccountID               string
+	AllowPrivateNetworkProbes bool
 }
 
 func (h *Handler) httpClient() *http.Client {
 	if h.HTTPClient != nil {
 		return h.HTTPClient
 	}
-	return &http.Client{Timeout: 6 * time.Second}
+	return httputil.NewSafeHTTPClient(6*time.Second, h.AllowPrivateNetworkProbes)
 }
 
 func (h *Handler) scopedProject(w http.ResponseWriter, r *http.Request) (domain.Project, bool) {
@@ -429,6 +430,12 @@ func (h *Handler) VerifyPostgres(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_source_url", err.Error(), nil)
 		return
 	}
+	if strings.TrimSpace(req.SourceConnectionURL) != "" {
+		if err := httputil.ValidatePublicPostgresURL(ctx, req.SourceConnectionURL, h.AllowPrivateNetworkProbes); err != nil {
+			httputil.WriteError(w, r, http.StatusBadRequest, "ssrf_blocked", "source_connection_url blocked by SSRF guard: "+err.Error(), nil)
+			return
+		}
+	}
 
 	targetDB, err := h.Store.GetDatabase(ctx, project.ID, req.TargetDatabaseID)
 	if err != nil {
@@ -718,22 +725,27 @@ func (h *Handler) VerifyCutover(w http.ResponseWriter, r *http.Request) {
 		"latency_ms":  0,
 	}
 	if runProbe && previewURL != "" && (strings.HasPrefix(previewURL, "http://") || strings.HasPrefix(previewURL, "https://")) {
-		probeResult["ran"] = true
-		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		started := time.Now()
-		httpReq, reqErr := http.NewRequestWithContext(probeCtx, http.MethodGet, previewURL, nil)
-		if reqErr == nil {
-			httpReq.Header.Set("User-Agent", "PopDeploy-Migration-Cutover-Probe/1.0")
-			resp, err := h.httpClient().Do(httpReq)
-			elapsed := time.Since(started).Milliseconds()
-			probeResult["latency_ms"] = elapsed
-			if err != nil {
-				probeResult["error"] = "Preview URL did not respond within 5s (expected in local/stub mode until deployed to live Cloudflare Workers)."
-			} else {
-				_ = resp.Body.Close()
-				probeResult["status_code"] = resp.StatusCode
-				probeResult["healthy"] = resp.StatusCode >= 200 && resp.StatusCode < 400
+		if ssrfErr := httputil.ValidatePublicURL(ctx, previewURL, h.AllowPrivateNetworkProbes); ssrfErr != nil {
+			probeResult["ran"] = false
+			probeResult["error"] = "Preview URL blocked by SSRF guard: " + ssrfErr.Error()
+		} else {
+			probeResult["ran"] = true
+			probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			started := time.Now()
+			httpReq, reqErr := http.NewRequestWithContext(probeCtx, http.MethodGet, previewURL, nil)
+			if reqErr == nil {
+				httpReq.Header.Set("User-Agent", "PopDeploy-Migration-Cutover-Probe/1.0")
+				resp, err := h.httpClient().Do(httpReq)
+				elapsed := time.Since(started).Milliseconds()
+				probeResult["latency_ms"] = elapsed
+				if err != nil {
+					probeResult["error"] = "Preview URL did not respond within 5s (expected in local/stub mode until deployed to live Cloudflare Workers)."
+				} else {
+					_ = resp.Body.Close()
+					probeResult["status_code"] = resp.StatusCode
+					probeResult["healthy"] = resp.StatusCode >= 200 && resp.StatusCode < 400
+				}
 			}
 		}
 	}

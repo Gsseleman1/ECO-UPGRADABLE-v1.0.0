@@ -8,9 +8,15 @@ import (
 	"net/http"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/eco-upgradable/control-plane/internal/httputil"
+)
+
+const (
+	DefaultMaxBodyBytes int64 = 2 << 20  // 2 MB default for standard JSON API routes
+	UploadMaxBodyBytes  int64 = 25 << 20 // 25 MB for deployment bundle / storage upload routes
 )
 
 type statusRecorder struct {
@@ -40,10 +46,15 @@ func RequestID(next http.Handler) http.Handler {
 func CORS(allowedOrigins []string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			origin := r.Header.Get("Origin")
-			if origin != "" && (slices.Contains(allowedOrigins, "*") || slices.Contains(allowedOrigins, origin)) {
-				w.Header().Set("Access-Control-Allow-Origin", origin)
+			origin := strings.TrimSpace(r.Header.Get("Origin"))
+			if origin != "" {
 				w.Header().Set("Vary", "Origin")
+				if slices.Contains(allowedOrigins, origin) {
+					w.Header().Set("Access-Control-Allow-Origin", origin)
+				} else if slices.Contains(allowedOrigins, "*") {
+					// Never combine wildcard with Allow-Credentials.
+					w.Header().Set("Access-Control-Allow-Origin", "*")
+				}
 			}
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Request-Id")
@@ -53,6 +64,37 @@ func CORS(allowedOrigins []string) func(http.Handler) http.Handler {
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// MaxBodySize enforces global request body caps to defend against memory-exhaustion DoS.
+func MaxBodySize(defaultMax, uploadMax int64) func(http.Handler) http.Handler {
+	if defaultMax <= 0 {
+		defaultMax = DefaultMaxBodyBytes
+	}
+	if uploadMax <= 0 {
+		uploadMax = UploadMaxBodyBytes
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Body == nil || r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+				next.ServeHTTP(w, r)
+				return
+			}
+			limit := defaultMax
+			p := r.URL.Path
+			if strings.Contains(p, "/bundles") || strings.Contains(p, "/objects") {
+				limit = uploadMax
+			}
+			if r.ContentLength > limit {
+				httputil.WriteError(w, r, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds maximum allowed size", map[string]any{
+					"max_bytes": limit,
+				})
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 			next.ServeHTTP(w, r)
 		})
 	}
@@ -93,14 +135,16 @@ func Recover(logger *slog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
-// SecurityHeaders sets standard HTTP hardening headers on every response.
+// SecurityHeaders sets strict HTTP hardening headers on every API response.
 func SecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
+		h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
 		next.ServeHTTP(w, r)
 	})
 }

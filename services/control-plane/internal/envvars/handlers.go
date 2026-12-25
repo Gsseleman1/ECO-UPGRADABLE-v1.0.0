@@ -323,7 +323,7 @@ func (h *Handler) Reveal(w http.ResponseWriter, r *http.Request) {
 	plain, err := h.decrypt(v)
 	if err != nil {
 		h.audit(r, project, "env_var.reveal_denied", v, map[string]any{"reason": "decryption_error", "key_version": v.KeyVersion})
-		httputil.WriteError(w, r, http.StatusInternalServerError, "decryption_error", "failed to decrypt value: "+err.Error(), nil)
+		httputil.WriteError(w, r, http.StatusInternalServerError, "decryption_error", "failed to decrypt secret value", nil)
 		return
 	}
 	h.audit(r, project, "env_var.revealed", v, map[string]any{"key_version": v.KeyVersion, "outcome": "allowed"})

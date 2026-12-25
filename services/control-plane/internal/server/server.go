@@ -82,7 +82,12 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 		}
 	}
 	mailer := identity.NewMailer(cfg.ResendAPIKey, cfg.EmailFrom, logger)
-	idH := &identity.Handler{Store: st, Signer: signer, Cipher: ring}
+	idH := &identity.Handler{
+		Store:   st,
+		Signer:  signer,
+		Cipher:  ring,
+		Lockout: identity.NewLoginLockout(identity.DefaultLoginLockoutThreshold, identity.DefaultLoginLockoutWindow),
+	}
 	idH.SetAuthOptions(mailer, cfg.DemoLoginAllowed(), cfg.ConsolePublicURL, logger)
 	idH.SetOAuthConfig(identity.OAuthConfig{
 		GitHubClientID:     cfg.GitHubOAuthClientID,
@@ -162,7 +167,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "service": "eco-control-plane", "backend": st.BackendName()})
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "service": "popdeploy-control-plane", "backend": st.BackendName()})
 	})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		if err := st.Ping(r.Context()); err != nil {
@@ -286,7 +291,13 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/upgrades/{runId}/rollback", guard.RequireProjectRole(domain.RoleAdmin, upgH.Rollback))
 
 	// Webhooks & event notifications (Batch 4)
-	whH := &webhooks.Handler{Store: st, Dispatcher: dispatcher, Obs: obs}
+	if dispatcher != nil {
+		dispatcher.AllowPrivateNetworkProbes = cfg.AllowPrivateNetworkProbes
+		if cfg.AllowPrivateNetworkProbes {
+			dispatcher.Client = httputil.NewSafeHTTPClient(5*time.Second, true)
+		}
+	}
+	whH := &webhooks.Handler{Store: st, Dispatcher: dispatcher, Obs: obs, AllowPrivateNetworkProbes: cfg.AllowPrivateNetworkProbes}
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/webhooks", guard.RequireProjectRole(domain.RoleViewer, whH.List))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/webhooks", guard.RequireProjectRole(domain.RoleAdmin, whH.Create))
 	mux.HandleFunc("PATCH /api/v1/projects/{projectId}/webhooks/{webhookId}", guard.RequireProjectRole(domain.RoleAdmin, whH.Update))
@@ -438,11 +449,12 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	workersH := deps.Workers
 	if workersH == nil {
 		workersH = workers.NewHandler(st, workers.Options{
-			DeployMode:       cfg.DeployMode,
-			AccountID:        cfg.CFAccountID,
-			APIToken:         cfg.CFAPIToken,
-			WorkersSubdomain: cfg.CloudflareWorkersSubdomain,
-			AppDomain:        cfg.PopDeployAppDomain,
+			DeployMode:                cfg.DeployMode,
+			AccountID:                 cfg.CFAccountID,
+			APIToken:                  cfg.CFAPIToken,
+			WorkersSubdomain:          cfg.CloudflareWorkersSubdomain,
+			AppDomain:                 cfg.PopDeployAppDomain,
+			AllowPrivateNetworkProbes: cfg.AllowPrivateNetworkProbes,
 		}, logger)
 	}
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/workers/metrics", guard.RequireProjectRole(domain.RoleViewer, workersH.GetMetrics))
@@ -460,12 +472,13 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 
 	// Upgrade 7: Deeply Wired "Migrate from Vercel & Supabase" Engine
 	migH := &migrations.Handler{
-		Store:            st,
-		Cipher:           ring,
-		R2:               r2,
-		Logger:           logger,
-		WorkersSubdomain: cfg.CloudflareWorkersSubdomain,
-		R2AccountID:      cfg.R2AccountID,
+		Store:                     st,
+		Cipher:                    ring,
+		R2:                        r2,
+		Logger:                    logger,
+		WorkersSubdomain:          cfg.CloudflareWorkersSubdomain,
+		R2AccountID:               cfg.R2AccountID,
+		AllowPrivateNetworkProbes: cfg.AllowPrivateNetworkProbes,
 	}
 	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/migrations/state", guard.RequireProjectRole(domain.RoleViewer, migH.GetState))
 	mux.HandleFunc("POST /api/v1/orgs/{orgId}/projects/{projectId}/migrations/env-import", guard.RequireProjectRole(domain.RoleDeveloper, migH.ImportEnv))
@@ -489,6 +502,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 		RedisURL:      cfg.RedisURL,
 	}).Middleware(h)
 	h = middleware.Logger(logger)(h)
+	h = middleware.MaxBodySize(middleware.DefaultMaxBodyBytes, middleware.UploadMaxBodyBytes)(h)
 	h = middleware.Recover(logger)(h)
 	h = middleware.SecurityHeaders(h)
 	h = middleware.CORS(cfg.CORSAllowedOrigins)(h)

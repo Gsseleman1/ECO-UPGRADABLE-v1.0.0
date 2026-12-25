@@ -81,7 +81,7 @@ func (h *Handler) Preflight(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.Engine.Preflight(r.Context(), project, release)
 	if err != nil {
-		httputil.WriteError(w, r, http.StatusInternalServerError, "preflight_error", err.Error(), nil)
+		httputil.WriteError(w, r, http.StatusInternalServerError, "preflight_error", "failed to run upgrade preflight check", nil)
 		return
 	}
 	// Batch 9: record the preflight in the audit trail so onboarding / compliance

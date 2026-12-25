@@ -34,7 +34,7 @@ func NewHandler(st store.Store, cfg config.Config, mailer identity.Mailer, logge
 		Store:      st,
 		Config:     cfg,
 		Mailer:     mailer,
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
+		HTTPClient: httputil.NewSafeHTTPClient(5*time.Second, cfg.AllowPrivateNetworkProbes),
 		Logger:     logger,
 	}
 }
@@ -194,6 +194,62 @@ func (h *Handler) evaluatePosture() (domain.SecurityPosture, []domain.SecurityCh
 		},
 	}
 
+	// Upgrade 9: advanced security readiness checks
+	oauthConfigured := (strings.TrimSpace(cfg.GitHubOAuthClientID) != "" && strings.TrimSpace(cfg.GitHubOAuthClientSecret) != "") ||
+		(strings.TrimSpace(cfg.GoogleOAuthClientID) != "" && strings.TrimSpace(cfg.GoogleOAuthClientSecret) != "")
+	items = append(items,
+		weightedCheck{
+			weight: 10,
+			check: func() domain.SecurityCheck {
+				if !cfg.AllowPrivateNetworkProbes {
+					return domain.SecurityCheck{
+						Key: "ssrf_guard", Label: "SSRF Outbound IP Guard", Status: "pass",
+						Detail:      "Private, loopback, link-local, and cloud metadata IPs (169.254.169.254) are blocked across webhooks, probes, and DB migration checks.",
+						Remediation: "Keep ALLOW_PRIVATE_NETWORK_PROBES=false in production.",
+					}
+				}
+				return domain.SecurityCheck{
+					Key: "ssrf_guard", Label: "SSRF Outbound IP Guard", Status: "warn",
+					Detail:      "Private-network probes are currently permitted (intended for local dev/tests only).",
+					Remediation: "Unset ALLOW_PRIVATE_NETWORK_PROBES or set it to false in production.",
+				}
+			}(),
+		},
+		weightedCheck{
+			weight: 10,
+			check: domain.SecurityCheck{
+				Key: "brute_force_lockout", Label: "Login Brute-Force Lockout", Status: "pass",
+				Detail:      "Per-email + per-IP login lockout active (8 failed attempts / 15 min -> HTTP 429 + security alert), plus 72-byte bcrypt bounds and strict HS256 JWT validation.",
+				Remediation: "Enabled by default across all auth endpoints.",
+			},
+		},
+		weightedCheck{
+			weight: 5,
+			check: domain.SecurityCheck{
+				Key: "request_size_limits", Label: "Request Body Size Limits & Headers", Status: "pass",
+				Detail:      "Global 2 MB API / 25 MB upload body limits, HSTS, strict CSP, and sanitized 5xx errors are active.",
+				Remediation: "Enabled by default in control-plane middleware.",
+			},
+		},
+		weightedCheck{
+			weight: 0,
+			check: func() domain.SecurityCheck {
+				if oauthConfigured {
+					return domain.SecurityCheck{
+						Key: "oauth_providers", Label: "OAuth 2.0 Sign-In Providers", Status: "pass",
+						Detail:      "External OAuth 2.0 provider(s) configured with HMAC-signed CSRF state cookies and single-use exchange codes.",
+						Remediation: "Configure both GitHub and Google OAuth credentials in Railway.",
+					}
+				}
+				return domain.SecurityCheck{
+					Key: "oauth_providers", Label: "OAuth 2.0 Sign-In Providers", Status: "warn",
+					Detail:      "No OAuth 2.0 providers configured; only email/password sign-in is active.",
+					Remediation: "Set GITHUB_OAUTH_CLIENT_ID/SECRET and GOOGLE_OAUTH_CLIENT_ID/SECRET on Railway.",
+				}
+			}(),
+		},
+	)
+
 	checks := make([]domain.SecurityCheck, 0, len(items))
 	scoreFloat := 0.0
 	for _, it := range items {
@@ -321,9 +377,15 @@ func (h *Handler) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusBadRequest, "validation_error", "alert_email must be a valid email address", nil)
 		return
 	}
-	if req.AlertWebhookURL != "" && !strings.HasPrefix(req.AlertWebhookURL, "https://") && !strings.HasPrefix(req.AlertWebhookURL, "http://") {
-		httputil.WriteError(w, r, http.StatusBadRequest, "validation_error", "alert_webhook_url must start with http:// or https://", nil)
-		return
+	if req.AlertWebhookURL != "" {
+		if !strings.HasPrefix(req.AlertWebhookURL, "https://") && !strings.HasPrefix(req.AlertWebhookURL, "http://") {
+			httputil.WriteError(w, r, http.StatusBadRequest, "validation_error", "alert_webhook_url must start with http:// or https://", nil)
+			return
+		}
+		if err := httputil.ValidatePublicURL(r.Context(), req.AlertWebhookURL, h.Config.AllowPrivateNetworkProbes); err != nil {
+			httputil.WriteError(w, r, http.StatusBadRequest, "ssrf_blocked", "alert_webhook_url blocked by SSRF guard: "+err.Error(), nil)
+			return
+		}
 	}
 
 	existing, err := h.resolvePolicy(r.Context(), orgID)
@@ -479,26 +541,28 @@ func (h *Handler) SendTestAlert(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if policy.AlertWebhookURL != "" {
-		client := h.HTTPClient
-		if client == nil {
-			client = &http.Client{Timeout: 5 * time.Second}
-		}
-		body, _ := json.Marshal(map[string]any{
-			"event": "security.alert.test",
-			"alert": alert,
-		})
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-		defer cancel()
-		if req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, policy.AlertWebhookURL, bytes.NewReader(body)); reqErr == nil {
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("User-Agent", "PopDeploy-SecurityAlerts/1.0")
-			if resp, doErr := client.Do(req); doErr == nil {
-				_ = resp.Body.Close()
-				if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-					webhookDispatched = true
+		if ssrfErr := httputil.ValidatePublicURL(r.Context(), policy.AlertWebhookURL, h.Config.AllowPrivateNetworkProbes); ssrfErr == nil {
+			client := h.HTTPClient
+			if client == nil {
+				client = httputil.NewSafeHTTPClient(5*time.Second, h.Config.AllowPrivateNetworkProbes)
+			}
+			body, _ := json.Marshal(map[string]any{
+				"event": "security.alert.test",
+				"alert": alert,
+			})
+			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			defer cancel()
+			if req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, policy.AlertWebhookURL, bytes.NewReader(body)); reqErr == nil {
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("User-Agent", "PopDeploy-SecurityAlerts/1.0")
+				if resp, doErr := client.Do(req); doErr == nil {
+					_ = resp.Body.Close()
+					if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+						webhookDispatched = true
+					}
+				} else if h.Logger != nil {
+					h.Logger.Warn("security_alert_webhook_failed", "org_id", orgID, "error", doErr)
 				}
-			} else if h.Logger != nil {
-				h.Logger.Warn("security_alert_webhook_failed", "org_id", orgID, "error", doErr)
 			}
 		}
 	}

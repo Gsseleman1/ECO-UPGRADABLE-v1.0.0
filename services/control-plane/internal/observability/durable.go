@@ -275,7 +275,7 @@ func (h *Handler) LogsHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := h.Store.QueryObservabilityLogs(r.Context(), df)
 	if err != nil {
-		httputil.WriteError(w, r, http.StatusInternalServerError, "observability_query_failed", err.Error(), nil)
+		httputil.WriteError(w, r, http.StatusInternalServerError, "observability_query_failed", "failed to query observability logs", nil)
 		return
 	}
 
@@ -329,7 +329,7 @@ func (h *Handler) MetricsHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	rollups, err := h.Store.ListObservabilityMetricRollups(r.Context(), limit)
 	if err != nil {
-		httputil.WriteError(w, r, http.StatusInternalServerError, "observability_metrics_failed", err.Error(), nil)
+		httputil.WriteError(w, r, http.StatusInternalServerError, "observability_metrics_failed", "failed to query observability metrics", nil)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -348,7 +348,7 @@ func (h *Handler) SnapshotMetrics(w http.ResponseWriter, r *http.Request) {
 	h.Hub.AttachStore(h.Store, 0)
 	rollup, err := h.Hub.FlushMetricsRollup(r.Context())
 	if err != nil {
-		httputil.WriteError(w, r, http.StatusInternalServerError, "snapshot_failed", err.Error(), nil)
+		httputil.WriteError(w, r, http.StatusInternalServerError, "snapshot_failed", "failed to snapshot observability metrics", nil)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -382,7 +382,7 @@ func (h *Handler) PruneLogs(w http.ResponseWriter, r *http.Request) {
 	cutoff := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
 	deleted, err := h.Store.PruneObservabilityLogs(r.Context(), cutoff)
 	if err != nil {
-		httputil.WriteError(w, r, http.StatusInternalServerError, "prune_failed", err.Error(), nil)
+		httputil.WriteError(w, r, http.StatusInternalServerError, "prune_failed", "failed to prune observability records", nil)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{

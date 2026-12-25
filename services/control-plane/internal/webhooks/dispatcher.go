@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/eco-upgradable/control-plane/internal/domain"
+	"github.com/eco-upgradable/control-plane/internal/httputil"
 	"github.com/eco-upgradable/control-plane/internal/observability"
 	"github.com/eco-upgradable/control-plane/internal/store"
 )
@@ -99,13 +100,14 @@ func IsLocalURL(raw string) bool {
 
 // Dispatcher delivers events to subscribed webhooks.
 type Dispatcher struct {
-	Store   store.Store
-	Obs     *observability.Hub
-	Mode    string // stub | live
-	Client  *http.Client
-	Logger  *slog.Logger
-	Retries int
-	Backoff time.Duration
+	AllowPrivateNetworkProbes bool
+	Store                     store.Store
+	Obs                       *observability.Hub
+	Mode                      string // stub | live
+	Client                    *http.Client
+	Logger                    *slog.Logger
+	Retries                   int
+	Backoff                   time.Duration
 
 	wg sync.WaitGroup
 }
@@ -117,7 +119,7 @@ func NewDispatcher(st store.Store, obs *observability.Hub, mode string, logger *
 	}
 	return &Dispatcher{
 		Store: st, Obs: obs, Mode: mode, Logger: logger, Retries: 2, Backoff: 200 * time.Millisecond,
-		Client: &http.Client{Timeout: 5 * time.Second},
+		Client: httputil.NewSafeHTTPClient(5*time.Second, false),
 	}
 }
 
@@ -179,6 +181,24 @@ func (d *Dispatcher) deliver(ctx context.Context, wh domain.Webhook, eventType s
 	}
 
 	local := IsLocalURL(wh.URL)
+	if local && !d.AllowPrivateNetworkProbes {
+		rec.Attempts = 0
+		rec.Status = "failed"
+		rec.Mode = "blocked"
+		rec.Error = "webhook URL blocked by SSRF guard (private or loopback address)"
+		_, _ = d.Store.CreateWebhookDelivery(ctx, rec)
+		return rec, fmt.Errorf("%s", rec.Error)
+	}
+	if d.Mode == "live" || (local && d.AllowPrivateNetworkProbes) {
+		if err := httputil.ValidatePublicURL(ctx, wh.URL, d.AllowPrivateNetworkProbes); err != nil {
+			rec.Attempts = 0
+			rec.Status = "failed"
+			rec.Mode = "blocked"
+			rec.Error = "webhook URL blocked by SSRF guard: " + err.Error()
+			_, _ = d.Store.CreateWebhookDelivery(ctx, rec)
+			return rec, err
+		}
+	}
 	start := time.Now()
 	switch {
 	case d.Mode != "live" && !local:

@@ -110,6 +110,7 @@ func TestMigrationWizardHTTPFlow(t *testing.T) {
 	cfg := config.Load()
 	cfg.JWTSecret = "test-migration-secret-0123456789"
 	cfg.RateLimitEnabled = false
+	cfg.AllowPrivateNetworkProbes = true
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ring, err := envvars.NewKeyRingFromEnv("", cfg.EncryptionKey)
 	if err != nil {

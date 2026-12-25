@@ -74,7 +74,7 @@ test.describe("PopDeploy Console Smoke Suite", () => {
     await expect(page.getByText(/Durable Metrics Rollups/i)).toBeVisible();
     await expect(page.getByText(/Observability Retention Policy/i)).toBeVisible();
     await expect(page.getByRole("button", { name: /Run Prune Now/i })).toBeVisible();
-    await expect(page.getByText(/Cloudflare/i).first()).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Cloudflare/i }).first()).toBeVisible();
     await expect(page.getByText(/Personal Access Tokens/i).first()).toBeVisible();
   });
 });

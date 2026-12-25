@@ -111,10 +111,18 @@ type Config struct {
 	GitHubOAuthClientSecret string // GITHUB_OAUTH_CLIENT_SECRET
 	GoogleOAuthClientID     string // GOOGLE_OAUTH_CLIENT_ID
 	GoogleOAuthClientSecret string // GOOGLE_OAUTH_CLIENT_SECRET
+
+	// Upgrade 9: SSRF guard — private/loopback probes disabled by default in production
+	AllowPrivateNetworkProbes bool // ALLOW_PRIVATE_NETWORK_PROBES (default false)
 }
 
 func Load() Config {
-	originsRaw := getEnv("CORS_ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
+	envName := strings.ToLower(strings.TrimSpace(getEnv("ENVIRONMENT", getEnv("ENV", "development"))))
+	defaultOrigins := "https://popdeploy.dev,https://www.popdeploy.dev,http://localhost:3000,http://127.0.0.1:3000"
+	if envName == "production" || envName == "prod" {
+		defaultOrigins = "https://popdeploy.dev,https://www.popdeploy.dev"
+	}
+	originsRaw := getEnv("CORS_ALLOWED_ORIGINS", defaultOrigins)
 	var origins []string
 	for _, o := range strings.Split(originsRaw, ",") {
 		if trimmed := strings.TrimSpace(o); trimmed != "" {
@@ -124,7 +132,7 @@ func Load() Config {
 
 	return Config{
 		Port:                       getEnv("PORT", "8080"),
-		Env:                        getEnv("ENV", "development"),
+		Env:                        envName,
 		DatabaseURL:                os.Getenv("DATABASE_URL"),
 		JWTSecret:                  getEnv("JWT_SECRET", "eco-dev-hmac-secret-change-in-production"),
 		CORSAllowedOrigins:         origins,
@@ -191,6 +199,7 @@ func Load() Config {
 		GitHubOAuthClientSecret:    strings.TrimSpace(os.Getenv("GITHUB_OAUTH_CLIENT_SECRET")),
 		GoogleOAuthClientID:        strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_ID")),
 		GoogleOAuthClientSecret:    strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_SECRET")),
+		AllowPrivateNetworkProbes:  getEnvBool("ALLOW_PRIVATE_NETWORK_PROBES", false),
 	}
 }
 

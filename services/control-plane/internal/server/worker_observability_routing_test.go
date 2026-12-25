@@ -131,10 +131,11 @@ func TestUpgrade3_WorkerMetricsLogsProbe_StubAndLive(t *testing.T) {
 		PreviewURL:  liveWorker.URL,
 	})
 	wh := workers.NewHandler(stLive, workers.Options{
-		DeployMode: "live",
-		AccountID:  "acct_live_1",
-		APIToken:   "tok_live_1",
-		GraphQLURL: cfGraphQL.URL,
+		DeployMode:                "live",
+		AccountID:                 "acct_live_1",
+		APIToken:                  "tok_live_1",
+		GraphQLURL:                cfGraphQL.URL,
+		AllowPrivateNetworkProbes: true,
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	hLive := server.New(config.Config{JWTSecret: "test-secret", DeployMode: "live"}, stLive, slog.New(slog.NewTextHandler(io.Discard, nil)), server.Deps{Workers: wh})

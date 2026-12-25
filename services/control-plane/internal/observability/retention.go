@@ -96,7 +96,7 @@ func (h *Handler) GetRetentionPolicy(w http.ResponseWriter, r *http.Request) {
 	orgID := r.PathValue("orgId")
 	policy, err := h.effectivePolicy(r.Context(), orgID)
 	if err != nil {
-		httputil.WriteError(w, r, http.StatusInternalServerError, "retention_load_failed", err.Error(), nil)
+		httputil.WriteError(w, r, http.StatusInternalServerError, "retention_load_failed", "failed to load observability retention policy", nil)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -110,7 +110,7 @@ func (h *Handler) UpdateRetentionPolicy(w http.ResponseWriter, r *http.Request) 
 	orgID := r.PathValue("orgId")
 	current, err := h.effectivePolicy(r.Context(), orgID)
 	if err != nil {
-		httputil.WriteError(w, r, http.StatusInternalServerError, "retention_load_failed", err.Error(), nil)
+		httputil.WriteError(w, r, http.StatusInternalServerError, "retention_load_failed", "failed to load observability retention policy", nil)
 		return
 	}
 
@@ -158,7 +158,7 @@ func (h *Handler) UpdateRetentionPolicy(w http.ResponseWriter, r *http.Request) 
 
 	saved, err := h.Store.UpsertObservabilityRetentionPolicy(r.Context(), updated)
 	if err != nil {
-		httputil.WriteError(w, r, http.StatusInternalServerError, "retention_save_failed", err.Error(), nil)
+		httputil.WriteError(w, r, http.StatusInternalServerError, "retention_save_failed", "failed to save observability retention policy", nil)
 		return
 	}
 
@@ -200,7 +200,7 @@ func (h *Handler) PruneOrgObservability(w http.ResponseWriter, r *http.Request) 
 
 	policy, err := h.effectivePolicy(r.Context(), orgID)
 	if err != nil {
-		httputil.WriteError(w, r, http.StatusInternalServerError, "retention_load_failed", err.Error(), nil)
+		httputil.WriteError(w, r, http.StatusInternalServerError, "retention_load_failed", "failed to load observability retention policy", nil)
 		return
 	}
 	if body.LogRetentionDays != nil {
@@ -222,7 +222,7 @@ func (h *Handler) PruneOrgObservability(w http.ResponseWriter, r *http.Request) 
 
 	res, err := RunOrgRetentionPrune(r.Context(), h.Store, h.Hub, policy)
 	if err != nil {
-		httputil.WriteError(w, r, http.StatusInternalServerError, "prune_failed", err.Error(), nil)
+		httputil.WriteError(w, r, http.StatusInternalServerError, "prune_failed", "failed to prune observability records", nil)
 		return
 	}
 

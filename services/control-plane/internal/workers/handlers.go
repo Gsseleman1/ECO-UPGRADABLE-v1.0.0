@@ -20,12 +20,13 @@ import (
 
 // Options configures the Worker observability handler.
 type Options struct {
-	DeployMode       string // stub | live
-	AccountID        string
-	APIToken         string
-	WorkersSubdomain string
-	AppDomain        string
-	GraphQLURL       string // optional override (tests)
+	DeployMode                string // stub | live
+	AccountID                 string
+	APIToken                  string
+	WorkersSubdomain          string
+	AppDomain                 string
+	GraphQLURL                string // optional override (tests)
+	AllowPrivateNetworkProbes bool
 }
 
 // Handler serves live Worker analytics, structured runtime logs, and live edge probes.
@@ -45,7 +46,7 @@ func NewHandler(st store.Store, opts Options, logger *slog.Logger) *Handler {
 	opts.WorkersSubdomain = strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(opts.WorkersSubdomain)), "https://"), ".workers.dev")
 	h := &Handler{
 		Store:       st,
-		ProbeClient: &http.Client{Timeout: 10 * time.Second},
+		ProbeClient: httputil.NewSafeHTTPClient(10*time.Second, opts.AllowPrivateNetworkProbes),
 		Logger:      logger,
 		opts:        opts,
 	}
@@ -272,6 +273,10 @@ func (h *Handler) ProbeWorker(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
+		if err := httputil.ValidatePublicURL(r.Context(), targetURL, h.opts.AllowPrivateNetworkProbes); err != nil {
+			httputil.WriteError(w, r, http.StatusBadRequest, "ssrf_blocked", "probe target blocked by SSRF guard: "+err.Error(), nil)
+			return
+		}
 		httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 		if err != nil {
 			entry.Level = "error"

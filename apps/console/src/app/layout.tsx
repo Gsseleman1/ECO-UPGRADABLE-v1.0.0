@@ -4,8 +4,8 @@ import { ConsoleProvider } from "@/components/ConsoleProvider";
 import { AppShell } from "@/components/AppShell";
 
 export const metadata: Metadata = {
-  title: "PopDeploy — Cloudflare-First Cloud Platform",
-  description: "PopDeploy — Cloudflare-first unified cloud platform console for deployments, Postgres 17, R2 storage, upgrades, and RBAC.",
+  title: "PopDeploy — Unified Cloud Platform",
+  description: "PopDeploy — Unified cloud platform for edge deployments, managed Postgres, R2 storage, custom domains, and zero-downtime upgrades.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

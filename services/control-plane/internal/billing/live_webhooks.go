@@ -139,7 +139,7 @@ func (h *LiveHandler) StripeWebhook(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	fail := func(err error) {
 		h.releaseEvent(ctx, "stripe", ev.ID)
-		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to process webhook: "+err.Error(), nil)
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to process billing webhook", nil)
 	}
 
 	switch ev.Type {

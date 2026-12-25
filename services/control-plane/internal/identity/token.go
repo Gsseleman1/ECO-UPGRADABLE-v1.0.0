@@ -48,7 +48,21 @@ func (ts *TokenSigner) Sign(userID, email, name string) (string, error) {
 
 func (ts *TokenSigner) Verify(token string) (Claims, error) {
 	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+		return Claims{}, ErrInvalidToken
+	}
+	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return Claims{}, ErrInvalidToken
+	}
+	var hdr struct {
+		Alg string `json:"alg"`
+		Typ string `json:"typ"`
+	}
+	if err := json.Unmarshal(headerBytes, &hdr); err != nil {
+		return Claims{}, ErrInvalidToken
+	}
+	if hdr.Alg != "HS256" || (hdr.Typ != "" && hdr.Typ != "JWT") {
 		return Claims{}, ErrInvalidToken
 	}
 	signingInput := parts[0] + "." + parts[1]

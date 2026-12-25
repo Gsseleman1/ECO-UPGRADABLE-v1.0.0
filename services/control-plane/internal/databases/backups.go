@@ -86,7 +86,7 @@ func (h *Handler) CreateBackup(w http.ResponseWriter, r *http.Request) {
 		RetentionDays: retentionDays,
 	})
 	if err != nil {
-		httputil.WriteError(w, r, http.StatusInternalServerError, "backup_error", "failed to snapshot database backup: "+err.Error(), nil)
+		httputil.WriteError(w, r, http.StatusInternalServerError, "backup_error", "failed to snapshot database backup", nil)
 		return
 	}
 	backup, err := h.Store.CreateDatabaseBackup(r.Context(), domain.DatabaseBackup{
@@ -169,7 +169,7 @@ func (h *Handler) VerifyBackup(w http.ResponseWriter, r *http.Request) {
 
 	res, err := h.provisioner().VerifyBackup(r.Context(), db, backup)
 	if err != nil {
-		httputil.WriteError(w, r, http.StatusInternalServerError, "verify_error", "failed to verify database backup: "+err.Error(), nil)
+		httputil.WriteError(w, r, http.StatusInternalServerError, "verify_error", "failed to verify database backup", nil)
 		return
 	}
 

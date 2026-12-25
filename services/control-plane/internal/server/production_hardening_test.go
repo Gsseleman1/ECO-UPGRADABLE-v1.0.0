@@ -77,6 +77,7 @@ func TestUpgrade4SecurityOverviewPolicyAndAlerts(t *testing.T) {
 	cfgDev := config.Load()
 	cfgDev.AuthAllowDemoLogin = true
 	cfgDev.AuthAllowDemoLoginSet = true
+	cfgDev.AllowPrivateNetworkProbes = true
 	hDev := server.NewHandler(cfgDev, stDev, logger)
 	tokDev := loginAs(t, hDev, "gidion@acmecloud.dev")
 

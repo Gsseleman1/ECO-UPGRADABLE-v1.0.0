@@ -45,7 +45,7 @@ func newB4(t *testing.T, mode string) *b4env {
 	}
 	obs := observability.NewHub()
 	disp := webhooks.NewDispatcher(st, obs, mode, logger)
-	h := server.New(config.Config{JWTSecret: "b4-secret"}, st, logger, server.Deps{Jobs: mgr, Obs: obs, Webhooks: disp})
+	h := server.New(config.Config{JWTSecret: "b4-secret", AllowPrivateNetworkProbes: true}, st, logger, server.Deps{Jobs: mgr, Obs: obs, Webhooks: disp})
 	t.Cleanup(func() { cancel(); _ = bus.Close() })
 	return &b4env{h: h, st: st, disp: disp, mgr: mgr}
 }
