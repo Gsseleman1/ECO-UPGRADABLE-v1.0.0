@@ -172,9 +172,15 @@ func main() {
 		statusH.StartBackgroundProbes(workerCtx, 12*time.Second, cfg.ProbeInterval, logger)
 	}
 
+	handler := server.New(cfg, st, logger, server.Deps{R2: r2, Jobs: manager, Cipher: cipher, Obs: obs, MonitorService: monSvc, DeployAdapter: deployAdapter, CloudflareService: cfSvc, BuildRunner: buildRunner, AutomationService: autoSvc, StatusHandler: statusH})
+
+	// Upgrade 39: non-blocking startup warm-up of the public status/probes/evidence SWR caches
+	// (bounded by 10s, cancelled on shutdown) so cold replicas serve cache hits on first request.
+	server.StartPlatformCacheWarmup(workerCtx, server.DefaultWarmupTimeout, logger)
+
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           server.New(cfg, st, logger, server.Deps{R2: r2, Jobs: manager, Cipher: cipher, Obs: obs, MonitorService: monSvc, DeployAdapter: deployAdapter, CloudflareService: cfSvc, BuildRunner: buildRunner, AutomationService: autoSvc, StatusHandler: statusH}),
+		Handler:           handler,
 		ReadHeaderTimeout: envDuration("HTTP_READ_HEADER_TIMEOUT", 10*time.Second),
 		ReadTimeout:       envDuration("HTTP_READ_TIMEOUT", 30*time.Second),
 		WriteTimeout:      envDuration("HTTP_WRITE_TIMEOUT", 60*time.Second),

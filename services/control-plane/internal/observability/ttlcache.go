@@ -178,3 +178,21 @@ func (c *TTLCache[T]) InvalidateAll() {
 	clear(c.gen)
 	c.mu.Unlock()
 }
+
+// Contains reports whether key currently holds a fresh or stale-servable entry.
+func (c *TTLCache[T]) Contains(key string) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ent, ok := c.entries[key]
+	if !ok {
+		return false
+	}
+	until := ent.staleUntil
+	if until.IsZero() || until.Before(ent.expiresAt) {
+		until = ent.expiresAt
+	}
+	return time.Now().Before(until)
+}

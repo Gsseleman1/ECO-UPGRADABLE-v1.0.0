@@ -25,6 +25,34 @@ func (h *Handler) probeRegion() string {
 	return "eu-west"
 }
 
+func (h *Handler) loadProbesPayload(ctx context.Context, plane string, limit int) (cachedJSONPayload, error) {
+	probes, err := h.Store.ListSyntheticJourneyProbes(ctx, plane, limit)
+	if err != nil {
+		return cachedJSONPayload{}, err
+	}
+	summary := observability.SummarizeJourneyProbes(probes)
+	cpCount := 0
+	dpCount := 0
+	for _, p := range probes {
+		if p.Plane == "control_plane" {
+			cpCount++
+		} else {
+			dpCount++
+		}
+	}
+	payload, err := json.Marshal(map[string]any{
+		"probes":              probes,
+		"summary":             summary,
+		"control_plane_count": cpCount,
+		"data_plane_count":    dpCount,
+		"checked_at":          time.Now().UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		return cachedJSONPayload{}, err
+	}
+	return cachedJSONPayload{payload: payload}, nil
+}
+
 // GetPlatformProbes serves public GET /api/v1/platform/probes with recent synthetic journey probes
 // and per-journey pass-rate summaries separated by control_plane vs data_plane.
 // Backed by a single-flight 15s TTL cache invalidated immediately after any probe sweep.
@@ -41,31 +69,7 @@ func (h *Handler) GetPlatformProbes(w http.ResponseWriter, r *http.Request) {
 	}
 	cacheKey := fmt.Sprintf("probes:%s:%d", plane, limit)
 	cached, hit, err := h.probesCache.GetOrLoad(r.Context(), cacheKey, func(ctx context.Context) (cachedJSONPayload, error) {
-		probes, err := h.Store.ListSyntheticJourneyProbes(ctx, plane, limit)
-		if err != nil {
-			return cachedJSONPayload{}, err
-		}
-		summary := observability.SummarizeJourneyProbes(probes)
-		cpCount := 0
-		dpCount := 0
-		for _, p := range probes {
-			if p.Plane == "control_plane" {
-				cpCount++
-			} else {
-				dpCount++
-			}
-		}
-		payload, err := json.Marshal(map[string]any{
-			"probes":              probes,
-			"summary":             summary,
-			"control_plane_count": cpCount,
-			"data_plane_count":    dpCount,
-			"checked_at":          time.Now().UTC().Format(time.RFC3339),
-		})
-		if err != nil {
-			return cachedJSONPayload{}, err
-		}
-		return cachedJSONPayload{payload: payload}, nil
+		return h.loadProbesPayload(ctx, plane, limit)
 	})
 	if err != nil {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)

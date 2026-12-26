@@ -8,6 +8,7 @@ import type {
   UpdateCronJobInput,
 } from "@eco/shared-types";
 import { apiClient, getApiBaseUrl } from "./api";
+import { fetchWithTimeout } from "./request-policy";
 
 
 let demoSeq = 100;
@@ -99,7 +100,7 @@ async function liveFetch<T>(path: string, init?: RequestInit): Promise<T> {
     "Content-Type": "application/json",
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
-  const res = await fetch(`${getApiBaseUrl()}${path}`, { ...init, headers });
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}${path}`, { ...init, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg = data?.error?.message || data?.message || `Request failed (${res.status})`;

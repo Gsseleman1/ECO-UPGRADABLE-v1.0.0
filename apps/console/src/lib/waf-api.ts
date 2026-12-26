@@ -10,6 +10,7 @@ import {
   simulateDemoWaf,
   updateDemoWafRule,
 } from "./waf-demo";
+import { fetchWithTimeout } from "./request-policy";
 
 export type WafMode = "enforce" | "monitor";
 export type WafMatchField = "path" | "ip" | "country" | "user_agent" | "method" | "header";
@@ -125,7 +126,7 @@ async function liveRequest<T>(path: string, init?: RequestInit): Promise<T> {
     "Content-Type": "application/json",
     ...(token ? { Authorization: "Bearer " + token } : {}),
   };
-  const res = await fetch(getApiBaseUrl() + path, {
+  const res = await fetchWithTimeout(getApiBaseUrl() + path, {
     ...init,
     headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
   });

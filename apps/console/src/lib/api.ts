@@ -155,6 +155,13 @@ import type {
   TemplateLaunch,
 } from "@eco/shared-types";
 import { DEMO_USERS, hasMinRole, INITIAL_DEMO_STATE } from "./demo-data";
+import {
+  RequestTimeoutError,
+  effectiveRetries,
+  fetchWithTimeout,
+  isTransientStatus,
+  parseRetryAfterMs,
+} from "./request-policy";
 
 /**
  * Canonical Console -> API base URL resolution (single source of truth).
@@ -1086,8 +1093,12 @@ class EcoApiClient {
   }
 
   private async request<T>(path: string, init: RequestInit = {}, retries = 1): Promise<T> {
+    // Upgrade 39: never auto-retry non-idempotent POST/PATCH unless an Idempotency-Key is present.
+    const maxAttempts = effectiveRetries(init, retries);
     let lastErr: unknown;
-    for (let attempt = 0; attempt <= retries; attempt++) {
+    let retryDelayMs: number | null = null;
+    for (let attempt = 0; attempt <= maxAttempts; attempt++) {
+      retryDelayMs = null;
       try {
         const headers: Record<string, string> = {
           "Content-Type": "application/json",
@@ -1095,7 +1106,7 @@ class EcoApiClient {
         };
         const bearer = this.token || readStoredToken();
         if (bearer && !bearer.startsWith("demo_jwt_")) headers["Authorization"] = "Bearer " + bearer;
-        const res = await fetch(getApiBaseUrl() + path, { ...init, headers });
+        const res = await fetchWithTimeout(getApiBaseUrl() + path, { ...init, headers });
         const text = await res.text();
         const json = text ? JSON.parse(text) : {};
         if (!res.ok) {
@@ -1104,6 +1115,7 @@ class EcoApiClient {
             this.token = "";
             emitUnauthorized();
           }
+          if (isTransientStatus(res.status)) retryDelayMs = parseRetryAfterMs(res.headers.get("retry-after"));
           const env = json as ApiErrorEnvelope;
           throw new ApiClientError(
             res.status,
@@ -1115,14 +1127,20 @@ class EcoApiClient {
         }
         return json as T;
       } catch (err) {
-        if (err instanceof ApiClientError && err.status < 500) throw err;
+        // Upgrade 39: only transient failures (429/502/503/504, network errors, timeouts) are retried.
+        if (err instanceof ApiClientError && !isTransientStatus(err.status)) throw err;
         lastErr = err;
-        if (attempt < retries) await sleep(250 * (attempt + 1));
+        if (attempt < maxAttempts) {
+          const backoff = Math.round(125 * 2 ** attempt + Math.random() * 125 * 2 ** attempt);
+          await sleep(retryDelayMs ?? Math.min(5000, backoff));
+        }
       }
     }
     throw lastErr instanceof ApiClientError
       ? lastErr
-      : new ApiClientError(0, "network_error", "Could not reach PopDeploy Control Plane API. Retry or use Demo Mode.");
+      : lastErr instanceof RequestTimeoutError
+        ? new ApiClientError(0, "request_timeout", lastErr.message + ". Retry or use Demo Mode.")
+        : new ApiClientError(0, "network_error", "Could not reach PopDeploy Control Plane API. Retry or use Demo Mode.");
   }
 
   async login(

@@ -377,13 +377,14 @@ export default function PlatformStatusPage() {
 
         {/* Subprocessor Transparency & Security Disclosure */}
         <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-6 space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-red-500" /> Subprocessor Inventory &amp; Security Disclosure
+              <ShieldCheck className="h-4 w-4 shrink-0 text-red-500" /> Subprocessor Inventory &amp; Security Disclosure
             </h2>
-            <div className="flex items-center gap-3 text-xs text-zinc-400">
-              <span>Security: <code className="text-white">{data?.contacts.security || "security@popdeploy.dev"}</code></span>
-              <span>Incidents: <code className="text-white">{data?.contacts.incident || "incidents@popdeploy.dev"}</code></span>
+            {/* Upgrade 39: wrap contact emails so they never clip inside the card at 390px. */}
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400">
+              <span className="min-w-0 break-all">Security: <code className="text-white">{data?.contacts.security || "security@popdeploy.dev"}</code></span>
+              <span className="min-w-0 break-all">Incidents: <code className="text-white">{data?.contacts.incident || "incidents@popdeploy.dev"}</code></span>
             </div>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

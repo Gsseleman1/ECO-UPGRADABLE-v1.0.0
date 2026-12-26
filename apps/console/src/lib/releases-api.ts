@@ -1,4 +1,5 @@
 import { apiClient, getApiBaseUrl } from "./api";
+import { fetchWithTimeout } from "./request-policy";
 
 
 async function liveRequest<T>(path: string, init?: RequestInit): Promise<T> {
@@ -7,7 +8,7 @@ async function liveRequest<T>(path: string, init?: RequestInit): Promise<T> {
     "Content-Type": "application/json",
     ...(token ? { Authorization: "Bearer " + token } : {}),
   };
-  const res = await fetch(getApiBaseUrl() + path, {
+  const res = await fetchWithTimeout(getApiBaseUrl() + path, {
     ...init,
     headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
   });

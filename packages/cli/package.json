@@ -16,8 +16,8 @@
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "build": "node --check bin/popdeploy.mjs src/cli.mjs src/client.mjs src/config.mjs",
-    "typecheck": "node --check bin/popdeploy.mjs src/cli.mjs src/client.mjs src/config.mjs",
-    "lint": "node --check bin/popdeploy.mjs src/cli.mjs src/client.mjs src/config.mjs"
+    "build": "node --check bin/popdeploy.mjs src/cli.mjs src/client.mjs src/config.mjs src/retry.mjs",
+    "typecheck": "node --check bin/popdeploy.mjs src/cli.mjs src/client.mjs src/config.mjs src/retry.mjs",
+    "lint": "node --check bin/popdeploy.mjs src/cli.mjs src/client.mjs src/config.mjs src/retry.mjs"
   }
 }

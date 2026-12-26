@@ -8,6 +8,7 @@ import type {
   RLSPolicyCommand,
 } from "@eco/shared-types";
 import { apiClient, getApiBaseUrl } from "./api";
+import { fetchWithTimeout } from "./request-policy";
 
 
 // Realistic Demo Mode state for offline / E2E Demo runs
@@ -121,7 +122,7 @@ async function mgmtFetch<T>(path: string, init?: RequestInit): Promise<T> {
     "Content-Type": "application/json",
     ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
   };
-  const res = await fetch(`${getApiBaseUrl()}${path}`, { ...init, headers });
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}${path}`, { ...init, headers });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg = (json as { error?: { message?: string } })?.error?.message || res.statusText;
@@ -270,7 +271,7 @@ export const baasApi = {
       demoUsers[projectId].unshift(u);
       return { access_token: `demo_eu_jwt_${demoSeq}`, user: u };
     }
-    const res = await fetch(`${getApiBaseUrl()}/api/v1/baas/${projectId}/auth/signup`, {
+    const res = await fetchWithTimeout(`${getApiBaseUrl()}/api/v1/baas/${projectId}/auth/signup`, {
       method: "POST",
       headers: { "Content-Type": "application/json", apikey: apiKey },
       body: JSON.stringify({ email, password, name }),
@@ -449,7 +450,7 @@ export const baasApi = {
       apikey: apiKey,
       ...(endUserToken ? { Authorization: `Bearer ${endUserToken}` } : {}),
     };
-    const res = await fetch(
+    const res = await fetchWithTimeout(
       `${getApiBaseUrl()}/api/v1/baas/${projectId}/rest/${encodeURIComponent(table)}${qs}`,
       {
         method,

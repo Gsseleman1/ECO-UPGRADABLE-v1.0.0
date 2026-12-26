@@ -1,3 +1,17 @@
+import {
+  PopDeployTimeoutError,
+  backoffDelayMs,
+  fetchWithTimeout,
+  isRetrySafe,
+  isTransientStatus,
+  parseRetryAfterMs,
+  resolveMaxRetries,
+  resolveTimeoutMs,
+  sleep,
+} from "./retry.mjs";
+
+export { PopDeployTimeoutError } from "./retry.mjs";
+
 export class PopDeployError extends Error {
   constructor(message, status, code) {
     super(message);
@@ -8,16 +22,35 @@ export class PopDeployError extends Error {
 }
 
 export class PopDeployClient {
-  constructor(apiUrl, token) {
+  /**
+   * @param {string} apiUrl
+   * @param {string} token
+   * @param {{ timeoutMs?: number, maxRetries?: number, fetch?: typeof fetch }} [options]
+   */
+  constructor(apiUrl, token, options = {}) {
     this.apiUrl = (apiUrl || "").replace(/\/+$/, "");
     this.token = token || "";
+    this.timeoutMs = resolveTimeoutMs(options.timeoutMs);
+    this.maxRetries = resolveMaxRetries(options.maxRetries);
+    this.fetchImpl = options.fetch || ((...args) => fetch(...args));
   }
 
-  async request(method, apiPath, body) {
+  /**
+   * Perform an HTTP request with a timeout and bounded exponential-backoff retries.
+   * Retries only happen for transient failures (429/502/503/504, network errors, timeouts)
+   * and only when the method is idempotent (GET/HEAD/OPTIONS) or an Idempotency-Key header is set.
+   *
+   * @param {string} method
+   * @param {string} apiPath
+   * @param {unknown} [body]
+   * @param {{ headers?: Record<string,string>, timeoutMs?: number, maxRetries?: number }} [opts]
+   */
+  async request(method, apiPath, body, opts = {}) {
     const url = this.apiUrl + apiPath;
     const headers = {
       Accept: "application/json",
       "User-Agent": "@popdeploy/cli/1.0.0",
+      ...(opts.headers || {}),
     };
     if (this.token) {
       headers.Authorization = "Bearer " + this.token;
@@ -27,7 +60,40 @@ export class PopDeployClient {
       headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(body);
     }
-    const res = await fetch(url, init);
+    const timeoutMs = opts.timeoutMs !== undefined ? resolveTimeoutMs(opts.timeoutMs) : this.timeoutMs;
+    const budget = opts.maxRetries !== undefined ? resolveMaxRetries(opts.maxRetries) : this.maxRetries;
+    const retrySafe = isRetrySafe(method, headers);
+    const maxRetries = retrySafe ? budget : 0;
+
+    for (let attempt = 0; ; attempt++) {
+      let res;
+      try {
+        res = await fetchWithTimeout(this.fetchImpl, url, init, timeoutMs);
+      } catch (err) {
+        if (attempt < maxRetries) {
+          await sleep(backoffDelayMs(attempt));
+          continue;
+        }
+        if (err instanceof PopDeployTimeoutError) {
+          throw new PopDeployError(err.message + " (" + method + " " + apiPath + ")", 0, "request_timeout");
+        }
+        throw err;
+      }
+      if (!res.ok && isTransientStatus(res.status) && attempt < maxRetries) {
+        const retryAfter = parseRetryAfterMs(res.headers.get("retry-after"));
+        try {
+          await res.arrayBuffer();
+        } catch {
+          // ignore body drain errors
+        }
+        await sleep(retryAfter !== null ? retryAfter : backoffDelayMs(attempt));
+        continue;
+      }
+      return this.parseResponse(res);
+    }
+  }
+
+  async parseResponse(res) {
     const text = await res.text();
     let parsed = {};
     if (text) {

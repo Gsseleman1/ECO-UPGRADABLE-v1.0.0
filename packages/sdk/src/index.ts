@@ -3,11 +3,13 @@ import { createFlagsClient, type FlagsClient } from "./flags";
 import { createMessagingClients, type QueuesClient, type EmailsClient } from "./messaging";
 import { createStorageClient, type StorageClient } from "./storage";
 import { createWafClient, type WafClient } from "./waf";
+import { createResilientFetch } from "./transport";
 export * from "./ai";
 export * from "./flags";
 export * from "./messaging";
 export * from "./storage";
 export * from "./waf";
+export * from "./transport";
 
 // @popdeploy/sdk — Zero-dependency client for PopDeploy BaaS (Auth, Auto-REST & Realtime)
 
@@ -53,6 +55,13 @@ export interface ClientOptions {
   /** Base PopDeploy API URL (defaults to https://api.popdeploy.dev or derived from projectUrl). */
   apiBaseUrl?: string;
   fetch?: typeof fetch;
+  /** Per-attempt request timeout in ms (default 30000; 0 disables). */
+  timeoutMs?: number;
+  /**
+   * Max retries after the first attempt for transient failures (429/502/503/504, network, timeout).
+   * Default 3. Retries only apply to GET/HEAD/OPTIONS/PUT/DELETE or requests with an Idempotency-Key.
+   */
+  maxRetries?: number;
 }
 
 interface FilterItem {
@@ -273,7 +282,10 @@ export class PopDeployClient {
     this.baseUrl = parsed.baseUrl;
     this.projectId = parsed.projectId;
     this.apiKey = apiKey;
-    this.fetchImpl = options?.fetch ?? globalThis.fetch.bind(globalThis);
+    this.fetchImpl = createResilientFetch(options?.fetch ?? globalThis.fetch.bind(globalThis), {
+      timeoutMs: options?.timeoutMs,
+      maxRetries: options?.maxRetries,
+    });
 
     this.auth = {
       signUp: async (params) => {

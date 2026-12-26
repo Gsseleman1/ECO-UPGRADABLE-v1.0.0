@@ -1,4 +1,5 @@
 import { apiClient, getApiBaseUrl } from "./api";
+import { fetchWithTimeout } from "./request-policy";
 
 
 async function liveRequest<T>(path: string, init?: RequestInit): Promise<T> {
@@ -7,7 +8,7 @@ async function liveRequest<T>(path: string, init?: RequestInit): Promise<T> {
     "Content-Type": "application/json",
     ...(token ? { Authorization: "Bearer " + token } : {}),
   };
-  const res = await fetch(getApiBaseUrl() + path, {
+  const res = await fetchWithTimeout(getApiBaseUrl() + path, {
     ...init,
     headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
   });
@@ -258,7 +259,7 @@ export const upgrade30Api = {
 
   async getCompatibilityMatrix(): Promise<CompatibilityMatrix> {
     try {
-      const res = await fetch(getApiBaseUrl() + "/api/v1/platform/compatibility");
+      const res = await fetchWithTimeout(getApiBaseUrl() + "/api/v1/platform/compatibility");
       if (!res.ok) return FALLBACK_COMPATIBILITY;
       return (await res.json()) as CompatibilityMatrix;
     } catch {

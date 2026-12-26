@@ -1,4 +1,5 @@
 import { apiClient, getApiBaseUrl } from "./api";
+import { fetchWithTimeout } from "./request-policy";
 
 
 export interface PreviewDBBranch {
@@ -131,7 +132,7 @@ export async function listPreviewDBBranches(
     const active = branches.filter((b) => b.status === "ready" || b.status === "provisioning").length;
     return { branches, total: branches.length, active_count: active };
   }
-  const res = await fetch(getApiBaseUrl() + "/api/v1/projects/" + projectId + "/preview-branches", {
+  const res = await fetchWithTimeout(getApiBaseUrl() + "/api/v1/projects/" + projectId + "/preview-branches", {
     headers: authHeaders(),
   });
   if (!res.ok) throw new Error("Failed to load preview DB branches (HTTP " + res.status + ")");
@@ -190,7 +191,7 @@ export async function createPreviewDBBranch(
     ];
     return created;
   }
-  const res = await fetch(getApiBaseUrl() + "/api/v1/projects/" + projectId + "/preview-branches", {
+  const res = await fetchWithTimeout(getApiBaseUrl() + "/api/v1/projects/" + projectId + "/preview-branches", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify(input),
@@ -252,7 +253,7 @@ export async function fetchPreviewBranchDiff(
     });
     return diff;
   }
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     getApiBaseUrl() + "/api/v1/projects/" + projectId + "/preview-branches/" + branchId + "/diff",
     { headers: authHeaders() }
   );
@@ -284,7 +285,7 @@ export async function reseedPreviewDBBranch(
     });
     return { ...b };
   }
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     getApiBaseUrl() + "/api/v1/projects/" + projectId + "/preview-branches/" + branchId + "/reseed",
     { method: "POST", headers: authHeaders() }
   );
@@ -316,7 +317,7 @@ export async function destroyPreviewDBBranch(
     });
     return { ...b };
   }
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     getApiBaseUrl() + "/api/v1/projects/" + projectId + "/preview-branches/" + branchId,
     { method: "DELETE", headers: authHeaders() }
   );
@@ -331,7 +332,7 @@ export async function listPreviewBranchEvents(
   demoMode: boolean
 ): Promise<PreviewBranchEvent[]> {
   if (demoMode) return [...(demoEventsByBranch[branchId] || [])];
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     getApiBaseUrl() + "/api/v1/projects/" + projectId + "/preview-branches/" + branchId + "/events",
     { headers: authHeaders() }
   );

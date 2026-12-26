@@ -912,5 +912,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	h = middleware.SecurityHeaders(h)
 	h = middleware.CORS(cfg.CORSAllowedOrigins)(h)
 	h = middleware.RequestID(h)
+	// Upgrade 39: register the public platform SWR caches for async startup warm-up.
+	registerCacheWarmup(newCacheWarmup(statusH, evidenceH))
 	return h
 }

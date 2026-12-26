@@ -38,6 +38,7 @@ import type { OrgRole } from "@eco/shared-types";
 import { apiClient } from "@/lib/api";
 import { useConsole } from "./ConsoleProvider";
 import { EmailVerificationBanner } from "./EmailVerificationBanner";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { JobsDrawerButton } from "./JobsDrawer";
 import { GuidedTourModal } from "./GuidedTourModal";
 import { openGuidedTour } from "@/lib/tutorial-steps";
@@ -607,7 +608,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {!ready ? (
             <div className="flex h-64 items-center justify-center text-xs text-zinc-400">Initializing PopDeploy console...</div>
           ) : (
-            children
+            <ErrorBoundary>{children}</ErrorBoundary>
           )}
         </main>
       </div>

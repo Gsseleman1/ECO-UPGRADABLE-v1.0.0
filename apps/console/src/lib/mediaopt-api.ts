@@ -9,6 +9,7 @@ import {
   runDemoImageTransform,
   saveDemoSettings,
 } from "./mediaopt-demo";
+import { fetchWithTimeout } from "./request-policy";
 
 export { generateSamplePngBlob } from "./mediaopt-demo";
 
@@ -101,7 +102,7 @@ async function liveRequest<T>(path: string, init?: RequestInit): Promise<T> {
     "Content-Type": "application/json",
     ...(token ? { Authorization: "Bearer " + token } : {}),
   };
-  const res = await fetch(getApiBaseUrl() + path, {
+  const res = await fetchWithTimeout(getApiBaseUrl() + path, {
     ...init,
     headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
   });
@@ -183,7 +184,7 @@ export const mediaOptApi = {
     blob: Blob
   ): Promise<{ size_bytes: number; image_url: string }> {
     if (apiClient.isDemoMode()) return markDemoUpload(orgId, projectId, issued, blob.size);
-    const resp = await fetch(issued.signed_url, {
+    const resp = await fetchWithTimeout(issued.signed_url, {
       method: "PUT",
       headers: { "Content-Type": issued.token.content_type || "image/png" },
       body: blob,
@@ -214,7 +215,7 @@ export const mediaOptApi = {
     if (apiClient.isDemoMode()) {
       return runDemoImageTransform(orgId, projectId, bucket, cleanKey, requestUrl, opts);
     }
-    const resp = await fetch(requestUrl, { cache: "no-store" });
+    const resp = await fetchWithTimeout(requestUrl, { cache: "no-store" });
     if (!resp.ok) {
       const errJson = await resp.json().catch(() => ({}));
       const msg = (errJson as { error?: { message?: string } })?.error?.message || "HTTP " + resp.status;

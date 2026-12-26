@@ -6,6 +6,31 @@
 
 ---
 
+## Upgrade 39 — P2: CLI, SDK & Console Production Polish + Startup SWR Warm-Up (December 26, 2026)
+
+- **CLI request timeouts & safe retries (`packages/cli/src/client.mjs`, `packages/cli/src/retry.mjs`):**
+  - Every CLI request now has a timeout (default 30000 ms; `POPDEPLOY_TIMEOUT_MS` or the client `timeoutMs` option) enforced with `AbortController`. A timeout surfaces as `PopDeployError` with code `request_timeout`.
+  - Bounded exponential backoff with jitter (base 200 ms, cap 5 s, at most 3 retries; `POPDEPLOY_MAX_RETRIES`), honouring `Retry-After` on `429`/`503`, only for transient failures (`429`, `502`, `503`, `504`, network errors, timeouts).
+  - Retries only happen for `GET`/`HEAD`/`OPTIONS`, or for any method that sends an `Idempotency-Key` header. `POST`/`PATCH` without that header are never retried.
+  - Tests (`packages/cli/test/client-retry.test.mjs`): timeout abort, timeout retry on GET, 503/429 retry on GET, retry budget exhaustion, no retry of POST on 503 or timeout, POST retry when `Idempotency-Key` is set, no retry on 404, policy helpers.
+- **SDK request timeouts & safe retries (`packages/sdk/src/transport.ts`, `packages/sdk/src/index.ts`):**
+  - `createClient(url, key, { timeoutMs, maxRetries })` wraps the shared fetch used by auth, REST, AI, flags, messaging, storage and WAF calls. Defaults: `timeoutMs` 30000, `maxRetries` 3. Timeouts raise `PopDeployTimeoutError` (`request_timeout`).
+  - Exponential backoff with jitter and `Retry-After` support. Retries only for `GET`/`HEAD`/`OPTIONS`/`PUT`/`DELETE` or requests carrying `Idempotency-Key`; `POST`/`PATCH` without a key are never retried. A caller abort is never retried.
+  - Tests (`packages/sdk/test/transport.test.mjs`, run with `npm test`): timeout, timeout retry, 503/429 with `Retry-After`, retry exhaustion, POST no-retry, PATCH timeout no-retry, POST retry with `Idempotency-Key`, PUT/DELETE retry, caller abort.
+- **Console request safety (`apps/console/src/lib/api.ts`, `apps/console/src/lib/request-policy.ts`):**
+  - `apiClient` no longer retries non-idempotent `POST`/`PATCH` requests unless they carry `Idempotency-Key`. Retries are limited to transient failures (`429`, `502`, `503`, `504`, network errors, timeouts) with backoff, jitter and `Retry-After`.
+  - Every console API call (core client plus the AI, analytics, automation, BaaS, evidence, flags, media, messaging, preview-branch, release, sites, status, Upgrade 30 and WAF modules) now has a 30 s timeout, so a hung API call cannot leave the UI spinning forever. Caller-supplied abort signals are respected.
+- **React error boundaries (`apps/console/src/components/ErrorBoundary.tsx`, `src/app/error.tsx`, `src/app/global-error.tsx`, `src/components/AppShell.tsx`):**
+  - A reusable `ErrorBoundary` wraps the console workspace content inside `AppShell`. Route-level `error.tsx` and root `global-error.tsx` show a Black/Red/White fallback with a clear message, the optional error digest, and **Try again** / **Reload** actions.
+- **CSP & security headers (`apps/console/next.config.ts`):**
+  - CSP: `default-src 'self'`; `script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com` (`'unsafe-eval'` only in development); `style-src 'self' 'unsafe-inline'`; `img-src 'self' data: blob: https:`; `font-src 'self' data: https:`; `connect-src 'self' https://api.popdeploy.dev https://*.popdeploy.dev wss://api.popdeploy.dev wss://*.popdeploy.dev https://challenges.cloudflare.com http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*`; `frame-src https://challenges.cloudflare.com`; `worker-src 'self' blob:`; `media-src 'self' blob: data:`; `frame-ancestors 'none'`; `base-uri 'self'`; `form-action 'self' https://api.popdeploy.dev https://github.com https://accounts.google.com`; `object-src 'none'`.
+  - Also sent: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (camera, microphone, geolocation, payment, usb, interest-cohort disabled), `Cross-Origin-Opener-Policy: same-origin-allow-popups`, `X-DNS-Prefetch-Control: off`, HSTS.
+- **390 px `/status` footer (`apps/console/src/app/status/page.tsx`):** the subprocessor card header stacks on small screens, and the Security/Incidents contacts wrap (`flex-wrap`, `min-w-0`, `break-all`). At 390 px, `Incidents: incidents@popdeploy.dev` ends at x≈265 px inside a card that ends at x≈374 px, and `scrollWidth` stays 390.
+- **Startup SWR warm-up (`services/control-plane/internal/server/cache_warmup.go`, `cmd/server/main.go`, `internal/platformstatus/warmup.go`, `internal/evidence/warmup.go`, `internal/observability/ttlcache.go`):**
+  - After the HTTP handler is built, a background goroutine pre-fills the SWR caches for `/api/v1/platform/status` (24h window), `/api/v1/platform/probes` (all planes, limit 50) and `/api/v1/platform/evidence`. It uses the same single-flight loaders as the handlers, is bounded by a 10 s timeout, stops when the shutdown context is cancelled, recovers panics, and never blocks startup or `/healthz`.
+  - Added `TTLCache.Contains` for warm-state checks. Tests (`internal/server/upgrade39_warmup_test.go`): warm-up fills all three caches and the first request to each route returns `X-Cache: HIT`; a cancelled context leaves the caches empty; `Start` does not block.
+- **Verification:** `go test ./...` and `go test -race ./...` pass; the Postgres integration suite passes (313 passed, 0 failed, 0 skipped). CLI `npm run build` + `npm test`: 10/10 pass. SDK `npm run build` + `npm test`: 10/10 pass. Console `tsc --noEmit` and `next build` succeed (34/34 pages). The production console serves the new CSP.
+
 ## Upgrade 38 — P1 Hardening: Supabase-Side Durability, Storage, SSE, Auth & Edge (December 26, 2026)
 
 Hardening-only release (no new features) focused on real backup/migration execution, bounded resource usage, realtime and auth abuse protection, and fail-closed edge security.

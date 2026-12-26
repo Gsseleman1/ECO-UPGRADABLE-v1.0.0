@@ -1,4 +1,5 @@
 import { apiClient, getApiBaseUrl } from "./api";
+import { fetchWithTimeout } from "./request-policy";
 
 export type AnalyticsRange = "24h" | "7d" | "30d";
 
@@ -169,7 +170,7 @@ export async function fetchAnalyticsSummary(
   demoMode: boolean
 ): Promise<AnalyticsSummary> {
   if (demoMode) return buildDemoSummary(projectId, range);
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `${getApiBaseUrl()}/api/v1/projects/${projectId}/analytics/summary?range=${range}`,
     { headers: authHeaders() }
   );
@@ -182,7 +183,7 @@ export async function fetchAnalyticsSettings(
   demoMode: boolean
 ): Promise<AnalyticsSettings> {
   if (demoMode) return { ...getDemoSettings(projectId) };
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `${getApiBaseUrl()}/api/v1/projects/${projectId}/analytics/settings`,
     { headers: authHeaders() }
   );
@@ -204,7 +205,7 @@ export async function updateAnalyticsSettings(
     demoSettingsMap[projectId] = next;
     return { ...next };
   }
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `${getApiBaseUrl()}/api/v1/projects/${projectId}/analytics/settings`,
     {
       method: "PUT",
@@ -224,7 +225,7 @@ export async function sendTestAnalyticsBeacon(
     demoExtraBeacons[projectId] = (demoExtraBeacons[projectId] || 0) + 1;
     return { accepted: true, pageview_recorded: true, vitals_recorded: 5 };
   }
-  const res = await fetch(getAnalyticsCollectUrl(projectId), {
+  const res = await fetchWithTimeout(getAnalyticsCollectUrl(projectId), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({

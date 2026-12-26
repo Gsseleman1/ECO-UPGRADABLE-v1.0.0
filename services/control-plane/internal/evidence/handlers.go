@@ -53,22 +53,26 @@ func (h *Handler) PublicPreflight(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *Handler) loadPlatformEvidence(ctx context.Context) (cachedEvidencePayload, error) {
+	res, err := h.svc().PlatformEvidence(ctx)
+	if err != nil {
+		return cachedEvidencePayload{}, err
+	}
+	payload, err := json.Marshal(res)
+	if err != nil {
+		return cachedEvidencePayload{}, err
+	}
+	sum := sha256.Sum256(payload)
+	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
+	return cachedEvidencePayload{payload: payload, etag: etag}, nil
+}
+
 func (h *Handler) GetPlatformEvidence(w http.ResponseWriter, r *http.Request) {
 	setPublicCORS(w)
 	h.ensureCache()
 
 	cached, hit, err := h.cache.GetOrLoad(r.Context(), "platform_evidence", func(ctx context.Context) (cachedEvidencePayload, error) {
-		res, err := h.svc().PlatformEvidence(ctx)
-		if err != nil {
-			return cachedEvidencePayload{}, err
-		}
-		payload, err := json.Marshal(res)
-		if err != nil {
-			return cachedEvidencePayload{}, err
-		}
-		sum := sha256.Sum256(payload)
-		etag := `"` + hex.EncodeToString(sum[:16]) + `"`
-		return cachedEvidencePayload{payload: payload, etag: etag}, nil
+		return h.loadPlatformEvidence(ctx)
 	})
 	if err != nil {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "evidence_fetch_failed", err.Error(), nil)
