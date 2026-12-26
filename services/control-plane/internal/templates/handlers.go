@@ -406,6 +406,7 @@ func (h *Handler) Deploy(w http.ResponseWriter, r *http.Request) {
 		PlacedRegion: decision.SelectedRegion, PlacementReason: decision.Reason,
 	}
 	adapterMode := "none"
+	adapterExternalID, adapterScriptName := "", ""
 	logs := []string{fmt.Sprintf("[template] %s (%s): using bundled ES-module Worker script (%d bytes)", tpl.Name, tpl.ID, len(tpl.WorkerScript))}
 	if h.Adapter != nil {
 		adapterMode = h.Adapter.Mode()
@@ -430,7 +431,11 @@ func (h *Handler) Deploy(w http.ResponseWriter, r *http.Request) {
 		if res.URL != "" {
 			dep.PreviewURL = res.URL
 		}
+		adapterExternalID, adapterScriptName = res.ExternalID, res.ScriptName
 		logs = append(logs, res.Logs...)
+	}
+	if adapterExternalID != "" {
+		deployments.RecordExternalDeployment(&dep, adapterExternalID, adapterScriptName)
 	}
 	finished := time.Now().UTC()
 	dep.FinishedAt = &finished

@@ -188,6 +188,11 @@ func TestSignedTokensAndEdgeImageCacheLifecycle(t *testing.T) {
 		t.Fatalf("downloaded bytes mismatch: got %d want %d", len(gotDL), len(pngBytes))
 	}
 
+	// Upgrade 36: unsigned image delivery requires an explicitly public bucket.
+	if _, err := st.CreateBucket(ctx, domain.R2Bucket{ProjectID: projID, Name: "media-assets", PublicAccess: true}); err != nil {
+		t.Fatalf("CreateBucket: %v", err)
+	}
+
 	// 4. On-the-fly image optimization: first request MISS, second request HIT
 	imgURL := srv.URL + "/api/v1/img/" + projID + "/media-assets/hero/banner.png?w=320&q=75&fmt=auto"
 	r1, err := http.Get(imgURL)
@@ -229,7 +234,6 @@ func TestSignedTokensAndEdgeImageCacheLifecycle(t *testing.T) {
 		t.Fatal("expected generated edge router worker to proxy /_popdeploy/img/ to /api/v1/img/")
 	}
 }
-
 
 func TestSignedURLCrossProjectTamperAndExpiryRejected(t *testing.T) {
 	st := store.NewMemoryStore()

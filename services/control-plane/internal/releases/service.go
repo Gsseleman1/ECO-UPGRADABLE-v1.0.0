@@ -18,11 +18,11 @@ import (
 var (
 	ErrInvalidArtifactDigest = errors.New("artifact_digest must be a 64-character lowercase SHA-256 hex digest")
 	ErrPreflightNotPassed    = errors.New("release cannot be promoted until preflight_status is passed")
-	ErrInvalidRolloutPercent = errors.New("rollout_percent must be 5, 25, or 100")
+	ErrInvalidRolloutPercent = errors.New("rollout_percent must be between 1 and 100")
 	ErrNoRollbackTarget      = errors.New("no previous release available to roll back to")
 	ErrResourceLocked        = errors.New("resource is currently locked by another active operation")
 
-	sha256HexRe  = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	sha256HexRe      = regexp.MustCompile(`^[a-f0-9]{64}$`)
 	compatDateRe     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 	destructiveSQLRe = regexp.MustCompile(`(?i)\b(DROP\s+TABLE|DROP\s+COLUMN|TRUNCATE\s+TABLE)\b`)
 )
@@ -261,7 +261,166 @@ func (s *Service) RunPreflight(ctx context.Context, projectID, releaseID string,
 	return s.Store.UpdateReleaseManifest(ctx, m)
 }
 
+// releaseAtomicStore is implemented by stores that can serialize release state transitions
+// (Postgres: single transaction + advisory lock + SELECT ... FOR UPDATE; memory: store mutex).
+type releaseAtomicStore interface {
+	ApplyReleaseTransition(ctx context.Context, projectID, releaseID string, fn store.ReleaseTransition) error
+}
+
+func findLocked(locked []domain.ReleaseManifest, id string) (domain.ReleaseManifest, bool) {
+	for _, m := range locked {
+		if m.ID == id {
+			return m, true
+		}
+	}
+	return domain.ReleaseManifest{}, false
+}
+
+func liveLocked(locked []domain.ReleaseManifest, exceptID string) (domain.ReleaseManifest, bool) {
+	var best domain.ReleaseManifest
+	found := false
+	for _, m := range locked {
+		if m.ID != exceptID && m.Status == domain.ReleaseStatusLive {
+			if !found || m.VersionNumber > best.VersionNumber {
+				best = m
+				found = true
+			}
+		}
+	}
+	return best, found
+}
+
 func (s *Service) PromoteRelease(ctx context.Context, projectID, releaseID string, in PromoteInput) (domain.ReleaseManifest, error) {
+	pct := in.RolloutPercent
+	if pct == 0 {
+		pct = 100
+	}
+	if pct < 1 || pct > 100 {
+		return domain.ReleaseManifest{}, ErrInvalidRolloutPercent
+	}
+	atomic, ok := s.Store.(releaseAtomicStore)
+	if !ok {
+		return s.promoteReleaseLegacy(ctx, projectID, releaseID, in)
+	}
+	var result domain.ReleaseManifest
+	err := atomic.ApplyReleaseTransition(ctx, projectID, releaseID, func(locked []domain.ReleaseManifest) ([]domain.ReleaseManifest, *domain.AuditLog, error) {
+		m, found := findLocked(locked, releaseID)
+		if !found {
+			return nil, nil, store.ErrNotFound
+		}
+		if m.PreflightStatus != domain.PreflightStatusPassed {
+			return nil, nil, ErrPreflightNotPassed
+		}
+		now := time.Now().UTC()
+		if pct < 100 {
+			m.Status = domain.ReleaseStatusCanary
+			m.RolloutPercent = pct
+			m.PromotedAt = &now
+			result = m
+			return []domain.ReleaseManifest{m}, &domain.AuditLog{
+				OrgID: m.OrgID, ProjectID: m.ProjectID, ActorID: in.ActorID, ActorEmail: in.ActorEmail,
+				Action: "release.canary", ResourceType: "release_manifest", ResourceID: m.ID,
+				Metadata:  map[string]any{"version_number": m.VersionNumber, "rollout_percent": pct},
+				CreatedAt: now,
+			}, nil
+		}
+		updates := make([]domain.ReleaseManifest, 0, 3)
+		if prev, hasPrev := liveLocked(locked, m.ID); hasPrev {
+			m.PreviousReleaseID = prev.ID
+		}
+		// Demote every other live release so exactly one live release remains.
+		for _, other := range locked {
+			if other.ID != m.ID && other.Status == domain.ReleaseStatusLive {
+				other.Status = domain.ReleaseStatusSuperseded
+				other.RolloutPercent = 0
+				updates = append(updates, other)
+			}
+		}
+		m.Status = domain.ReleaseStatusLive
+		m.RolloutPercent = 100
+		m.PromotedAt = &now
+		updates = append(updates, m)
+		result = m
+		return updates, &domain.AuditLog{
+			OrgID: m.OrgID, ProjectID: m.ProjectID, ActorID: in.ActorID, ActorEmail: in.ActorEmail,
+			Action: "release.promote", ResourceType: "release_manifest", ResourceID: m.ID,
+			Metadata: map[string]any{
+				"version_number":      m.VersionNumber,
+				"previous_release_id": m.PreviousReleaseID,
+				"artifact_digest":     m.ArtifactDigest,
+			},
+			CreatedAt: now,
+		}, nil
+	})
+	if err != nil {
+		return domain.ReleaseManifest{}, err
+	}
+	return result, nil
+}
+
+func (s *Service) RollbackRelease(ctx context.Context, projectID, releaseID string, in RollbackInput) (current domain.ReleaseManifest, restored domain.ReleaseManifest, err error) {
+	atomic, ok := s.Store.(releaseAtomicStore)
+	if !ok {
+		return s.rollbackReleaseLegacy(ctx, projectID, releaseID, in)
+	}
+	started := time.Now()
+	err = atomic.ApplyReleaseTransition(ctx, projectID, releaseID, func(locked []domain.ReleaseManifest) ([]domain.ReleaseManifest, *domain.AuditLog, error) {
+		cur, found := findLocked(locked, releaseID)
+		if !found {
+			return nil, nil, store.ErrNotFound
+		}
+		targetID := strings.TrimSpace(in.TargetReleaseID)
+		if targetID == "" {
+			targetID = cur.PreviousReleaseID
+		}
+		if targetID == "" || targetID == cur.ID {
+			return nil, nil, ErrNoRollbackTarget
+		}
+		target, found := findLocked(locked, targetID)
+		if !found {
+			return nil, nil, store.ErrNotFound
+		}
+		now := time.Now().UTC()
+		elapsedMs := time.Since(started).Milliseconds()
+		if elapsedMs < 1 {
+			elapsedMs = 1
+		}
+		updates := make([]domain.ReleaseManifest, 0, 3)
+		for _, other := range locked {
+			if other.ID != target.ID && other.ID != cur.ID && other.Status == domain.ReleaseStatusLive {
+				other.Status = domain.ReleaseStatusSuperseded
+				other.RolloutPercent = 0
+				updates = append(updates, other)
+			}
+		}
+		cur.Status = domain.ReleaseStatusRolledBack
+		cur.RolloutPercent = 0
+		cur.RolledBackAt = &now
+		cur.RollbackDurationMs = elapsedMs
+		target.Status = domain.ReleaseStatusLive
+		target.RolloutPercent = 100
+		target.PromotedAt = &now
+		updates = append(updates, cur, target)
+		current, restored = cur, target
+		return updates, &domain.AuditLog{
+			OrgID: cur.OrgID, ProjectID: cur.ProjectID, ActorID: in.ActorID, ActorEmail: in.ActorEmail,
+			Action: "release.rollback", ResourceType: "release_manifest", ResourceID: cur.ID,
+			Metadata: map[string]any{
+				"rolled_back_version":  cur.VersionNumber,
+				"restored_release_id":  restored.ID,
+				"restored_version":     restored.VersionNumber,
+				"rollback_duration_ms": elapsedMs,
+			},
+			CreatedAt: now,
+		}, nil
+	})
+	if err != nil {
+		return domain.ReleaseManifest{}, domain.ReleaseManifest{}, err
+	}
+	return current, restored, nil
+}
+
+func (s *Service) promoteReleaseLegacy(ctx context.Context, projectID, releaseID string, in PromoteInput) (domain.ReleaseManifest, error) {
 	m, err := s.Store.GetReleaseManifest(ctx, projectID, releaseID)
 	if err != nil {
 		return domain.ReleaseManifest{}, err
@@ -288,7 +447,7 @@ func (s *Service) PromoteRelease(ctx context.Context, projectID, releaseID strin
 		_ = s.Store.AppendAuditLog(ctx, domain.AuditLog{
 			OrgID: m.OrgID, ProjectID: m.ProjectID, ActorID: in.ActorID, ActorEmail: in.ActorEmail,
 			Action: "release.canary", ResourceType: "release_manifest", ResourceID: m.ID,
-			Metadata: map[string]any{"version_number": m.VersionNumber, "rollout_percent": pct},
+			Metadata:  map[string]any{"version_number": m.VersionNumber, "rollout_percent": pct},
 			CreatedAt: now,
 		})
 		return updated, nil
@@ -327,7 +486,7 @@ func (s *Service) PromoteRelease(ctx context.Context, projectID, releaseID strin
 	return updated, nil
 }
 
-func (s *Service) RollbackRelease(ctx context.Context, projectID, releaseID string, in RollbackInput) (current domain.ReleaseManifest, restored domain.ReleaseManifest, err error) {
+func (s *Service) rollbackReleaseLegacy(ctx context.Context, projectID, releaseID string, in RollbackInput) (current domain.ReleaseManifest, restored domain.ReleaseManifest, err error) {
 	started := time.Now()
 	cur, err := s.Store.GetReleaseManifest(ctx, projectID, releaseID)
 	if err != nil {

@@ -26,6 +26,7 @@ test("popdeploy CLI end-to-end against mock Control Plane API", async () => {
 
   const validToken = "popd_abcdef1234567890abcdef1234567890abcdef1234567890abcdef12345678";
   let deployBody = null;
+  let promoteBody = null;
 
   const srv = http.createServer((req, res) => {
     if (req.method === "GET" && req.url === "/api/v1/platform/status") {
@@ -93,6 +94,14 @@ test("popdeploy CLI end-to-end against mock Control Plane API", async () => {
       return;
     }
     if (req.method === "POST" && req.url === "/api/v1/projects/prj_1/releases/rel_1/promote") {
+      let raw = "";
+      req.on("data", (chunk) => { raw += chunk; });
+      req.on("end", () => {
+        promoteBody = JSON.parse(raw || "{}");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ release: { id: "rel_1", status: "canary", rollout_percent: 25 } }));
+      });
+      return;
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ release: { id: "rel_1", status: "live", traffic_percent: 100 } }));
       return;
@@ -212,7 +221,9 @@ test("popdeploy CLI end-to-end against mock Control Plane API", async () => {
     {
       const out = makeCapture();
       const err = makeCapture();
-      assert.equal(await runCli(["releases", "promote", "--project", "prj_1", "--release", "rel_1", "--traffic", "100"], { stdout: out.stream, stderr: err.stream }), 0);
+      assert.equal(await runCli(["releases", "promote", "--project", "prj_1", "--release", "rel_1", "--traffic", "25"], { stdout: out.stream, stderr: err.stream }), 0);
+      assert.equal(promoteBody.rollout_percent, 25, "CLI must send rollout_percent (canary parity)");
+      assert.equal(promoteBody.traffic_percent, undefined);
       assert.match(out.text(), /Promoted release rel_1/);
     }
     {

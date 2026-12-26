@@ -156,9 +156,13 @@ func (h *Handler) ServeOptimizedImage(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	projectID := r.PathValue("projectId")
 	bucket := strings.TrimSpace(r.PathValue("bucket"))
-	key := strings.TrimLeft(strings.TrimSpace(r.PathValue("key")), "/")
-	if projectID == "" || bucket == "" || key == "" || strings.Contains(key, "..") {
+	key := strings.TrimSpace(r.PathValue("key"))
+	if projectID == "" || bucket == "" || key == "" || unsafeImagePath(bucket) || unsafeImagePath(key) || strings.Contains(bucket, "/") {
 		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_image_path", "valid projectId, bucket, and key are required", nil)
+		return
+	}
+	if status, code, msg := h.authorizeImageAccess(r, projectID, bucket, key); status != 0 {
+		httputil.WriteError(w, r, status, code, msg, nil)
 		return
 	}
 

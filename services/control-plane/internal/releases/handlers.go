@@ -108,7 +108,8 @@ func (h *Handler) PromoteRelease(w http.ResponseWriter, r *http.Request) {
 	actor, _ := identity.CurrentUser(r.Context())
 	releaseID := r.PathValue("releaseId")
 	var req struct {
-		RolloutPercent int `json:"rollout_percent"`
+		RolloutPercent *int `json:"rollout_percent"`
+		TrafficPercent *int `json:"traffic_percent"`
 	}
 	if r.ContentLength != 0 {
 		if err := httputil.DecodeJSON(r, &req); err != nil {
@@ -116,8 +117,20 @@ func (h *Handler) PromoteRelease(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Upgrade 36: rollout_percent is canonical; traffic_percent (older CLIs) is accepted as a fallback.
+	pct := 0
+	switch {
+	case req.RolloutPercent != nil:
+		pct = *req.RolloutPercent
+	case req.TrafficPercent != nil:
+		pct = *req.TrafficPercent
+	}
+	if (req.RolloutPercent != nil || req.TrafficPercent != nil) && (pct < 1 || pct > 100) {
+		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_rollout_percent", ErrInvalidRolloutPercent.Error(), nil)
+		return
+	}
 	m, err := h.svc().PromoteRelease(r.Context(), project.ID, releaseID, PromoteInput{
-		RolloutPercent: req.RolloutPercent,
+		RolloutPercent: pct,
 		ActorID:        actor.ID,
 		ActorEmail:     actor.Email,
 	})
@@ -244,10 +257,10 @@ func (h *Handler) CreateOrResumeOperation(w http.ResponseWriter, r *http.Request
 	}
 	if res.LockedByOther {
 		httputil.WriteError(w, r, http.StatusConflict, "resource_locked", ErrResourceLocked.Error(), map[string]any{
-			"resource_key":   resKey,
-			"locked_by_op":   res.Operation.ID,
-			"lease_owner":    res.Operation.LeaseOwner,
-			"lease_expires":  res.Operation.LeaseExpiresAt,
+			"resource_key":  resKey,
+			"locked_by_op":  res.Operation.ID,
+			"lease_owner":   res.Operation.LeaseOwner,
+			"lease_expires": res.Operation.LeaseExpiresAt,
 		})
 		return
 	}

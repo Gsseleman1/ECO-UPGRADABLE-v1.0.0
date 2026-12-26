@@ -244,7 +244,7 @@ export async function runCli(argv, io = {}) {
         const rels = Array.isArray(res.releases) ? res.releases : [];
         out.write(`Releases for ${projectId}: ${rels.length}\n`);
         for (const r of rels) {
-          out.write(`  - ${r.id}  v${r.version ?? "?"}  status=${r.status}  traffic=${r.traffic_percent ?? 0}%\n`);
+          out.write(`  - ${r.id}  v${r.version ?? "?"}  status=${r.status}  traffic=${r.rollout_percent ?? r.traffic_percent ?? 0}%\n`);
         }
         return 0;
       }
@@ -257,7 +257,7 @@ export async function runCli(argv, io = {}) {
         const traffic = flags.traffic ? Number(flags.traffic) : 100;
         const res = await client.promoteRelease(projectId, releaseId, traffic);
         const r = res.release || res;
-        out.write(`Promoted release ${r.id || releaseId} to ${r.traffic_percent ?? traffic}% (${r.status || "live"})\n`);
+        out.write(`Promoted release ${r.id || releaseId} to ${r.rollout_percent ?? r.traffic_percent ?? traffic}% (${r.status || "live"})\n`);
         return 0;
       }
       if (sub === "rollback") {

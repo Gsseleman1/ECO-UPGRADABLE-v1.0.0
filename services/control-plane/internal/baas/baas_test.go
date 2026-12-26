@@ -166,7 +166,7 @@ func TestBaaS_Auth_REST_RLS_Realtime(t *testing.T) {
 	}
 
 	// 5. Subscribe to Realtime SSE before inserting
-	sseResp, err := http.Get(pubBase + "/realtime/stream?table=orders&apikey=" + anonKey)
+	sseResp, err := http.Get(pubBase + "/realtime/stream?table=orders&apikey=" + anonKey + "&token=" + euTok)
 	if err != nil || sseResp.StatusCode != http.StatusOK {
 		t.Fatalf("realtime SSE connect failed: err=%v resp=%v", err, sseResp)
 	}

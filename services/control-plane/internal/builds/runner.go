@@ -636,6 +636,13 @@ func (r *Runner) execute(run domain.BuildRun, project domain.Project, cfg domain
 		IsPreview:        isPreview,
 		PRNumber:         prNumPtr,
 	})
+	if err == nil && deployRes.ExternalID != "" {
+		// Upgrade 36: persist the Cloudflare external ID so rollback can target the real artifact.
+		deployments.RecordExternalDeployment(&dep, deployRes.ExternalID, deployRes.ScriptName)
+		if updated, uerr := r.Store.UpdateDeployment(context.Background(), dep); uerr == nil {
+			dep = updated
+		}
+	}
 	if err == nil {
 		run.DeploymentID = dep.ID
 	} else {

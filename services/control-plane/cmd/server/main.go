@@ -29,6 +29,12 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	cfg := config.Load()
 
+	// Upgrade 36: refuse to boot production with missing, weak, or dev-default secrets.
+	if err := cfg.ValidateProductionSecrets(); err != nil {
+		logger.Error("production_secrets_invalid", "error", err.Error())
+		os.Exit(1)
+	}
+
 	cipher, err := envvars.NewKeyRingFromEnv(cfg.EncryptionKeys, cfg.EncryptionKey)
 	if err != nil {
 		logger.Error("encryption_key_invalid", "error", err.Error())

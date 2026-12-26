@@ -51,35 +51,57 @@ var blockedAnonTables = map[string]bool{
 	"totp_secrets":            true,
 }
 
-func isBlockedAnonTable(table string) bool {
-	return blockedAnonTables[strings.ToLower(strings.TrimSpace(table))]
+// controlPlaneTables is the full set of internal PopDeploy control-plane tables (plus common
+// aliases). Used to make sure service_role keys can never read platform tables either.
+var controlPlaneTables = func() map[string]bool {
+	m := map[string]bool{
+		"api_keys": true, "platform_request_metrics": true, "platform_metrics": true,
+		"organization_members": true, "project_env_vars": true, "database_instances": true,
+		"r2_buckets": true, "r2_objects": true, "upgrade_runs": true, "upgrade_releases": true,
+	}
+	for k := range blockedAnonTables {
+		m[k] = true
+	}
+	for _, k := range []string{
+		"ai_gateway_configs", "ai_gateway_requests", "ai_vector_collections", "ai_vector_documents",
+		"analytics_pageviews", "analytics_settings", "analytics_vitals", "api_tokens", "auth_sessions",
+		"auth_tokens", "billing_payments", "billing_plans", "billing_subscriptions", "billing_webhook_events",
+		"checkout_sessions", "database_backups", "deployment_bundles", "email_deliveries", "email_templates",
+		"env_key_rotations", "feature_flag_events", "feature_flags", "git_connections", "github_webhook_deliveries",
+		"idempotent_operations", "image_opt_settings", "image_transform_events", "job_queues", "jobs",
+		"migration_runs", "migration_safety_runs", "observability_logs", "observability_metric_rollups",
+		"observability_retention_policies", "org_invites", "org_security_policies", "org_sso_configs",
+		"org_subscriptions", "payment_customers", "payment_webhook_events", "pilot_evidence_runs",
+		"platform_incidents", "preview_branch_events", "preview_db_branches", "project_budget_events",
+		"project_budgets", "project_git_connections", "project_revoked_tokens", "queue_messages",
+		"release_manifests", "security_alerts", "site_asset_manifests", "site_routing_rules",
+		"storage_signed_tokens", "synthetic_journey_probes", "telemetry_route_buckets", "uptime_incidents",
+		"usage_events", "user_mfa", "user_oauth_identities", "waf_events", "waf_policies", "waf_rules",
+		"worker_runtime_logs",
+	} {
+		m[k] = true
+	}
+	return m
+}()
+
+func isControlPlaneTable(table string) bool {
+	return controlPlaneTables[strings.ToLower(strings.TrimSpace(table))]
 }
 
+func isBlockedAnonTable(table string) bool {
+	t := strings.ToLower(strings.TrimSpace(table))
+	return blockedAnonTables[t] || controlPlaneTables[t]
+}
+
+// resolveProjectPostgresURL returns the project's isolated tenant database URI.
+// Upgrade 36: the control-plane fallback (FallbackDatabaseURL) is intentionally NOT used,
+// so RLS DDL can never be applied to control-plane tables in the public schema.
 func (h *Handler) resolveProjectPostgresURL(ctx context.Context, projectID string) (string, bool) {
-	dbs, err := h.Store.ListDatabases(ctx, projectID)
-	if err == nil {
-		for _, db := range dbs {
-			if h.Cipher != nil {
-				if db.ConnectionURIDirectEnc != "" {
-					if pt, err := h.Cipher.Decrypt(db.ConnectionURIDirectEnc); err == nil && isUsablePostgresURI(pt) {
-						return strings.TrimSpace(pt), true
-					}
-				}
-				if db.ConnectionURIPooledEnc != "" {
-					if pt, err := h.Cipher.Decrypt(db.ConnectionURIPooledEnc); err == nil && isUsablePostgresURI(pt) {
-						return strings.TrimSpace(pt), true
-					}
-				}
-			}
-			if isUsablePostgresURI(db.ConnectionURI) {
-				return strings.TrimSpace(db.ConnectionURI), true
-			}
-		}
+	t, ok := h.resolveTenantRESTTarget(ctx, projectID)
+	if !ok {
+		return "", false
 	}
-	if isUsablePostgresURI(h.FallbackDatabaseURL) {
-		return strings.TrimSpace(h.FallbackDatabaseURL), true
-	}
-	return "", false
+	return t.URI, true
 }
 
 func isUsablePostgresURI(raw string) bool {
@@ -112,9 +134,16 @@ func (h *Handler) connectProjectPostgres(ctx context.Context, uri string) (*pgx.
 }
 
 func (h *Handler) applyRLSSQLToLiveDB(ctx context.Context, projectID, schemaName, tableName, sqlText string) error {
-	uri, ok := h.resolveProjectPostgresURL(ctx, projectID)
+	target, ok := h.resolveTenantRESTTarget(ctx, projectID)
 	if !ok {
-		return errors.New("no live project database attached; policy saved in metadata only")
+		return errors.New("no isolated tenant database/schema attached; policy saved in metadata only")
+	}
+	uri := target.URI
+	if target.Schema != "public" && (schemaName == "" || strings.EqualFold(schemaName, "public")) {
+		// Scope console-authored policies (default schema "public") into the project's tenant schema.
+		sqlText = strings.ReplaceAll(sqlText, `"public".`, `"`+target.Schema+`".`)
+	} else if schemaName != "" && !strings.EqualFold(schemaName, target.Schema) {
+		return errors.New("schema_name does not match the project's tenant schema; policy saved in metadata only")
 	}
 	conn, err := h.connectProjectPostgres(ctx, uri)
 	if err != nil {

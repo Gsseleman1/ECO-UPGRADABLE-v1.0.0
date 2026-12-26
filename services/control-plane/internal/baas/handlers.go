@@ -182,16 +182,35 @@ func (h *Handler) authenticateAPIKey(r *http.Request, projectID string) (domain.
 }
 
 func extractEndUserBearer(r *http.Request) string {
+	tok, _ := extractEndUserBearerPresented(r)
+	return tok
+}
+
+// extractEndUserBearerPresented returns the presented end-user token and whether the caller
+// presented any credential in the Authorization header or token query parameter.
+func extractEndUserBearerPresented(r *http.Request) (string, bool) {
 	authz := strings.TrimSpace(r.Header.Get("Authorization"))
-	if strings.HasPrefix(strings.ToLower(authz), "bearer ") {
-		return strings.TrimSpace(authz[7:])
+	if authz != "" {
+		if strings.HasPrefix(strings.ToLower(authz), "bearer ") {
+			tok := strings.TrimSpace(authz[7:])
+			return tok, tok != ""
+		}
+		// A non-Bearer Authorization header is still a presented credential.
+		return authz, true
 	}
-	return strings.TrimSpace(r.URL.Query().Get("token"))
+	if _, present := r.URL.Query()["token"]; present {
+		tok := strings.TrimSpace(r.URL.Query().Get("token"))
+		return tok, true
+	}
+	return "", false
 }
 
 func (h *Handler) optionalEndUserWithErr(r *http.Request, projectID string) (EndUserClaims, bool, error) {
-	tok := extractEndUserBearer(r)
+	tok, presented := extractEndUserBearerPresented(r)
 	if tok == "" {
+		if presented {
+			return EndUserClaims{}, false, errors.New("empty bearer token")
+		}
 		return EndUserClaims{}, false, nil
 	}
 	claims, err := h.verifyEndUserJWT(r.Context(), tok, projectID)
@@ -816,19 +835,53 @@ func (h *Handler) EndUserLogout(w http.ResponseWriter, r *http.Request) {
 
 // ---------- Public Realtime SSE Stream ----------
 
+// realtimeEventVisible decides whether an SSE subscriber may receive full row payloads.
+// service_role subscribers of the same project receive all of that project's events (RLS bypass,
+// matching Auto-REST). anon/authenticated subscribers receive an event only when the row passes
+// the project's SELECT RLS policies. Events for another project, catalog tables, or events whose
+// policy check cannot be evaluated are dropped (fail closed).
+func (h *Handler) realtimeEventVisible(ctx context.Context, projectID, keyRole string, user *EndUserClaims, ev domain.ProjectRealtimeEvent) bool {
+	if ev.ProjectID != "" && ev.ProjectID != projectID {
+		return false
+	}
+	if isForbiddenRESTTable(ev.TableName) {
+		return false
+	}
+	if keyRole == "service_role" {
+		return true
+	}
+	if isBlockedAnonTable(ev.TableName) {
+		return false
+	}
+	row := ev.Record
+	if strings.EqualFold(ev.EventType, "DELETE") || len(row) == 0 {
+		row = ev.OldRecord
+	}
+	if len(row) == 0 {
+		row = nil
+	}
+	ok, _ := h.checkTableRLS(ctx, projectID, ev.TableName, "SELECT", keyRole, user, row)
+	return ok
+}
+
 func (h *Handler) RealtimeStream(w http.ResponseWriter, r *http.Request) {
 	projectID := r.PathValue("projectId")
-	if _, err := h.authenticateAPIKey(r, projectID); err != nil {
+	apiKey, err := h.authenticateAPIKey(r, projectID)
+	if err != nil {
 		httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_api_key", err.Error(), nil)
 		return
 	}
-	if _, _, err := h.optionalEndUserWithErr(r, projectID); err != nil {
+	var subUser *EndUserClaims
+	if claims, ok, err := h.optionalEndUserWithErr(r, projectID); err != nil {
 		code := "invalid_token"
 		if errors.Is(err, errTokenRevoked) {
 			code = "token_revoked"
 		}
 		httputil.WriteError(w, r, http.StatusUnauthorized, code, err.Error(), nil)
 		return
+	} else if ok {
+		c := claims
+		subUser = &c
 	}
 	table := strings.TrimSpace(r.URL.Query().Get("table"))
 	if table != "" && table != "*" && !identRe.MatchString(table) {
@@ -872,6 +925,10 @@ func (h *Handler) RealtimeStream(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprint(w, ": keepalive\n\n")
 			flusher.Flush()
 		case ev := <-ch:
+			// Upgrade 36: enforce project membership + row-level visibility before broadcasting row payloads.
+			if !h.realtimeEventVisible(ctx, projectID, apiKey.Role, subUser, ev) {
+				continue
+			}
 			data, err := json.Marshal(ev)
 			if err != nil {
 				continue

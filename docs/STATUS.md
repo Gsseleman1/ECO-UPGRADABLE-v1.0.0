@@ -6,6 +6,23 @@
 
 ---
 
+## Upgrade 36 — P0 Hardening: Tenant Isolation, Security & Release Correctness (December 26, 2026)
+
+Hardening-only release (no new features) to bring existing BaaS, storage, realtime and release flows to production-grade isolation.
+
+- **BaaS REST tenant isolation (`internal/baas/tenant_scope.go`, `rls_eval.go`, `rest_api.go`, `rest_query.go`):**
+  - Removed the fallback that ran Auto-REST queries (and live RLS DDL) against the control-plane Postgres `public` schema when a project had no isolated tenant database. `ECO_TENANT_DATABASE_URL` defaults to `DATABASE_URL`, so this fallback exposed control-plane tables.
+  - REST now resolves only the project's own isolated target: a dedicated non-public tenant schema (`tenant_schema` / `search_path=eco_tenant_*`) on a shared cluster, or a dedicated/Neon database that is not the control-plane database. SQL is schema-qualified to that tenant schema. Without an isolated target, requests use the project-scoped in-memory table store.
+  - The anon blocklist now covers every control-plane table. `service_role` is refused internal platform table names whenever the project has no isolated tenant target, and catalog tables (`pg_*`, `schema_migrations`) are refused for every role.
+- **Public image endpoint security (`internal/mediaopt/image_access.go`, `handlers_images.go`):** `GET /api/v1/img/{projectId}/{bucket}/{key...}` serves unsigned requests only when the bucket is explicitly `public_access=true`. Private objects require a valid, unexpired HMAC signed download token (`?token=` / `?sig=`) bound to the project, bucket and object key. Missing/tampered/expired tokens return `401`, tokens scoped to another object return `403`, and unsigned private access returns `403`. Authorization runs before the transform cache. Path traversal (`..`, encoded traversal, NUL, backslashes, leading slashes) returns `400`.
+- **Strict end-user JWT + Realtime SSE RLS (`internal/baas/handlers.go`, `rest_api.go`):** Any presented end-user credential (Bearer header, non-Bearer `Authorization`, or `token` query param) that is empty, malformed, badly signed, expired, revoked or issued for another project returns `401` on Auto-REST. It is never downgraded to `anon`. Only requests with no token proceed as `anon`. SSE subscriptions capture the subscriber identity and key role. Before broadcasting row payloads they enforce project membership, block platform/catalog tables for non-service roles, and apply SELECT RLS to the row (or `old_record` for DELETE). Events that fail the check are dropped.
+- **Atomic releases, real deployment rollback & CLI canary parity (`internal/releases/*`, `internal/store/releases_atomic_*.go`, `internal/deployments/*`, `internal/jobs/manager.go`, `internal/builds/runner.go`, `internal/templates/handlers.go`, `packages/cli`):**
+  - Release promotion and rollback run inside one Postgres transaction with a per project/environment advisory lock and `SELECT ... FOR UPDATE` on the environment's release rows. The previous live release is demoted, the target is promoted, and the audit entry is written in the same transaction, so concurrent operations always leave exactly one live release. The memory store serializes the same transition under its mutex.
+  - Deploy adapters' Cloudflare external IDs are persisted on the deployment (`manifest_json.cloudflare_external_id`). Deployment rollback passes the previous good deployment's external ID to the Cloudflare adapter so traffic is routed back to that artifact.
+  - The CLI now sends `rollout_percent`. The API accepts `rollout_percent` and falls back to legacy `traffic_percent`, validates `1..100`, and keeps the exact canary percentage (e.g. 25%).
+- **Fail-fast production secrets (`internal/config/production_secrets.go`, `cmd/server/main.go`):** When `ENVIRONMENT`, `APP_ENV`, `ECO_ENV`, `ENV` or `GO_ENV` is `production`/`prod`, the server refuses to start if `JWT_SECRET` (also used for BaaS end-user JWTs and signed storage URLs) or `ECO_ENCRYPTION_KEY`/`ECO_ENCRYPTION_KEYS` is empty, shorter than 32 characters, or a known dev default. The fatal error lists each invalid secret. Development and tests are unaffected.
+- **Tests:** `internal/integration/upgrade36_hardening_test.go` covers all five areas adversarially. Existing BaaS SSE tests now subscribe with the owning end-user token, and image tests mark their bucket public, matching the secured behavior.
+
 ## Upgrade 35 — Production Stress-Test Performance, Lossless Telemetry, Background Probes & CI Gate Hardening (December 26, 2026)
 
 - **Single-Pass SQL Rollup & Single-Flight Short-TTL Cache (`internal/observability/ttlcache.go`, `internal/store/telemetry_*.go`, `internal/platformstatus/handlers.go`, `internal/evidence/handlers.go`):**

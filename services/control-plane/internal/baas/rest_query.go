@@ -177,7 +177,7 @@ func buildWhereClause(filters []restFilter, startIdx int) (string, []any) {
 	return " WHERE " + strings.Join(clauses, " AND "), args
 }
 
-func buildSelectSQL(table string, spec restQuerySpec) (string, []any) {
+func buildSelectSQL(schema, table string, spec restQuerySpec) (string, []any) {
 	cols := "*"
 	if len(spec.Columns) > 0 {
 		quoted := make([]string, len(spec.Columns))
@@ -188,7 +188,7 @@ func buildSelectSQL(table string, spec restQuerySpec) (string, []any) {
 	}
 	where, args := buildWhereClause(spec.Filters, 1)
 	var b strings.Builder
-	fmt.Fprintf(&b, `SELECT %s FROM "public"."%s"%s`, cols, table, where)
+	fmt.Fprintf(&b, `SELECT %s FROM "%s"."%s"%s`, cols, schema, table, where)
 	if spec.OrderCol != "" {
 		fmt.Fprintf(&b, ` ORDER BY "%s" %s`, spec.OrderCol, spec.OrderDir)
 	}
@@ -197,7 +197,7 @@ func buildSelectSQL(table string, spec restQuerySpec) (string, []any) {
 	return b.String(), args
 }
 
-func buildInsertSQL(table string, payload map[string]any) (string, []any, error) {
+func buildInsertSQL(schema, table string, payload map[string]any) (string, []any, error) {
 	if len(payload) == 0 {
 		return "", nil, errors.New("insert body must be a non-empty JSON object")
 	}
@@ -218,12 +218,12 @@ func buildInsertSQL(table string, payload map[string]any) (string, []any, error)
 		phs[i] = fmt.Sprintf("$%d", i+1)
 		args[i] = payload[k]
 	}
-	sql := fmt.Sprintf(`INSERT INTO "public"."%s" (%s) VALUES (%s) RETURNING *`,
-		table, strings.Join(cols, ", "), strings.Join(phs, ", "))
+	sql := fmt.Sprintf(`INSERT INTO "%s"."%s" (%s) VALUES (%s) RETURNING *`,
+		schema, table, strings.Join(cols, ", "), strings.Join(phs, ", "))
 	return sql, args, nil
 }
 
-func buildUpdateSQL(table string, payload map[string]any, filters []restFilter) (string, []any, error) {
+func buildUpdateSQL(schema, table string, payload map[string]any, filters []restFilter) (string, []any, error) {
 	if len(payload) == 0 {
 		return "", nil, errors.New("update body must be a non-empty JSON object")
 	}
@@ -247,16 +247,16 @@ func buildUpdateSQL(table string, payload map[string]any, filters []restFilter) 
 	}
 	where, wArgs := buildWhereClause(filters, len(keys)+1)
 	args = append(args, wArgs...)
-	sql := fmt.Sprintf(`UPDATE "public"."%s" SET %s%s RETURNING *`, table, strings.Join(sets, ", "), where)
+	sql := fmt.Sprintf(`UPDATE "%s"."%s" SET %s%s RETURNING *`, schema, table, strings.Join(sets, ", "), where)
 	return sql, args, nil
 }
 
-func buildDeleteSQL(table string, filters []restFilter) (string, []any, error) {
+func buildDeleteSQL(schema, table string, filters []restFilter) (string, []any, error) {
 	if len(filters) == 0 {
 		return "", nil, errors.New("DELETE requires at least one filter query parameter (e.g. ?id=eq.1)")
 	}
 	where, args := buildWhereClause(filters, 1)
-	sql := fmt.Sprintf(`DELETE FROM "public"."%s"%s RETURNING *`, table, where)
+	sql := fmt.Sprintf(`DELETE FROM "%s"."%s"%s RETURNING *`, schema, table, where)
 	return sql, args, nil
 }
 

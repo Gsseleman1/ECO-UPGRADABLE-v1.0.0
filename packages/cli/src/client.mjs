@@ -75,7 +75,7 @@ export class PopDeployClient {
 
   promoteRelease(projectId, releaseId, trafficPercent = 100) {
     return this.request("POST", "/api/v1/projects/" + encodeURIComponent(projectId) + "/releases/" + encodeURIComponent(releaseId) + "/promote", {
-      traffic_percent: trafficPercent,
+      rollout_percent: trafficPercent,
     });
   }
 

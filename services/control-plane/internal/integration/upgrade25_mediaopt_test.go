@@ -155,6 +155,14 @@ func TestUpgrade25_PostgresEdgeImageOptAndSignedR2EndToEnd(t *testing.T) {
 	}
 	putResp.Body.Close()
 
+	// Upgrade 36: unsigned image delivery requires an explicitly public bucket.
+	code, bktRes := doJSON(http.MethodPost, "/api/v1/projects/"+projID+"/storage/buckets", map[string]any{
+		"name": "avatars", "public_access": true,
+	})
+	if code != http.StatusCreated && code != http.StatusOK {
+		t.Fatalf("create public bucket: %d %v", code, bktRes)
+	}
+
 	// 4. Request optimized image (MISS then HIT)
 	imgURL := fmt.Sprintf("%s/api/v1/img/%s/avatars/team/founder.png?w=320&q=78&fmt=auto", srv.URL, projID)
 	r1, err := http.Get(imgURL)

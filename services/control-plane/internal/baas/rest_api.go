@@ -33,13 +33,30 @@ func (h *Handler) HandleREST(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusForbidden, "table_forbidden", "access to internal platform table is forbidden for anon keys", nil)
 		return
 	}
-
-	var userPtr *EndUserClaims
-	if claims, ok, err := h.optionalEndUserWithErr(r, projectID); err != nil {
-		if errors.Is(err, errTokenRevoked) {
-			httputil.WriteError(w, r, http.StatusUnauthorized, "token_revoked", err.Error(), nil)
+	// Upgrade 36: catalog / migration bookkeeping tables are forbidden for BOTH anon and service_role.
+	// service_role bypasses the anon blocklist, but without an isolated tenant database/schema the
+	// request can only reach the project-scoped memory store; still refuse internal platform names.
+	if apiKey.Role == "service_role" && isControlPlaneTable(table) {
+		if _, isolated := h.resolveTenantRESTTarget(r.Context(), projectID); !isolated {
+			httputil.WriteError(w, r, http.StatusForbidden, "table_forbidden", "access to internal platform table is forbidden", nil)
 			return
 		}
+	}
+	if isForbiddenRESTTable(table) {
+		httputil.WriteError(w, r, http.StatusForbidden, "table_forbidden", "access to system catalog tables is forbidden", nil)
+		return
+	}
+
+	// Upgrade 36: a presented but invalid/expired/revoked end-user token is rejected with 401.
+	// Only requests that present no token at all continue as anon.
+	var userPtr *EndUserClaims
+	if claims, ok, err := h.optionalEndUserWithErr(r, projectID); err != nil {
+		code := "invalid_token"
+		if errors.Is(err, errTokenRevoked) {
+			code = "token_revoked"
+		}
+		httputil.WriteError(w, r, http.StatusUnauthorized, code, err.Error(), nil)
+		return
 	} else if ok {
 		userPtr = &claims
 	}
@@ -66,9 +83,10 @@ func (h *Handler) HandleREST(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleRESTSelect(w http.ResponseWriter, r *http.Request, projectID, table, keyRole string, user *EndUserClaims, spec restQuerySpec) {
 	// Preliminary table-level check when no row context is needed
-	if uri, ok := h.resolveProjectPostgresURL(r.Context(), projectID); ok {
+	if target, ok := h.resolveTenantRESTTarget(r.Context(), projectID); ok {
+		uri := target.URI
 		rows, err := h.pgQueryRows(r.Context(), uri, pgRLSContext(projectID, keyRole, user), func() (string, []any) {
-			return buildSelectSQL(table, spec)
+			return buildSelectSQL(target.Schema, table, spec)
 		})
 		if err != nil {
 			httputil.WriteError(w, r, http.StatusBadRequest, "query_error", err.Error(), nil)
@@ -112,8 +130,9 @@ func (h *Handler) handleRESTInsert(w http.ResponseWriter, r *http.Request, proje
 		actorID = user.Sub
 	}
 
-	if uri, ok := h.resolveProjectPostgresURL(r.Context(), projectID); ok {
-		sqlStr, args, err := buildInsertSQL(table, payload)
+	if target, ok := h.resolveTenantRESTTarget(r.Context(), projectID); ok {
+		uri := target.URI
+		sqlStr, args, err := buildInsertSQL(target.Schema, table, payload)
 		if err != nil {
 			httputil.WriteError(w, r, http.StatusBadRequest, "invalid_payload", err.Error(), nil)
 			return
@@ -158,8 +177,9 @@ func (h *Handler) handleRESTUpdate(w http.ResponseWriter, r *http.Request, proje
 		actorID = user.Sub
 	}
 
-	if uri, ok := h.resolveProjectPostgresURL(r.Context(), projectID); ok {
-		sqlStr, args, err := buildUpdateSQL(table, payload, spec.Filters)
+	if target, ok := h.resolveTenantRESTTarget(r.Context(), projectID); ok {
+		uri := target.URI
+		sqlStr, args, err := buildUpdateSQL(target.Schema, table, payload, spec.Filters)
 		if err != nil {
 			httputil.WriteError(w, r, http.StatusBadRequest, "invalid_update", err.Error(), nil)
 			return
@@ -201,8 +221,9 @@ func (h *Handler) handleRESTDelete(w http.ResponseWriter, r *http.Request, proje
 		actorID = user.Sub
 	}
 
-	if uri, ok := h.resolveProjectPostgresURL(r.Context(), projectID); ok {
-		sqlStr, args, err := buildDeleteSQL(table, spec.Filters)
+	if target, ok := h.resolveTenantRESTTarget(r.Context(), projectID); ok {
+		uri := target.URI
+		sqlStr, args, err := buildDeleteSQL(target.Schema, table, spec.Filters)
 		if err != nil {
 			httputil.WriteError(w, r, http.StatusBadRequest, "invalid_delete", err.Error(), nil)
 			return

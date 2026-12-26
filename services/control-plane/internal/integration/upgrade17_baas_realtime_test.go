@@ -124,7 +124,7 @@ func TestUpgrade17_PostgresBaaSRealtimeEndToEnd(t *testing.T) {
 		t.Fatalf("create rls policy: %d", polResp.StatusCode)
 	}
 
-	sseResp, err := http.Get(pub + "/realtime/stream?table=tasks&apikey=" + anonKey)
+	sseResp, err := http.Get(pub + "/realtime/stream?table=tasks&apikey=" + anonKey + "&token=" + euTok)
 	if err != nil || sseResp.StatusCode != http.StatusOK {
 		t.Fatalf("sse connect failed: %v %v", err, sseResp)
 	}

@@ -256,7 +256,9 @@ func (h *Handler) Rollback(w http.ResponseWriter, r *http.Request) {
 	}
 	var rollback *DeployResult
 	if h.Adapter != nil {
-		res, rerr := h.Adapter.Rollback(r.Context(), RollbackRequest{ProjectSlug: project.Slug, DeploymentID: dep.ID, Target: dep.Target})
+		// Upgrade 36: route traffic back to the previous good deployment's Cloudflare artifact.
+		externalID := h.rollbackExternalID(r, project.ID, dep)
+		res, rerr := h.Adapter.Rollback(r.Context(), RollbackRequest{ProjectSlug: project.Slug, DeploymentID: dep.ID, Target: dep.Target, ExternalID: externalID})
 		if rerr != nil {
 			status := http.StatusBadGateway
 			code := "cloudflare_rollback_failed"
@@ -295,4 +297,33 @@ func (h *Handler) Rollback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, updated)
+}
+
+// rollbackExternalID resolves the Cloudflare external ID that traffic should be restored to:
+// the most recent earlier deployment in the same environment that reached a ready/live state and
+// has a recorded Cloudflare external ID. Falls back to the deployment's own external ID.
+func (h *Handler) rollbackExternalID(r *http.Request, projectID string, dep domain.Deployment) string {
+	if deps, err := h.Store.ListDeployments(r.Context(), projectID); err == nil {
+		var best *domain.Deployment
+		for i := range deps {
+			cand := deps[i]
+			if cand.ID == dep.ID || cand.Environment != dep.Environment || !cand.CreatedAt.Before(dep.CreatedAt) {
+				continue
+			}
+			if cand.Status != "ready" && cand.Status != "live" && cand.Status != "superseded" {
+				continue
+			}
+			if ExternalDeploymentID(cand) == "" {
+				continue
+			}
+			if best == nil || cand.CreatedAt.After(best.CreatedAt) {
+				c := cand
+				best = &c
+			}
+		}
+		if best != nil {
+			return ExternalDeploymentID(*best)
+		}
+	}
+	return ExternalDeploymentID(dep)
 }

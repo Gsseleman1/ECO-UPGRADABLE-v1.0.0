@@ -264,6 +264,10 @@ func (m *Manager) runDeployment(ctx context.Context, env Envelope) error {
 				fresh.CommitMessage = res.CommitMessage
 				changed = true
 			}
+			if res.ExternalID != "" && deployments.ExternalDeploymentID(fresh) != res.ExternalID {
+				deployments.RecordExternalDeployment(&fresh, res.ExternalID, res.ScriptName)
+				changed = true
+			}
 			if changed {
 				_, _ = m.Store.UpdateDeployment(ctx, fresh)
 			}
