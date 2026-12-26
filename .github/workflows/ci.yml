@@ -28,12 +28,42 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version-file: services/control-plane/go.mod
           cache-dependency-path: services/control-plane/go.sum
+      - name: Install PostgreSQL 17 Client Tools (pg_dump / psql parity)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq curl ca-certificates gnupg
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+          pg_dump --version
+          psql --version
+      - name: Start NATS JetStream (nats:2.10 -js)
+        run: |
+          docker run -d --name nats-ci -p 4222:4222 -p 8222:8222 nats:2.10 -js -m 8222
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8222/varz >/dev/null 2>&1; then
+              echo "NATS JetStream ready"
+              break
+            fi
+            sleep 0.5
+          done
       - name: Apply SQL Migrations (Idempotency Check x2)
         env:
           DATABASE_URL: postgres://eco:eco_dev_password@127.0.0.1:5432/eco_upgradable?sslmode=disable
@@ -50,16 +80,20 @@ jobs:
         working-directory: services/control-plane
         env:
           DATABASE_URL: postgres://eco:eco_dev_password@127.0.0.1:5432/eco_upgradable?sslmode=disable
+          REDIS_URL: redis://127.0.0.1:6379
+          NATS_URL: nats://127.0.0.1:4222
           ECO_INTEGRATION: "1"
           ECO_REPO_ROOT: ${{ github.workspace }}
         run: go test -race -count=1 ./...
-      - name: Upgrade 34 Adversarial Security, Scaled Recovery & 10/50/100 Load Gate
+      - name: Upgrade 34 & 35 Qualification, Perf & Lossless Telemetry Gate
         working-directory: services/control-plane
         env:
           DATABASE_URL: postgres://eco:eco_dev_password@127.0.0.1:5432/eco_upgradable?sslmode=disable
+          REDIS_URL: redis://127.0.0.1:6379
+          NATS_URL: nats://127.0.0.1:4222
           ECO_INTEGRATION: "1"
           ECO_REPO_ROOT: ${{ github.workspace }}
-        run: go test -race -v -run TestUpgrade34 ./internal/integration/...
+        run: go test -race -v -run "TestUpgrade34|TestUpgrade35" ./internal/integration/...
 
   cli-and-sdk:
     name: "@popdeploy/cli Tests & @popdeploy/sdk Typecheck"
@@ -74,26 +108,35 @@ jobs:
         run: npm run build && npm test
       - name: Typecheck @popdeploy/sdk
         working-directory: packages/sdk
-        run: npx -y typescript@5.8 tsc --noEmit
+        run: npx -y -p typescript@5.8 tsc --noEmit
 
   console-build-and-e2e:
     name: Next.js Console Build & Playwright E2E (Demo Mode)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install dependencies
-        run: npm install --prefix apps/console
+          cache: pnpm
+      - name: Install workspace dependencies
+        run: pnpm install --no-frozen-lockfile
       - name: Build Next.js Console
         working-directory: apps/console
-        run: npm run build
+        run: pnpm run build
       - name: Install Playwright Chromium & Run E2E Smoke Suite
         working-directory: apps/console
         env:
           ECO_E2E_DEMO: "1"
+          ECO_E2E_BASE_URL: "http://127.0.0.1:3000"
         run: |
-          npx playwright install --with-deps chromium
-          npx playwright test
-
+          pnpm exec playwright install --with-deps chromium
+          pnpm exec next start -H 127.0.0.1 -p 3000 >/tmp/next-ci.log 2>&1 &
+          NEXT_PID=$!
+          trap "kill $NEXT_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/login >/dev/null 2>&1; then break; fi
+            sleep 0.5
+          done
+          pnpm exec playwright test

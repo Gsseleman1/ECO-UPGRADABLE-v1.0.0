@@ -114,6 +114,9 @@ type Config struct {
 
 	// Upgrade 9: SSRF guard — private/loopback probes disabled by default in production
 	AllowPrivateNetworkProbes bool // ALLOW_PRIVATE_NETWORK_PROBES (default false)
+	// Upgrade 35: Automatic background synthetic journey probes
+	ProbesEnabled bool          // POPDEPLOY_PROBES_ENABLED (default true)
+	ProbeInterval time.Duration // POPDEPLOY_PROBE_INTERVAL (default 15m)
 
 	// Upgrade 10: Cloudflare Turnstile bot protection
 	TurnstileSiteKey   string // TURNSTILE_SITE_KEY
@@ -210,6 +213,8 @@ func Load() Config {
 		GoogleOAuthClientID:        strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_ID")),
 		GoogleOAuthClientSecret:    strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_SECRET")),
 		AllowPrivateNetworkProbes:  getEnvBool("ALLOW_PRIVATE_NETWORK_PROBES", false),
+		ProbesEnabled:              getEnvBool("POPDEPLOY_PROBES_ENABLED", true),
+		ProbeInterval:              getEnvDuration("POPDEPLOY_PROBE_INTERVAL", 15*time.Minute),
 		TurnstileSiteKey:           strings.TrimSpace(os.Getenv("TURNSTILE_SITE_KEY")),
 		TurnstileSecretKey:         strings.TrimSpace(os.Getenv("TURNSTILE_SECRET_KEY")),
 		TurnstileVerifyURL:         getEnv("TURNSTILE_VERIFY_URL", "https://challenges.cloudflare.com/turnstile/v0/siteverify"),
@@ -336,4 +341,16 @@ func (c Config) EffectiveRateLimitWebhook() int {
 		return c.RateLimitWebhookPerMin
 	}
 	return 120
+}
+
+func getEnvDuration(key string, fallback time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return fallback
+	}
+	return d
 }

@@ -87,6 +87,8 @@ type Deps struct {
 	AutomationService *automation.Service
 	// Upgrade 21 (optional; built from config if nil)
 	PreviewBranchService *previewbranches.Service
+	// Upgrade 35 (optional; built from st/obs if nil)
+	StatusHandler *platformstatus.Handler
 }
 
 // New builds the HTTP handler with explicit dependencies.
@@ -873,8 +875,11 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/evidence", guard.RequireProjectRole(domain.RoleViewer, evidenceH.ListProjectEvidence))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/evidence/run-pilot", guard.RequireProjectRole(domain.RoleDeveloper, evidenceH.RunProjectPilot))
 
-	// Upgrade 32 & 33: Public Platform Status, Durable Telemetry, Probes, Incidents & SLO Burn Rate
-	statusH := &platformstatus.Handler{Store: st, Metrics: obs.Metrics, Hub: obs, Region: "eu-west"}
+	// Upgrade 32, 33 & 35: Public Platform Status, Durable Telemetry, Probes, Incidents & SLO Burn Rate
+	statusH := deps.StatusHandler
+	if statusH == nil {
+		statusH = &platformstatus.Handler{Store: st, Metrics: obs.Metrics, Hub: obs, Region: "eu-west"}
+	}
 	mux.HandleFunc("OPTIONS /api/v1/platform/status", statusH.PublicPreflight)
 	mux.HandleFunc("GET /api/v1/platform/status", statusH.GetPlatformStatus)
 	mux.HandleFunc("OPTIONS /api/v1/platform/probes", statusH.PublicPreflight)
@@ -889,7 +894,6 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 
 	var h http.Handler = mux
 	h = meterRec.Middleware(st)(h)
-	h = obs.Middleware(h)
 	h = middleware.NewRouteRateLimiter(middleware.RouteLimits{
 		Enabled:       cfg.RateLimitEffective(),
 		AuthPerMin:    cfg.EffectiveRateLimitAuth(),
@@ -898,8 +902,9 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 		Window:        cfg.APIRateWindow,
 		RedisURL:      cfg.RedisURL,
 	}).Middleware(h)
-	h = middleware.Logger(logger)(h)
 	h = middleware.MaxBodySize(middleware.DefaultMaxBodyBytes, middleware.UploadMaxBodyBytes)(h)
+	h = obs.Middleware(h)
+	h = middleware.Logger(logger)(h)
 	h = middleware.Recover(logger)(h)
 	h = middleware.SecurityHeaders(h)
 	h = middleware.CORS(cfg.CORSAllowedOrigins)(h)

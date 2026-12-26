@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -127,7 +128,15 @@ func MaxBodySize(defaultMax, uploadMax int64) func(http.Handler) http.Handler {
 			if strings.Contains(p, "/bundles") || strings.Contains(p, "/objects") || strings.Contains(p, "/signed-upload/") {
 				limit = uploadMax
 			}
-			if r.ContentLength > limit {
+			cl := r.ContentLength
+			if cl < 0 {
+				if raw := strings.TrimSpace(r.Header.Get("Content-Length")); raw != "" {
+					if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil {
+						cl = parsed
+					}
+				}
+			}
+			if cl > limit {
 				httputil.WriteError(w, r, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds maximum allowed size", map[string]any{
 					"max_bytes": limit,
 				})

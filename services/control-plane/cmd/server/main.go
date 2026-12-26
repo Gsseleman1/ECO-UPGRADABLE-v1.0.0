@@ -18,6 +18,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/identity"
 	"github.com/eco-upgradable/control-plane/internal/jobs"
 	"github.com/eco-upgradable/control-plane/internal/observability"
+	"github.com/eco-upgradable/control-plane/internal/platformstatus"
 	"github.com/eco-upgradable/control-plane/internal/server"
 	"github.com/eco-upgradable/control-plane/internal/storage"
 	"github.com/eco-upgradable/control-plane/internal/store"
@@ -146,9 +147,14 @@ func main() {
 	buildRunner.Start(workerCtx)
 	defer buildRunner.Stop()
 
+	statusH := &platformstatus.Handler{Store: st, Metrics: obs.Metrics, Hub: obs, Region: "eu-west"}
+	if cfg.ProbesEnabled && cfg.DatabaseURL != "" {
+		statusH.StartBackgroundProbes(workerCtx, 12*time.Second, cfg.ProbeInterval, logger)
+	}
+
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           server.New(cfg, st, logger, server.Deps{R2: r2, Jobs: manager, Cipher: cipher, Obs: obs, MonitorService: monSvc, DeployAdapter: deployAdapter, CloudflareService: cfSvc, BuildRunner: buildRunner, AutomationService: autoSvc}),
+		Handler:           server.New(cfg, st, logger, server.Deps{R2: r2, Jobs: manager, Cipher: cipher, Obs: obs, MonitorService: monSvc, DeployAdapter: deployAdapter, CloudflareService: cfSvc, BuildRunner: buildRunner, AutomationService: autoSvc, StatusHandler: statusH}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20, // 1 MB

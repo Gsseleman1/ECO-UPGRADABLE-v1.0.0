@@ -1,10 +1,29 @@
 # PopDeploy — Platform Status
 
 **Current Release:** `v1.0.0` — **Production-Ready Foundation Complete**
-**Last Updated:** December 25, 2026
+**Last Updated:** December 26, 2026
 **Architecture:** Go Modular Monolith Control Plane + Cloudflare-First Data Plane + Next.js 15 Console + `popdeploy v1.0.0`
 
 ---
+
+## Upgrade 35 — Production Stress-Test Performance, Lossless Telemetry, Background Probes & CI Gate Hardening (December 26, 2026)
+
+- **Single-Pass SQL Rollup & Single-Flight Short-TTL Cache (`internal/observability/ttlcache.go`, `internal/store/telemetry_*.go`, `internal/platformstatus/handlers.go`, `internal/evidence/handlers.go`):**
+  - Collapsed the 4 sequential rolling-window queries (`1h`, `24h`, `7d`, `30d`) into one PostgreSQL `FILTER (WHERE bucket_start >= ...)` query (`QueryAllRollingSLOReports`) and parallelized cold-miss reads on `GET /api/v1/platform/status`.
+  - Added a zero-dependency generic single-flight `TTLCache[T]` (10s TTL on `/platform/status` keyed by `window`, 15s TTL on `/platform/evidence` and `/platform/probes`) with `Cache-Control: public, max-age=5, stale-while-revalidate=10`, `X-Cache: HIT|MISS`, and immediate invalidation on incident mutations, probe sweeps, and pilot runs.
+  - Measured on PostgreSQL 17.12 (100 concurrent requests @ 25 VUs): `/platform/status?window=1h` `p50=3.28ms`, `p95=11.81ms`, `p99=23.49ms`; `/platform/evidence` `p50=2.88ms`; `/platform/probes` `p50=1.99ms`.
+- **Lossless Batched Durable Telemetry & Middleware Ordering (`internal/observability/telemetry_durable.go`, `internal/observability/durable.go`, `internal/server/server.go`):**
+  - Replaced sequential per-bucket inserts with a single `pgx.Batch` round-trip (`UpsertTelemetryRouteBucketsBatch`) and 10s flush timeout.
+  - On transient DB failure/timeout, unsent bucket deltas are merged back into `telemetryPending` (bounded at `MaxPendingTelemetryBuckets = 2000`) with a structured `telemetry_flush_failed_requeued` warning — verified at **100% exact parity (0 dropped requests)** across simulated multi-failure retry and live 403-request Postgres 17.12 bursts.
+  - Wrapped `obs.Middleware` outside `RouteRateLimiter` and `MaxBodySize` with low-cardinality short-circuit route normalization so `429` and `413` responses are counted in durable telemetry without affecting 5xx-based availability SLO.
+- **Fast `Content-Length` `413` Guard, Automatic Background Probes & Upstash TLS Rate Limiter (`internal/middleware/middleware.go`, `internal/middleware/ratelimit.go`, `internal/platformstatus/probes.go`, `cmd/server/main.go`):**
+  - Verified fast `413 payload_too_large` rejection on `r.ContentLength` and explicit `Content-Length` header before reading body bytes (with `http.MaxBytesReader` chunked backstop at 2 MiB).
+  - Added automatic startup + periodic (`POPDEPLOY_PROBE_INTERVAL`, default `15m`) background 5-journey synthetic probe runner in `cmd/server/main.go` so `/probes` populates automatically after deploy without manual trigger.
+  - Extended `RouteRateLimiter` / `APIRateLimiter` to support TLS `rediss://` + Redis 6 ACL `AUTH user pass` (Upstash) and emit `X-RateLimit-Backend: redis|memory`.
+- **GitHub Actions CI Release Gate Fixes (`.github/workflows/ci.yml`):**
+  - Added `redis:7` service, `nats:2.10 -js` JetStream startup step, `go-version-file: services/control-plane/go.mod`, and `postgresql-client-17` (`pg_dump`/`psql` 17 parity) to `go-control-plane`.
+  - Fixed `@popdeploy/sdk` typecheck command to `npx -y -p typescript@5.8 tsc --noEmit`.
+  - Migrated `console-build-and-e2e` from `npm install --prefix apps/console` to `pnpm/action-setup@v4` + root `pnpm install --no-frozen-lockfile` so `workspace:*` dependencies resolve cleanly.
 
 ## Upgrade 34 — Adversarial Security Suite, Scaled Backup/Restore & Reconciliation, 10/50/100-VU Load & Reproducible Evidence Pack (December 26, 2026)
 

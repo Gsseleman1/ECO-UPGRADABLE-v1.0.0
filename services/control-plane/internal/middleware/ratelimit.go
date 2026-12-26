@@ -3,6 +3,7 @@ package middleware
 import (
 	"bufio"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"fmt"
 	"net"
@@ -17,12 +18,15 @@ import (
 )
 
 // APIRateLimiter enforces per-actor/per-IP fixed-window API rate limits.
-// Uses Redis INCR/EXPIRE when redisAddr is reachable and falls back to an in-memory map.
+// Uses Redis INCR/EXPIRE (supporting both redis:// and TLS rediss://) when reachable
+// and falls back gracefully to an in-memory fixed-window map.
 type APIRateLimiter struct {
 	limit     int
 	window    time.Duration
 	redisAddr string
+	redisUser string
 	redisPass string
+	redisTLS  bool
 
 	mu      sync.Mutex
 	buckets map[string]memBucket
@@ -37,33 +41,37 @@ func NewAPIRateLimiter(limit int, window time.Duration, redisURL string) *APIRat
 	if window <= 0 {
 		window = time.Minute
 	}
-	addr, pass := parseRedisURL(redisURL)
+	addr, user, pass, useTLS := parseRedisURL(redisURL)
 	return &APIRateLimiter{
 		limit:     limit,
 		window:    window,
 		redisAddr: addr,
+		redisUser: user,
 		redisPass: pass,
+		redisTLS:  useTLS,
 		buckets:   make(map[string]memBucket),
 	}
 }
 
-func parseRedisURL(raw string) (addr, pass string) {
+func parseRedisURL(raw string) (addr, user, pass string, useTLS bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", ""
+		return "", "", "", false
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
-		return "", ""
+		return "", "", "", false
 	}
+	useTLS = strings.EqualFold(u.Scheme, "rediss")
 	addr = u.Host
 	if !strings.Contains(addr, ":") {
 		addr += ":6379"
 	}
 	if u.User != nil {
+		user = u.User.Username()
 		pass, _ = u.User.Password()
 	}
-	return addr, pass
+	return addr, user, pass, useTLS
 }
 
 func (rl *APIRateLimiter) Middleware(next http.Handler) http.Handler {
@@ -76,10 +84,11 @@ func (rl *APIRateLimiter) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		key := actorOrIPKey(r)
-		allowed, remaining, resetSec := rl.allow(key)
+		allowed, remaining, resetSec, backend := rl.allow(key)
 		w.Header().Set("X-RateLimit-Limit", strconv.Itoa(rl.limit))
 		w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
 		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(resetSec, 10))
+		w.Header().Set("X-RateLimit-Backend", backend)
 		if !allowed {
 			retryAfter := max(int(resetSec-time.Now().UTC().Unix()), 1)
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
@@ -109,7 +118,7 @@ func actorOrIPKey(r *http.Request) string {
 	return "ip:" + r.RemoteAddr
 }
 
-func (rl *APIRateLimiter) allow(key string) (allowed bool, remaining int, resetUnix int64) {
+func (rl *APIRateLimiter) allow(key string) (allowed bool, remaining int, resetUnix int64, backend string) {
 	now := time.Now().UTC()
 	winSec := max(int64(rl.window.Seconds()), 1)
 	winBucket := now.Unix() / winSec
@@ -118,7 +127,7 @@ func (rl *APIRateLimiter) allow(key string) (allowed bool, remaining int, resetU
 	if rl.redisAddr != "" {
 		if count, ok := rl.redisIncr(fmt.Sprintf("eco:rl:%s:%d", key, winBucket), int(winSec)+5); ok {
 			rem := max(rl.limit-count, 0)
-			return count <= rl.limit, rem, resetUnix
+			return count <= rl.limit, rem, resetUnix, "redis"
 		}
 	}
 
@@ -131,22 +140,42 @@ func (rl *APIRateLimiter) allow(key string) (allowed bool, remaining int, resetU
 	b.count++
 	rl.buckets[key] = b
 	rem := max(rl.limit-b.count, 0)
-	return b.count <= rl.limit, rem, resetUnix
+	return b.count <= rl.limit, rem, resetUnix, "memory"
 }
 
-// redisIncr runs a lightweight RESP INCR + EXPIRE over TCP with a short timeout.
+// redisIncr runs a lightweight RESP INCR + EXPIRE over TCP or TLS (rediss://) with a short timeout.
 func (rl *APIRateLimiter) redisIncr(key string, ttlSec int) (int, bool) {
-	conn, err := net.DialTimeout("tcp", rl.redisAddr, 150*time.Millisecond)
+	var (
+		conn net.Conn
+		err  error
+	)
+	dialer := &net.Dialer{Timeout: 150 * time.Millisecond}
+	if rl.redisTLS {
+		host, _, _ := net.SplitHostPort(rl.redisAddr)
+		conn, err = tls.DialWithDialer(dialer, "tcp", rl.redisAddr, &tls.Config{
+			ServerName: host,
+			MinVersion: tls.VersionTLS12,
+		})
+	} else {
+		conn, err = dialer.Dial("tcp", rl.redisAddr)
+	}
 	if err != nil {
 		return 0, false
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	_ = conn.SetDeadline(time.Now().Add(250 * time.Millisecond))
 
 	rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
 	if rl.redisPass != "" {
-		if _, err := fmt.Fprintf(rw, "*2\r\n$4\r\nAUTH\r\n$%d\r\n%s\r\n", len(rl.redisPass), rl.redisPass); err != nil {
-			return 0, false
+		if rl.redisUser != "" {
+			if _, err := fmt.Fprintf(rw, "*3\r\n$4\r\nAUTH\r\n$%d\r\n%s\r\n$%d\r\n%s\r\n",
+				len(rl.redisUser), rl.redisUser, len(rl.redisPass), rl.redisPass); err != nil {
+				return 0, false
+			}
+		} else {
+			if _, err := fmt.Fprintf(rw, "*2\r\n$4\r\nAUTH\r\n$%d\r\n%s\r\n", len(rl.redisPass), rl.redisPass); err != nil {
+				return 0, false
+			}
 		}
 		_ = rw.Flush()
 		if line, err := rw.ReadString('\n'); err != nil || !strings.HasPrefix(line, "+") {
@@ -193,7 +222,9 @@ type RouteRateLimiter struct {
 	webhookLimit int
 	window       time.Duration
 	redisAddr    string
+	redisUser    string
 	redisPass    string
+	redisTLS     bool
 	nowFn        func() time.Time
 
 	mu          sync.Mutex
@@ -211,7 +242,7 @@ func NewRouteRateLimiter(opts RouteLimits) *RouteRateLimiter {
 	if nowFn == nil {
 		nowFn = func() time.Time { return time.Now().UTC() }
 	}
-	addr, pass := parseRedisURL(opts.RedisURL)
+	addr, user, pass, useTLS := parseRedisURL(opts.RedisURL)
 	return &RouteRateLimiter{
 		enabled:      opts.Enabled,
 		authLimit:    opts.AuthPerMin,
@@ -219,7 +250,9 @@ func NewRouteRateLimiter(opts RouteLimits) *RouteRateLimiter {
 		webhookLimit: opts.WebhookPerMin,
 		window:       win,
 		redisAddr:    addr,
+		redisUser:    user,
 		redisPass:    pass,
+		redisTLS:     useTLS,
 		nowFn:        nowFn,
 		buckets:      make(map[string]memBucket),
 	}
@@ -295,10 +328,11 @@ func (rl *RouteRateLimiter) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		key := class + ":ip:" + clientIP(r)
-		allowed, remaining, resetSec := rl.allow(key, limit)
+		allowed, remaining, resetSec, backend := rl.allow(key, limit)
 		w.Header().Set("X-RateLimit-Limit", strconv.Itoa(limit))
 		w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
 		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(resetSec, 10))
+		w.Header().Set("X-RateLimit-Backend", backend)
 		if !allowed {
 			nowUnix := rl.nowFn().UTC().Unix()
 			retryAfter := max(int(resetSec-nowUnix), 1)
@@ -312,23 +346,27 @@ func (rl *RouteRateLimiter) Middleware(next http.Handler) http.Handler {
 	})
 }
 
-func (rl *RouteRateLimiter) allow(key string, limit int) (allowed bool, remaining int, resetUnix int64) {
+func (rl *RouteRateLimiter) allow(key string, limit int) (allowed bool, remaining int, resetUnix int64, backend string) {
 	now := rl.nowFn().UTC()
 	winSec := max(int64(rl.window.Seconds()), 1)
 	winBucket := now.Unix() / winSec
 	resetUnix = (winBucket + 1) * winSec
 
 	if rl.redisAddr != "" {
-		proxy := &APIRateLimiter{redisAddr: rl.redisAddr, redisPass: rl.redisPass}
+		proxy := &APIRateLimiter{
+			redisAddr: rl.redisAddr,
+			redisUser: rl.redisUser,
+			redisPass: rl.redisPass,
+			redisTLS:  rl.redisTLS,
+		}
 		if count, ok := proxy.redisIncr(fmt.Sprintf("eco:rl:%s:%d", key, winBucket), int(winSec)+5); ok {
 			rem := max(limit-count, 0)
-			return count <= limit, rem, resetUnix
+			return count <= limit, rem, resetUnix, "redis"
 		}
 	}
 
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
-	// Periodic cleanup of expired windows so memory stays bounded.
 	if rl.lastCleanup != winBucket && len(rl.buckets) > 64 {
 		for k, b := range rl.buckets {
 			if b.windowStart < winBucket {
@@ -344,5 +382,5 @@ func (rl *RouteRateLimiter) allow(key string, limit int) (allowed bool, remainin
 	b.count++
 	rl.buckets[key] = b
 	rem := max(limit-b.count, 0)
-	return b.count <= limit, rem, resetUnix
+	return b.count <= limit, rem, resetUnix, "memory"
 }

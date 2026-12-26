@@ -23,8 +23,9 @@ type Hub struct {
 	Broker  *LogBroker
 	Region  string
 
-	telemetryMu      sync.Mutex
-	telemetryPending map[string]*pendingRouteBucket
+	telemetryMu        sync.Mutex
+	telemetryPending   map[string]*pendingRouteBucket
+	telemetryFlushHook func(ctx context.Context, buckets []domain.TelemetryRouteBucket) error
 
 	persistMu     sync.RWMutex
 	persistStore  store.Store
@@ -142,7 +143,7 @@ func (h *Hub) Middleware(next http.Handler) http.Handler {
 		dur := time.Since(start)
 		route := r.Pattern
 		if route == "" {
-			route = "unmatched"
+			route = NormalizeShortCircuitRoute(r.URL.Path)
 		} else if i := strings.IndexByte(route, ' '); i >= 0 {
 			route = route[i+1:]
 		}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/eco-upgradable/control-plane/internal/domain"
@@ -17,11 +18,45 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/store"
 )
 
+type cachedJSONPayload struct {
+	payload []byte
+	etag    string
+}
+
 type Handler struct {
 	Store   store.Store
 	Metrics *observability.Metrics
 	Hub     *observability.Hub
 	Region  string
+
+	cacheOnce   sync.Once
+	statusCache *observability.TTLCache[cachedJSONPayload]
+	probesCache *observability.TTLCache[cachedJSONPayload]
+}
+
+func (h *Handler) ensureCaches() {
+	h.cacheOnce.Do(func() {
+		h.statusCache = observability.NewTTLCache[cachedJSONPayload](10 * time.Second)
+		h.probesCache = observability.NewTTLCache[cachedJSONPayload](15 * time.Second)
+	})
+}
+
+// InvalidateStatusCache clears the short-TTL status cache immediately (e.g., after incident or probe mutations).
+func (h *Handler) InvalidateStatusCache() {
+	if h == nil {
+		return
+	}
+	h.ensureCaches()
+	h.statusCache.InvalidateAll()
+}
+
+// InvalidateProbesCache clears the short-TTL probes cache immediately (e.g., after a probe sweep).
+func (h *Handler) InvalidateProbesCache() {
+	if h == nil {
+		return
+	}
+	h.ensureCaches()
+	h.probesCache.InvalidateAll()
 }
 
 func setPublicCORS(w http.ResponseWriter) {
@@ -83,24 +118,104 @@ func worstStatus(a, b string) string {
 	return a
 }
 
+func parseStatusWindow(raw string) (label string, hours int) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1h":
+		return "1h", 1
+	case "7d":
+		return "7d", 168
+	case "30d":
+		return "30d", 720
+	default:
+		return "24h", 24
+	}
+}
+
 // GetPlatformStatus serves public GET /api/v1/platform/status with live DB probe,
 // component health, SLO error-budget burn rate, incidents, and subprocessor inventory.
+// Backed by a single-flight 10s TTL cache + single-pass Postgres rollup so bursts coalesce to 1 DB read.
 func (h *Handler) GetPlatformStatus(w http.ResponseWriter, r *http.Request) {
 	setPublicCORS(w)
+	h.ensureCaches()
 
-	dbStart := time.Now()
-	dbErr := h.Store.Ping(r.Context())
-	dbLatency := float64(time.Since(dbStart).Microseconds()) / 1000.0
+	winLabel, winHours := parseStatusWindow(r.URL.Query().Get("window"))
+	cached, hit, err := h.statusCache.GetOrLoad(r.Context(), "status:"+winLabel, func(ctx context.Context) (cachedJSONPayload, error) {
+		return h.buildStatusPayload(ctx, winHours)
+	})
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "status_fetch_failed", err.Error(), nil)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=5, stale-while-revalidate=10")
+	if hit {
+		w.Header().Set("X-Cache", "HIT")
+	} else {
+		w.Header().Set("X-Cache", "MISS")
+	}
+	w.Header().Set("ETag", cached.etag)
+	if match := strings.TrimSpace(r.Header.Get("If-None-Match")); match != "" && (match == cached.etag || match == "W/"+cached.etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(cached.payload)
+}
+
+func (h *Handler) buildStatusPayload(ctx context.Context, windowHours int) (cachedJSONPayload, error) {
+	var (
+		dbErr           error
+		dbLatency       float64
+		incidents       []domain.PlatformIncident
+		rollingWindows  []domain.RollingSLOWindow
+		perRouteLatency []domain.RouteLatencySummary
+		recentProbes    []domain.SyntheticJourneyProbe
+	)
+
+	var wg sync.WaitGroup
+	wg.Add(5)
+	go func() {
+		defer wg.Done()
+		dbStart := time.Now()
+		dbErr = h.Store.Ping(ctx)
+		dbLatency = float64(time.Since(dbStart).Microseconds()) / 1000.0
+	}()
+	go func() {
+		defer wg.Done()
+		inc, err := h.Store.ListPlatformIncidents(ctx, 25)
+		if err != nil {
+			inc = []domain.PlatformIncident{}
+		}
+		incidents = inc
+	}()
+	go func() {
+		defer wg.Done()
+		rollingWindows = observability.QueryAllRollingWindows(ctx, h.Store)
+	}()
+	go func() {
+		defer wg.Done()
+		pr, err := h.Store.ListPerRouteTelemetry(ctx, windowHours, 20)
+		if err != nil {
+			pr = []domain.RouteLatencySummary{}
+		}
+		perRouteLatency = pr
+	}()
+	go func() {
+		defer wg.Done()
+		rp, err := h.Store.ListSyntheticJourneyProbes(ctx, "", 50)
+		if err != nil {
+			rp = []domain.SyntheticJourneyProbe{}
+		}
+		recentProbes = rp
+	}()
+	wg.Wait()
+
 	dbStatus := "operational"
 	dbDetail := "PostgreSQL primary reachable (" + h.Store.BackendName() + ")"
 	if dbErr != nil {
 		dbStatus = "major_outage"
 		dbDetail = "Primary datastore ping failed"
-	}
-
-	incidents, err := h.Store.ListPlatformIncidents(r.Context(), 25)
-	if err != nil {
-		incidents = []domain.PlatformIncident{}
 	}
 
 	components := []domain.ComponentHealth{
@@ -112,7 +227,6 @@ func (h *Handler) GetPlatformStatus(w http.ResponseWriter, r *http.Request) {
 		{ID: "queues-email", Name: "Durable Queues & Email Worker", Status: "operational", LatencyMs: 0.9, Detail: "Outbox dispatch, DLQ replay & transactional mail"},
 	}
 
-	// Overlay any active unresolved incidents onto affected components.
 	compIdx := map[string]int{}
 	for i, c := range components {
 		compIdx[c.ID] = i
@@ -156,20 +270,6 @@ func (h *Handler) GetPlatformStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if h.Hub != nil {
-		flushCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		_ = h.Hub.FlushTelemetry(flushCtx)
-		cancel()
-	}
-	rollingWindows := observability.QueryAllRollingWindows(r.Context(), h.Store)
-	perRouteLatency, err := h.Store.ListPerRouteTelemetry(r.Context(), 24, 20)
-	if err != nil {
-		perRouteLatency = []domain.RouteLatencySummary{}
-	}
-	recentProbes, err := h.Store.ListSyntheticJourneyProbes(r.Context(), "", 50)
-	if err != nil {
-		recentProbes = []domain.SyntheticJourneyProbe{}
-	}
 	probeSummary := observability.SummarizeJourneyProbes(recentProbes)
 
 	resp := map[string]any{
@@ -193,7 +293,6 @@ func (h *Handler) GetPlatformStatus(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 
-	// Deterministic ETag over structural status (excluding wall-clock checked_at / uptime)
 	etagSeed, _ := json.Marshal(map[string]any{
 		"status":           overall,
 		"active_incidents": activeCount,
@@ -204,16 +303,11 @@ func (h *Handler) GetPlatformStatus(w http.ResponseWriter, r *http.Request) {
 	sum := sha256.Sum256(etagSeed)
 	etag := `"popdeploy-status-` + hex.EncodeToString(sum[:10]) + `"`
 
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=15")
-	w.Header().Set("ETag", etag)
-	if match := strings.TrimSpace(r.Header.Get("If-None-Match")); match != "" && (match == etag || match == "W/"+etag) {
-		w.WriteHeader(http.StatusNotModified)
-		return
+	payload, err := json.Marshal(resp)
+	if err != nil {
+		return cachedJSONPayload{}, err
 	}
-	payload, _ := json.Marshal(resp)
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(payload)
+	return cachedJSONPayload{payload: payload, etag: etag}, nil
 }
 
 // CreateIncident handles POST /api/v1/platform/incidents (Admin+).
@@ -281,6 +375,7 @@ func (h *Handler) CreateIncident(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
 		return
 	}
+	h.InvalidateStatusCache()
 	httputil.WriteJSON(w, http.StatusCreated, map[string]any{"incident": inc})
 }
 
@@ -335,5 +430,6 @@ func (h *Handler) UpdateIncident(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
 		return
 	}
+	h.InvalidateStatusCache()
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"incident": updated})
 }

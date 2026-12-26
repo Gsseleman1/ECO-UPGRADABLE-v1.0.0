@@ -6,18 +6,10 @@ import (
 	"time"
 
 	"github.com/eco-upgradable/control-plane/internal/domain"
+	"github.com/jackc/pgx/v5"
 )
 
-func (s *PostgresStore) UpsertTelemetryRouteBucket(ctx context.Context, bucket domain.TelemetryRouteBucket) error {
-	if bucket.Region == "" {
-		bucket.Region = "eu-west"
-	}
-	if bucket.Route == "" {
-		bucket.Route = "unmatched"
-	}
-	bucket.BucketStart = bucket.BucketStart.UTC().Truncate(time.Minute)
-	now := time.Now().UTC()
-	_, err := s.pool.Exec(ctx, `
+const telemetryRouteBucketUpsertSQL = `
 		INSERT INTO telemetry_route_buckets (
 			bucket_start, route, region, total_requests, status_2xx, status_4xx, status_5xx,
 			latency_sum_ms, latency_p50_ms, latency_p95_ms, latency_p99_ms,
@@ -36,13 +28,55 @@ func (s *PostgresStore) UpsertTelemetryRouteBucket(ctx context.Context, bucket d
 			latency_p99_ms = GREATEST(telemetry_route_buckets.latency_p99_ms, EXCLUDED.latency_p99_ms),
 			cache_hits = telemetry_route_buckets.cache_hits + EXCLUDED.cache_hits,
 			cache_misses = telemetry_route_buckets.cache_misses + EXCLUDED.cache_misses,
-			updated_at = EXCLUDED.updated_at`,
+			updated_at = EXCLUDED.updated_at`
+
+func normalizeTelemetryBucket(bucket domain.TelemetryRouteBucket) domain.TelemetryRouteBucket {
+	if bucket.Region == "" {
+		bucket.Region = "eu-west"
+	}
+	if bucket.Route == "" {
+		bucket.Route = "unmatched"
+	}
+	bucket.BucketStart = bucket.BucketStart.UTC().Truncate(time.Minute)
+	return bucket
+}
+
+func (s *PostgresStore) UpsertTelemetryRouteBucket(ctx context.Context, bucket domain.TelemetryRouteBucket) error {
+	bucket = normalizeTelemetryBucket(bucket)
+	now := time.Now().UTC()
+	_, err := s.pool.Exec(ctx, telemetryRouteBucketUpsertSQL,
 		bucket.BucketStart, bucket.Route, bucket.Region, bucket.TotalRequests,
 		bucket.Status2xx, bucket.Status4xx, bucket.Status5xx,
 		bucket.LatencySumMs, bucket.LatencyP50Ms, bucket.LatencyP95Ms, bucket.LatencyP99Ms,
 		bucket.CacheHits, bucket.CacheMisses, now,
 	)
 	return mapPGError(err)
+}
+
+// UpsertTelemetryRouteBucketsBatch writes all pending route telemetry buckets in a single pgx.Batch round-trip.
+func (s *PostgresStore) UpsertTelemetryRouteBucketsBatch(ctx context.Context, buckets []domain.TelemetryRouteBucket) error {
+	if len(buckets) == 0 {
+		return nil
+	}
+	now := time.Now().UTC()
+	var batch pgx.Batch
+	for _, raw := range buckets {
+		b := normalizeTelemetryBucket(raw)
+		batch.Queue(telemetryRouteBucketUpsertSQL,
+			b.BucketStart, b.Route, b.Region, b.TotalRequests,
+			b.Status2xx, b.Status4xx, b.Status5xx,
+			b.LatencySumMs, b.LatencyP50Ms, b.LatencyP95Ms, b.LatencyP99Ms,
+			b.CacheHits, b.CacheMisses, now,
+		)
+	}
+	br := s.pool.SendBatch(ctx, &batch)
+	defer br.Close()
+	for range buckets {
+		if _, err := br.Exec(); err != nil {
+			return mapPGError(err)
+		}
+	}
+	return mapPGError(br.Close())
 }
 
 func (s *PostgresStore) QueryRollingSLOReport(ctx context.Context, windowHours int) (domain.RollingSLOWindow, error) {
@@ -60,6 +94,58 @@ func (s *PostgresStore) QueryRollingSLOReport(ctx context.Context, windowHours i
 		return domain.RollingSLOWindow{}, mapPGError(err)
 	}
 	return computeRollingSLOWindow(windowHours, totalReq, err5xx, firstAt, lastAt), nil
+}
+
+// QueryAllRollingSLOReports computes the canonical 1h, 24h, 7d, and 30d rolling SLO windows
+// in a single PostgreSQL pass using conditional FILTER aggregation (1 round-trip instead of 4).
+func (s *PostgresStore) QueryAllRollingSLOReports(ctx context.Context) ([]domain.RollingSLOWindow, error) {
+	now := time.Now().UTC()
+	c1 := now.Add(-1 * time.Hour)
+	c24 := now.Add(-24 * time.Hour)
+	c168 := now.Add(-168 * time.Hour)
+	c720 := now.Add(-720 * time.Hour)
+
+	var (
+		t1, e1, t24, e24, t168, e168, t720, e720         int64
+		f1, l1, f24, l24, f168, l168, f720, l720         *time.Time
+	)
+	err := s.pool.QueryRow(ctx, `
+		SELECT
+			COALESCE(SUM(total_requests) FILTER (WHERE bucket_start >= $1), 0),
+			COALESCE(SUM(status_5xx)     FILTER (WHERE bucket_start >= $1), 0),
+			MIN(bucket_start)            FILTER (WHERE bucket_start >= $1),
+			MAX(bucket_start)            FILTER (WHERE bucket_start >= $1),
+
+			COALESCE(SUM(total_requests) FILTER (WHERE bucket_start >= $2), 0),
+			COALESCE(SUM(status_5xx)     FILTER (WHERE bucket_start >= $2), 0),
+			MIN(bucket_start)            FILTER (WHERE bucket_start >= $2),
+			MAX(bucket_start)            FILTER (WHERE bucket_start >= $2),
+
+			COALESCE(SUM(total_requests) FILTER (WHERE bucket_start >= $3), 0),
+			COALESCE(SUM(status_5xx)     FILTER (WHERE bucket_start >= $3), 0),
+			MIN(bucket_start)            FILTER (WHERE bucket_start >= $3),
+			MAX(bucket_start)            FILTER (WHERE bucket_start >= $3),
+
+			COALESCE(SUM(total_requests), 0),
+			COALESCE(SUM(status_5xx), 0),
+			MIN(bucket_start),
+			MAX(bucket_start)
+		FROM telemetry_route_buckets
+		WHERE bucket_start >= $4`, c1, c24, c168, c720).Scan(
+		&t1, &e1, &f1, &l1,
+		&t24, &e24, &f24, &l24,
+		&t168, &e168, &f168, &l168,
+		&t720, &e720, &f720, &l720,
+	)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	return []domain.RollingSLOWindow{
+		computeRollingSLOWindow(1, t1, e1, f1, l1),
+		computeRollingSLOWindow(24, t24, e24, f24, l24),
+		computeRollingSLOWindow(168, t168, e168, f168, l168),
+		computeRollingSLOWindow(720, t720, e720, f720, l720),
+	}, nil
 }
 
 func (s *PostgresStore) ListPerRouteTelemetry(ctx context.Context, windowHours int, limit int) ([]domain.RouteLatencySummary, error) {

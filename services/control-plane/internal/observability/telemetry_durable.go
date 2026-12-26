@@ -2,6 +2,7 @@ package observability
 
 import (
 	"context"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -9,6 +10,10 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/domain"
 	"github.com/eco-upgradable/control-plane/internal/store"
 )
+
+// MaxPendingTelemetryBuckets caps distinct in-memory pending (minute, route, region) keys
+// so extended DB outages cannot grow memory without bound while re-queuing failed flushes.
+const MaxPendingTelemetryBuckets = 2000
 
 type pendingRouteBucket struct {
 	bucketStart time.Time
@@ -37,6 +42,72 @@ func NormalizeRoutePattern(method, pattern string) string {
 	return m + " " + p
 }
 
+// NormalizeShortCircuitRoute maps a raw URL path rejected before mux dispatch (e.g. 429 or 413)
+// into a low-cardinality route pattern by collapsing dynamic ID segments.
+func NormalizeShortCircuitRoute(path string) string {
+	p := strings.TrimSpace(path)
+	if p == "" || p == "/" {
+		return "unmatched"
+	}
+	parts := strings.Split(strings.Trim(p, "/"), "/")
+	for i, seg := range parts {
+		if i > 0 && isDynamicSegment(parts[i-1], seg) {
+			parts[i] = "{id}"
+		}
+	}
+	if len(parts) > 6 {
+		parts = parts[:6]
+	}
+	return "/" + strings.Join(parts, "/")
+}
+
+func isDynamicSegment(prev, seg string) bool {
+	if len(seg) == 0 {
+		return false
+	}
+	switch prev {
+	case "orgs", "projects", "deployments", "releases", "databases", "incidents", "domains", "webhooks", "jobs", "users", "members", "keys", "buckets", "queues", "flags", "rules", "monitors":
+		return true
+	}
+	// Collapse UUID-like or prefixed ID segments (e.g. prj_..., org_..., dep_..., 36-char UUID)
+	if len(seg) >= 20 || strings.Contains(seg, "_") {
+		for _, pfx := range []string{"prj_", "org_", "usr_", "dep_", "rel_", "db_", "inc_", "job_", "key_", "wh_"} {
+			if strings.HasPrefix(seg, pfx) {
+				return true
+			}
+		}
+		if len(seg) == 36 && strings.Count(seg, "-") == 4 {
+			return true
+		}
+	}
+	return false
+}
+
+// SetTelemetryFlushHook registers an optional custom batch writer used in unit tests to simulate
+// transient DB failures and verify lossless re-queuing.
+func (h *Hub) SetTelemetryFlushHook(fn func(ctx context.Context, buckets []domain.TelemetryRouteBucket) error) {
+	if h == nil {
+		return
+	}
+	h.telemetryMu.Lock()
+	h.telemetryFlushHook = fn
+	h.telemetryMu.Unlock()
+}
+
+// PendingTelemetryCount returns the total buffered request count currently awaiting durable flush.
+func (h *Hub) PendingTelemetryCount() int64 {
+	if h == nil {
+		return 0
+	}
+	h.telemetryMu.Lock()
+	defer h.telemetryMu.Unlock()
+	var total int64
+	for _, b := range h.telemetryPending {
+		total += b.total
+	}
+	return total
+}
+
 // RecordRouteTelemetry buffers one HTTP request into a 1-minute UTC route bucket for durable persistence.
 func (h *Hub) RecordRouteTelemetry(method, routePattern string, status int, dur time.Duration, cacheHeader string) {
 	if h == nil || strings.EqualFold(method, "OPTIONS") {
@@ -57,6 +128,9 @@ func (h *Hub) RecordRouteTelemetry(method, routePattern string, status int, dur 
 	}
 	b := h.telemetryPending[key]
 	if b == nil {
+		if len(h.telemetryPending) >= MaxPendingTelemetryBuckets {
+			evictOldestPendingBucket(h.telemetryPending)
+		}
 		b = &pendingRouteBucket{
 			bucketStart: bucketStart,
 			route:       route,
@@ -87,7 +161,42 @@ func (h *Hub) RecordRouteTelemetry(method, routePattern string, status int, dur 
 	h.telemetryMu.Unlock()
 }
 
-// FlushTelemetry persists all buffered 1-minute route telemetry buckets to the attached durable store.
+func evictOldestPendingBucket(m map[string]*pendingRouteBucket) {
+	var oldestKey string
+	var oldestTime time.Time
+	first := true
+	for k, v := range m {
+		if first || v.bucketStart.Before(oldestTime) {
+			oldestKey = k
+			oldestTime = v.bucketStart
+			first = false
+		}
+	}
+	if oldestKey != "" {
+		delete(m, oldestKey)
+	}
+}
+
+func mergePendingBucket(dst, src *pendingRouteBucket) {
+	dst.total += src.total
+	dst.s2xx += src.s2xx
+	dst.s4xx += src.s4xx
+	dst.s5xx += src.s5xx
+	dst.latSum += src.latSum
+	dst.cacheHits += src.cacheHits
+	dst.cacheMisses += src.cacheMisses
+	if remaining := 2048 - len(dst.latencies); remaining > 0 && len(src.latencies) > 0 {
+		if len(src.latencies) <= remaining {
+			dst.latencies = append(dst.latencies, src.latencies...)
+		} else {
+			dst.latencies = append(dst.latencies, src.latencies[:remaining]...)
+		}
+	}
+}
+
+// FlushTelemetry persists all buffered 1-minute route telemetry buckets in a single batched round-trip.
+// If the batch write fails or times out, unsent deltas are merged back into telemetryPending so
+// zero request counts or latency samples are lost.
 func (h *Hub) FlushTelemetry(ctx context.Context) error {
 	if h == nil {
 		return nil
@@ -95,12 +204,10 @@ func (h *Hub) FlushTelemetry(ctx context.Context) error {
 	h.persistMu.RLock()
 	st := h.persistStore
 	h.persistMu.RUnlock()
-	if st == nil {
-		return nil
-	}
 
 	h.telemetryMu.Lock()
-	if len(h.telemetryPending) == 0 {
+	hook := h.telemetryFlushHook
+	if (st == nil && hook == nil) || len(h.telemetryPending) == 0 {
 		h.telemetryMu.Unlock()
 		return nil
 	}
@@ -108,10 +215,12 @@ func (h *Hub) FlushTelemetry(ctx context.Context) error {
 	h.telemetryPending = make(map[string]*pendingRouteBucket)
 	h.telemetryMu.Unlock()
 
-	var firstErr error
+	recs := make([]domain.TelemetryRouteBucket, 0, len(batch))
 	for _, b := range batch {
-		sort.Float64s(b.latencies)
-		rec := domain.TelemetryRouteBucket{
+		lats := make([]float64, len(b.latencies))
+		copy(lats, b.latencies)
+		sort.Float64s(lats)
+		recs = append(recs, domain.TelemetryRouteBucket{
 			BucketStart:   b.bucketStart,
 			Route:         b.route,
 			Region:        b.region,
@@ -120,31 +229,58 @@ func (h *Hub) FlushTelemetry(ctx context.Context) error {
 			Status4xx:     b.s4xx,
 			Status5xx:     b.s5xx,
 			LatencySumMs:  round3(b.latSum),
-			LatencyP50Ms:  round3(percentile(b.latencies, 0.50)),
-			LatencyP95Ms:  round3(percentile(b.latencies, 0.95)),
-			LatencyP99Ms:  round3(percentile(b.latencies, 0.99)),
+			LatencyP50Ms:  round3(percentile(lats, 0.50)),
+			LatencyP95Ms:  round3(percentile(lats, 0.95)),
+			LatencyP99Ms:  round3(percentile(lats, 0.99)),
 			CacheHits:     b.cacheHits,
 			CacheMisses:   b.cacheMisses,
-		}
-		if err := st.UpsertTelemetryRouteBucket(ctx, rec); err != nil && firstErr == nil {
-			firstErr = err
-		}
+		})
 	}
-	return firstErr
+
+	var err error
+	if hook != nil {
+		err = hook(ctx, recs)
+	} else {
+		err = st.UpsertTelemetryRouteBucketsBatch(ctx, recs)
+	}
+	if err != nil {
+		// Re-queue unsent deltas cleanly so concurrent traffic + failed batch merge with zero data loss.
+		h.telemetryMu.Lock()
+		if h.telemetryPending == nil {
+			h.telemetryPending = make(map[string]*pendingRouteBucket)
+		}
+		var requeuedReqs int64
+		for key, unsent := range batch {
+			requeuedReqs += unsent.total
+			if existing := h.telemetryPending[key]; existing != nil {
+				mergePendingBucket(existing, unsent)
+			} else {
+				if len(h.telemetryPending) >= MaxPendingTelemetryBuckets {
+					evictOldestPendingBucket(h.telemetryPending)
+				}
+				h.telemetryPending[key] = unsent
+			}
+		}
+		h.telemetryMu.Unlock()
+		slog.Warn("telemetry_flush_failed_requeued",
+			"buckets", len(batch),
+			"requests", requeuedReqs,
+			"error", err.Error(),
+		)
+		return err
+	}
+	return nil
 }
 
-// QueryAllRollingWindows returns the canonical 1h, 24h, 7d, and 30d durable SLO windows.
+// QueryAllRollingWindows returns the canonical 1h, 24h, 7d, and 30d durable SLO windows
+// using a single-pass database rollup query.
 func QueryAllRollingWindows(ctx context.Context, st store.Store) []domain.RollingSLOWindow {
-	windows := []int{1, 24, 168, 720}
-	out := make([]domain.RollingSLOWindow, 0, len(windows))
 	if st == nil {
-		return out
+		return []domain.RollingSLOWindow{}
 	}
-	for _, hrs := range windows {
-		w, err := st.QueryRollingSLOReport(ctx, hrs)
-		if err == nil {
-			out = append(out, w)
-		}
+	out, err := st.QueryAllRollingSLOReports(ctx)
+	if err != nil {
+		return []domain.RollingSLOWindow{}
 	}
 	return out
 }

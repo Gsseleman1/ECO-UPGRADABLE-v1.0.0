@@ -5,7 +5,9 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -25,8 +27,11 @@ func (h *Handler) probeRegion() string {
 
 // GetPlatformProbes serves public GET /api/v1/platform/probes with recent synthetic journey probes
 // and per-journey pass-rate summaries separated by control_plane vs data_plane.
+// Backed by a single-flight 15s TTL cache invalidated immediately after any probe sweep.
 func (h *Handler) GetPlatformProbes(w http.ResponseWriter, r *http.Request) {
 	setPublicCORS(w)
+	h.ensureCaches()
+
 	plane := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("plane")))
 	limit := 50
 	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
@@ -34,35 +39,52 @@ func (h *Handler) GetPlatformProbes(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	probes, err := h.Store.ListSyntheticJourneyProbes(r.Context(), plane, limit)
+	cacheKey := fmt.Sprintf("probes:%s:%d", plane, limit)
+	cached, hit, err := h.probesCache.GetOrLoad(r.Context(), cacheKey, func(ctx context.Context) (cachedJSONPayload, error) {
+		probes, err := h.Store.ListSyntheticJourneyProbes(ctx, plane, limit)
+		if err != nil {
+			return cachedJSONPayload{}, err
+		}
+		summary := observability.SummarizeJourneyProbes(probes)
+		cpCount := 0
+		dpCount := 0
+		for _, p := range probes {
+			if p.Plane == "control_plane" {
+				cpCount++
+			} else {
+				dpCount++
+			}
+		}
+		payload, err := json.Marshal(map[string]any{
+			"probes":              probes,
+			"summary":             summary,
+			"control_plane_count": cpCount,
+			"data_plane_count":    dpCount,
+			"checked_at":          time.Now().UTC().Format(time.RFC3339),
+		})
+		if err != nil {
+			return cachedJSONPayload{}, err
+		}
+		return cachedJSONPayload{payload: payload}, nil
+	})
 	if err != nil {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
 		return
 	}
-	summary := observability.SummarizeJourneyProbes(probes)
-	cpCount := 0
-	dpCount := 0
-	for _, p := range probes {
-		if p.Plane == "control_plane" {
-			cpCount++
-		} else {
-			dpCount++
-		}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=5, stale-while-revalidate=10")
+	if hit {
+		w.Header().Set("X-Cache", "HIT")
+	} else {
+		w.Header().Set("X-Cache", "MISS")
 	}
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"probes":              probes,
-		"summary":             summary,
-		"control_plane_count": cpCount,
-		"data_plane_count":    dpCount,
-		"checked_at":          time.Now().UTC().Format(time.RFC3339),
-	})
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(cached.payload)
 }
 
-// RunPlatformProbes handles authenticated POST /api/v1/platform/probes/run.
-// It executes a 5-journey synthetic sweep across control_plane and data_plane,
-// persists all 5 records to synthetic_journey_probes, and returns the sweep results.
-func (h *Handler) RunPlatformProbes(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+// ExecuteProbeSweep runs the 5-journey synthetic sweep across control_plane and data_plane,
+// persists all 5 records to synthetic_journey_probes, and invalidates probes & status caches.
+func (h *Handler) ExecuteProbeSweep(ctx context.Context) ([]domain.SyntheticJourneyProbe, int, error) {
 	region := h.probeRegion()
 	now := time.Now().UTC()
 
@@ -142,15 +164,26 @@ func (h *Handler) RunPlatformProbes(w http.ResponseWriter, r *http.Request) {
 	for _, p := range results {
 		saved, err := h.Store.RecordSyntheticJourneyProbe(ctx, p)
 		if err != nil {
-			httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
-			return
+			return persisted, passed, err
 		}
 		if saved.Status == "pass" {
 			passed++
 		}
 		persisted = append(persisted, saved)
 	}
+	h.InvalidateProbesCache()
+	h.InvalidateStatusCache()
+	return persisted, passed, nil
+}
 
+// RunPlatformProbes handles authenticated POST /api/v1/platform/probes/run.
+func (h *Handler) RunPlatformProbes(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	persisted, passed, err := h.ExecuteProbeSweep(ctx)
+	if err != nil {
+		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", err.Error(), nil)
+		return
+	}
 	recent, _ := h.Store.ListSyntheticJourneyProbes(ctx, "", 50)
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"probes":  persisted,
@@ -159,6 +192,59 @@ func (h *Handler) RunPlatformProbes(w http.ResponseWriter, r *http.Request) {
 		"total":   len(persisted),
 		"ran_at":  time.Now().UTC().Format(time.RFC3339),
 	})
+}
+
+// StartBackgroundProbes launches a non-blocking background goroutine that executes an initial
+// synthetic journey probe sweep shortly after startup (so /probes never stays unprobed after a deploy)
+// and repeats on the configured interval until ctx is cancelled.
+func (h *Handler) StartBackgroundProbes(ctx context.Context, initialDelay, interval time.Duration, logger *slog.Logger) {
+	if h == nil || h.Store == nil {
+		return
+	}
+	if initialDelay < 0 {
+		initialDelay = 12 * time.Second
+	}
+	if interval <= 0 {
+		interval = 15 * time.Minute
+	}
+	runSweep := func(trigger string) {
+		sweepCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		persisted, passed, err := h.ExecuteProbeSweep(sweepCtx)
+		if logger != nil {
+			if err != nil {
+				logger.Warn("background_probe_sweep_failed", "trigger", trigger, "error", err.Error())
+			} else {
+				logger.Info("background_probe_sweep_complete", "trigger", trigger, "passed", passed, "total", len(persisted))
+			}
+		}
+	}
+	go func() {
+		if initialDelay > 0 {
+			timer := time.NewTimer(initialDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		runSweep("startup")
+
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				runSweep("interval")
+			}
+		}
+	}()
 }
 
 func (h *Handler) runOneProbe(

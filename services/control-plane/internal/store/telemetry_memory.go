@@ -150,6 +150,28 @@ func (s *MemoryStore) QueryRollingSLOReport(_ context.Context, windowHours int) 
 	return computeRollingSLOWindow(windowHours, total, err5xx, firstAt, lastAt), nil
 }
 
+func (s *MemoryStore) UpsertTelemetryRouteBucketsBatch(ctx context.Context, buckets []domain.TelemetryRouteBucket) error {
+	for _, b := range buckets {
+		if err := s.UpsertTelemetryRouteBucket(ctx, b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *MemoryStore) QueryAllRollingSLOReports(ctx context.Context) ([]domain.RollingSLOWindow, error) {
+	hours := []int{1, 24, 168, 720}
+	out := make([]domain.RollingSLOWindow, 0, len(hours))
+	for _, hrs := range hours {
+		w, err := s.QueryRollingSLOReport(ctx, hrs)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, nil
+}
+
 func (s *MemoryStore) ListPerRouteTelemetry(_ context.Context, windowHours int, limit int) ([]domain.RouteLatencySummary, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

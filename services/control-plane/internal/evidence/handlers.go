@@ -1,27 +1,45 @@
 package evidence
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"sync"
+	"time"
 
 	"github.com/eco-upgradable/control-plane/internal/httputil"
 	"github.com/eco-upgradable/control-plane/internal/identity"
+	"github.com/eco-upgradable/control-plane/internal/observability"
 	"github.com/eco-upgradable/control-plane/internal/store"
 )
+
+type cachedEvidencePayload struct {
+	payload []byte
+	etag    string
+}
 
 type Handler struct {
 	Store   store.Store
 	Service *Service
+
+	cacheOnce sync.Once
+	cache     *observability.TTLCache[cachedEvidencePayload]
+}
+
+func (h *Handler) ensureCache() {
+	h.cacheOnce.Do(func() {
+		h.cache = observability.NewTTLCache[cachedEvidencePayload](15 * time.Second)
+	})
 }
 
 func (h *Handler) svc() *Service {
-	if h.Service == nil {
-		h.Service = &Service{Store: h.Store}
+	if h.Service != nil {
+		return h.Service
 	}
-	return h.Service
+	return &Service{Store: h.Store}
 }
 
 func setPublicCORS(w http.ResponseWriter) {
@@ -37,27 +55,39 @@ func (h *Handler) PublicPreflight(w http.ResponseWriter, _ *http.Request) {
 
 func (h *Handler) GetPlatformEvidence(w http.ResponseWriter, r *http.Request) {
 	setPublicCORS(w)
-	res, err := h.svc().PlatformEvidence(r.Context())
+	h.ensureCache()
+
+	cached, hit, err := h.cache.GetOrLoad(r.Context(), "platform_evidence", func(ctx context.Context) (cachedEvidencePayload, error) {
+		res, err := h.svc().PlatformEvidence(ctx)
+		if err != nil {
+			return cachedEvidencePayload{}, err
+		}
+		payload, err := json.Marshal(res)
+		if err != nil {
+			return cachedEvidencePayload{}, err
+		}
+		sum := sha256.Sum256(payload)
+		etag := `"` + hex.EncodeToString(sum[:16]) + `"`
+		return cachedEvidencePayload{payload: payload, etag: etag}, nil
+	})
 	if err != nil {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "evidence_fetch_failed", err.Error(), nil)
 		return
 	}
-	payload, err := json.Marshal(res)
-	if err != nil {
-		httputil.WriteError(w, r, http.StatusInternalServerError, "evidence_encode_failed", err.Error(), nil)
-		return
-	}
-	sum := sha256.Sum256(payload)
-	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=30")
-	w.Header().Set("ETag", etag)
-	if r.Header.Get("If-None-Match") == etag {
+	w.Header().Set("Cache-Control", "public, max-age=5, stale-while-revalidate=10")
+	if hit {
+		w.Header().Set("X-Cache", "HIT")
+	} else {
+		w.Header().Set("X-Cache", "MISS")
+	}
+	w.Header().Set("ETag", cached.etag)
+	if r.Header.Get("If-None-Match") == cached.etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(payload)
+	_, _ = w.Write(cached.payload)
 }
 
 func (h *Handler) ListProjectEvidence(w http.ResponseWriter, r *http.Request) {
@@ -91,5 +121,7 @@ func (h *Handler) RunProjectPilot(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "pilot_run_failed", err.Error(), nil)
 		return
 	}
+	h.ensureCache()
+	h.cache.InvalidateAll()
 	httputil.WriteJSON(w, http.StatusCreated, run)
 }
