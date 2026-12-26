@@ -37,6 +37,8 @@ interface ConsoleContextValue {
   activeProject: Project | null;
   setActiveOrgId: (id: string) => void;
   setActiveProjectId: (id: string) => void;
+  /** Upgrade 41: optimistically insert a newly created project and select it immediately. */
+  addProject: (project: Project) => void;
   switchRole: (role: OrgRole) => Promise<void>;
   refreshWorkspace: () => Promise<void>;
   notify: (title: string, variant?: ToastItem["variant"], description?: string) => void;
@@ -455,6 +457,11 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     setActiveProjectIdState(projList[0]?.id || "");
   }, []);
 
+  const addProject = useCallback((project: Project) => {
+    setProjects((prev) => (prev.some((p) => p.id === project.id) ? prev : [...prev, project]));
+    setActiveProjectIdState(project.id);
+  }, []);
+
   const refreshWorkspace = useCallback(async () => {
     if (signedInRef.current) {
       const token = apiClient.getToken();
@@ -484,6 +491,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
         activeProject,
         setActiveOrgId,
         setActiveProjectId: setActiveProjectIdState,
+        addProject,
         switchRole,
         refreshWorkspace,
         notify,

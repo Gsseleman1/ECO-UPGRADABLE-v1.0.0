@@ -15,7 +15,7 @@ function slugify(value: string): string {
 }
 
 export function NewProjectButton({ compact = false }: { compact?: boolean }) {
-  const { activeOrg, refreshWorkspace, setActiveProjectId, notify, handleError, activeRole } = useConsole();
+  const { activeOrg, refreshWorkspace, addProject, notify, handleError, activeRole } = useConsole();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -42,13 +42,13 @@ export function NewProjectButton({ compact = false }: { compact?: boolean }) {
     setError("");
     try {
       const created = await apiClient.createProject(activeOrg.id, { name: trimmed, slug: nextSlug, region: "auto" });
-      await refreshWorkspace();
-      setActiveProjectId(created.id);
-      notify("Project created", "success", created.name);
+      addProject(created);
       setOpen(false);
       setName("");
       setSlug("");
       setSlugTouched(false);
+      notify("Project created", "success", created.name);
+      void refreshWorkspace().catch(() => {});
     } catch (err) {
       setError(handleError(err, "Failed to create project"));
     } finally {

@@ -80,15 +80,17 @@ type SQLQueryRequest struct {
 }
 
 type SQLQueryResponse struct {
-	DatabaseID string           `json:"database_id"`
-	Mode       string           `json:"mode"`
-	ReadOnly   bool             `json:"read_only"`
-	Columns    []string         `json:"columns"`
-	Rows       []map[string]any `json:"rows"`
-	RowCount   int              `json:"row_count"`
-	Truncated  bool             `json:"truncated"`
-	CommandTag string           `json:"command_tag"`
-	DurationMs int              `json:"duration_ms"`
+	DatabaseID         string           `json:"database_id"`
+	Mode               string           `json:"mode"`
+	ReadOnly           bool             `json:"read_only"`
+	Columns            []string         `json:"columns"`
+	Rows               []map[string]any `json:"rows"`
+	RowCount           int              `json:"row_count"`
+	RowsAffected       int64            `json:"rows_affected,omitempty"`
+	StatementsExecuted int              `json:"statements_executed,omitempty"`
+	Truncated          bool             `json:"truncated"`
+	CommandTag         string           `json:"command_tag"`
+	DurationMs         int              `json:"duration_ms"`
 }
 
 // ---------- Connection Resolution & Value Formatting ----------
@@ -699,6 +701,19 @@ func (h *Handler) SQLQuery(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	stmts := SplitSQLStatements(sqlText)
+	if len(stmts) == 0 {
+		httputil.WriteError(w, r, http.StatusBadRequest, "empty_sql", "sql query contains no executable statements", nil)
+		return
+	}
+	if readOnly {
+		if err := ValidateReadOnlyStatements(stmts); err != nil {
+			recordHistory("error", 0, 0, err.Error())
+			writeSQLExecError(w, http.StatusUnprocessableEntity, "sql_execution_error", err.Error(), "25006", 0)
+			return
+		}
+	}
+
 	uri, isLive, err := h.resolveLivePostgresURI(db)
 	if err != nil {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "cipher_error", "failed to load database credentials", nil)
@@ -759,7 +774,7 @@ func (h *Handler) SQLQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows, err := tx.Query(ctx, sqlText)
+	execRes, err := runMultiStatementSQL(ctx, tx, stmts, maxRows)
 	if err != nil {
 		dur := int(time.Since(start).Milliseconds())
 		msg, code := extractSQLError(err)
@@ -768,60 +783,6 @@ func (h *Handler) SQLQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fields := rows.FieldDescriptions()
-	columns := make([]string, len(fields))
-	seenCols := make(map[string]int, len(fields))
-	for i, f := range fields {
-		name := string(f.Name)
-		if name == "" {
-			name = fmt.Sprintf("col_%d", i+1)
-		}
-		if count, exists := seenCols[name]; exists {
-			seenCols[name] = count + 1
-			name = fmt.Sprintf("%s_%d", name, count+1)
-		} else {
-			seenCols[name] = 1
-		}
-		columns[i] = name
-	}
-
-	resultRows := make([]map[string]any, 0)
-	truncated := false
-	for rows.Next() {
-		if len(resultRows) >= maxRows {
-			truncated = true
-			break
-		}
-		vals, err := rows.Values()
-		if err != nil {
-			rows.Close()
-			dur := int(time.Since(start).Milliseconds())
-			msg, code := extractSQLError(err)
-			recordHistory("error", 0, dur, msg)
-			writeSQLExecError(w, http.StatusUnprocessableEntity, "sql_execution_error", msg, code, dur)
-			return
-		}
-		rowObj := make(map[string]any, len(columns))
-		for i, col := range columns {
-			if i < len(vals) {
-				rowObj[col] = formatPGValue(vals[i])
-			} else {
-				rowObj[col] = nil
-			}
-		}
-		resultRows = append(resultRows, rowObj)
-	}
-	rowsErr := rows.Err()
-	rows.Close()
-	if rowsErr != nil {
-		dur := int(time.Since(start).Milliseconds())
-		msg, code := extractSQLError(rowsErr)
-		recordHistory("error", 0, dur, msg)
-		writeSQLExecError(w, http.StatusUnprocessableEntity, "sql_execution_error", msg, code, dur)
-		return
-	}
-
-	commandTag := rows.CommandTag().String()
 	if err := tx.Commit(ctx); err != nil {
 		dur := int(time.Since(start).Milliseconds())
 		msg, code := extractSQLError(err)
@@ -831,18 +792,20 @@ func (h *Handler) SQLQuery(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dur := int(time.Since(start).Milliseconds())
-	recordHistory("ok", len(resultRows), dur, "")
+	recordHistory("ok", len(execRes.Rows), dur, "")
 
 	httputil.WriteJSON(w, http.StatusOK, SQLQueryResponse{
-		DatabaseID: db.ID,
-		Mode:       "live",
-		ReadOnly:   readOnly,
-		Columns:    columns,
-		Rows:       resultRows,
-		RowCount:   len(resultRows),
-		Truncated:  truncated,
-		CommandTag: commandTag,
-		DurationMs: dur,
+		DatabaseID:         db.ID,
+		Mode:               "live",
+		ReadOnly:           readOnly,
+		Columns:            execRes.Columns,
+		Rows:               execRes.Rows,
+		RowCount:           len(execRes.Rows),
+		RowsAffected:       execRes.RowsAffected,
+		StatementsExecuted: execRes.StatementsExecuted,
+		Truncated:          execRes.Truncated,
+		CommandTag:         execRes.CommandTag,
+		DurationMs:         dur,
 	})
 }
 
@@ -1089,6 +1052,28 @@ func demoSQLTableRows(dbID, schema, table string, limit, offset int, orderBy, or
 }
 
 func runDemoSQLQuery(dbID, sqlText string, readOnly bool, maxRows int) (SQLQueryResponse, string, string) {
+	stmts := SplitSQLStatements(sqlText)
+	if len(stmts) == 0 {
+		return SQLQueryResponse{DatabaseID: dbID, Mode: "demo", ReadOnly: readOnly, DurationMs: 1}, "sql query contains no executable statements", "42601"
+	}
+	if readOnly {
+		if err := ValidateReadOnlyStatements(stmts); err != nil {
+			return SQLQueryResponse{DatabaseID: dbID, Mode: "demo", ReadOnly: true, DurationMs: 2}, err.Error(), "25006"
+		}
+	}
+	var last SQLQueryResponse
+	for _, stmt := range stmts {
+		resp, errMsg, code := runSingleDemoSQLQuery(dbID, stmt, readOnly, maxRows)
+		if errMsg != "" {
+			return resp, errMsg, code
+		}
+		last = resp
+	}
+	last.StatementsExecuted = len(stmts)
+	return last, "", ""
+}
+
+func runSingleDemoSQLQuery(dbID, sqlText string, readOnly bool, maxRows int) (SQLQueryResponse, string, string) {
 	upper := strings.ToUpper(strings.TrimSpace(sqlText))
 	// Strip leading SQL comments
 	for strings.HasPrefix(upper, "--") {

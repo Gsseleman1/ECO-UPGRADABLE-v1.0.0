@@ -18,8 +18,8 @@ import (
 
 const (
 	redisPoolMaxIdle   = 16
-	redisOpTimeout     = 250 * time.Millisecond
-	redisDialTimeout   = 300 * time.Millisecond
+	redisOpTimeout     = 500 * time.Millisecond
+	redisDialTimeout   = 1500 * time.Millisecond
 	redisBreakerWindow = 2 * time.Second
 )
 

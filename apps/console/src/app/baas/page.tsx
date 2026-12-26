@@ -17,6 +17,30 @@ import { BaaSRealtimeTab } from "@/components/baas/BaaSRealtimeTab";
 
 type TabId = "keys" | "users" | "rls" | "realtime";
 
+const RAW_KEY_STORAGE_PREFIX = "popdeploy_baas_raw_key_";
+
+function readCachedRawKey(projectId: string): string {
+  if (!projectId || typeof window === "undefined") return "";
+  try {
+    return window.sessionStorage.getItem(RAW_KEY_STORAGE_PREFIX + projectId) || "";
+  } catch {
+    return "";
+  }
+}
+
+function writeCachedRawKey(projectId: string, key: string): void {
+  if (!projectId || typeof window === "undefined") return;
+  try {
+    if (key) {
+      window.sessionStorage.setItem(RAW_KEY_STORAGE_PREFIX + projectId, key);
+    } else {
+      window.sessionStorage.removeItem(RAW_KEY_STORAGE_PREFIX + projectId);
+    }
+  } catch {
+    // ignore storage quota / private-mode errors
+  }
+}
+
 export default function BaaSPage() {
   const { activeOrg, activeProject } = useConsole();
   const [tab, setTab] = useState<TabId>("keys");
@@ -24,12 +48,33 @@ export default function BaaSPage() {
   const [users, setUsers] = useState<ProjectEndUser[]>([]);
   const [policies, setPolicies] = useState<ProjectRLSPolicy[]>([]);
   const [events, setEvents] = useState<ProjectRealtimeEvent[]>([]);
-  const [activeRawKey, setActiveRawKey] = useState("");
+  const [rawKeysByProject, setRawKeysByProject] = useState<Record<string, string>>({});
   const [endUserToken, setEndUserToken] = useState("");
   const [loading, setLoading] = useState(true);
 
   const orgId = activeOrg?.id || "";
   const projectId = activeProject?.id || "";
+
+  // Upgrade 41: scope cached raw API key per projectId and clear end-user token on project switch.
+  useEffect(() => {
+    setEndUserToken("");
+    if (!projectId) return;
+    const stored = readCachedRawKey(projectId);
+    setRawKeysByProject((prev) =>
+      prev[projectId] !== undefined ? prev : { ...prev, [projectId]: stored }
+    );
+  }, [projectId]);
+
+  const activeRawKey = projectId ? rawKeysByProject[projectId] ?? "" : "";
+
+  const handleRawKeyChange = useCallback(
+    (nextKey: string) => {
+      if (!projectId) return;
+      setRawKeysByProject((prev) => ({ ...prev, [projectId]: nextKey }));
+      writeCachedRawKey(projectId, nextKey);
+    },
+    [projectId]
+  );
 
   const refreshAll = useCallback(async () => {
     if (!orgId || !projectId) return;
@@ -142,7 +187,7 @@ export default function BaaSPage() {
               projectId={projectId}
               keys={keys}
               activeRawKey={activeRawKey}
-              onRawKeyCreated={setActiveRawKey}
+              onRawKeyCreated={handleRawKeyChange}
               onRefresh={refreshAll}
             />
           )}
@@ -169,6 +214,8 @@ export default function BaaSPage() {
               orgId={orgId}
               projectId={projectId}
               activeRawKey={activeRawKey}
+              onRawKeyChange={handleRawKeyChange}
+              onRefreshKeys={refreshAll}
               endUserToken={endUserToken}
               events={events}
               onRefreshEvents={refreshEvents}

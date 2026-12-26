@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   FolderOpen,
   Globe,
@@ -34,9 +34,12 @@ export default function StoragePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [buckets, setBuckets] = useState<R2Bucket[]>([]);
+  const [loadedProjectId, setLoadedProjectId] = useState<string | null>(null);
   const [selectedBucketId, setSelectedBucketId] = useState<string | null>(null);
   const [objects, setObjects] = useState<R2Object[]>([]);
   const [loadingObjects, setLoadingObjects] = useState(false);
+  const activeProjectIdRef = useRef<string | null>(activeProject?.id || null);
+  activeProjectIdRef.current = activeProject?.id || null;
 
   const [createOpen, setCreateOpen] = useState(false);
   const [bucketName, setBucketName] = useState("");
@@ -52,46 +55,75 @@ export default function StoragePage() {
   const [presigning, setPresigning] = useState(false);
   const [lastPresign, setLastPresign] = useState<PresignResponse | null>(null);
 
+  const activeProjectId = activeProject?.id || null;
+
+  // Upgrade 41: reset bucket/object/presign state immediately whenever active project switches
+  // so stale bucket IDs from the previous project never fire 404s under the new project.
+  useEffect(() => {
+    setBuckets([]);
+    setSelectedBucketId(null);
+    setObjects([]);
+    setLastPresign(null);
+    setLastUploaded(null);
+    setLoadedProjectId(null);
+  }, [activeProjectId]);
+
   const loadBuckets = useCallback(async () => {
-    if (!activeProject) return;
+    if (!activeProjectId) return;
+    const targetProjectId = activeProjectId;
     setLoading(true);
     setError(null);
     try {
-      const list = await apiClient.listBuckets(activeProject.id);
+      const list = await apiClient.listBuckets(targetProjectId);
+      if (activeProjectIdRef.current !== targetProjectId) return;
       setBuckets(list);
+      setLoadedProjectId(targetProjectId);
       setSelectedBucketId((prev) => (list.some((b) => b.id === prev) ? prev : list[0]?.id || null));
     } catch (err) {
+      if (activeProjectIdRef.current !== targetProjectId) return;
       setError(err instanceof Error ? err.message : "Failed to load R2 buckets");
     } finally {
-      setLoading(false);
+      if (activeProjectIdRef.current === targetProjectId) {
+        setLoading(false);
+      }
     }
-  }, [activeProject]);
+  }, [activeProjectId]);
 
   useEffect(() => {
-    loadBuckets();
+    void loadBuckets();
   }, [loadBuckets]);
 
+  const selectedBucket =
+    activeProjectId && loadedProjectId === activeProjectId
+      ? buckets.find((b) => b.id === selectedBucketId && (!b.project_id || b.project_id === activeProjectId)) || null
+      : null;
+
   const loadObjects = useCallback(async (bucketId: string) => {
-    if (!activeProject) return;
+    if (!activeProjectId) return;
+    const targetProjectId = activeProjectId;
     setLoadingObjects(true);
     try {
-      const res = await apiClient.listObjects(activeProject.id, bucketId);
+      const res = await apiClient.listObjects(targetProjectId, bucketId);
+      if (activeProjectIdRef.current !== targetProjectId) return;
       setObjects(res.objects);
       setBuckets((prev) => prev.map((b) => (b.id === res.bucket.id ? res.bucket : b)));
     } catch (err) {
+      if (activeProjectIdRef.current !== targetProjectId) return;
       handleError(err, "Failed to load bucket objects");
     } finally {
-      setLoadingObjects(false);
+      if (activeProjectIdRef.current === targetProjectId) {
+        setLoadingObjects(false);
+      }
     }
-  }, [activeProject, handleError]);
+  }, [activeProjectId, handleError]);
 
   useEffect(() => {
-    if (selectedBucketId) {
-      loadObjects(selectedBucketId);
+    if (selectedBucket && activeProjectId && loadedProjectId === activeProjectId) {
+      void loadObjects(selectedBucket.id);
     } else {
       setObjects([]);
     }
-  }, [selectedBucketId, loadObjects]);
+  }, [selectedBucket?.id, activeProjectId, loadedProjectId, loadObjects]);
 
   const handleCreateBucket = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,6 +137,7 @@ export default function StoragePage() {
         custom_domain: customDomain.trim(),
       });
       setBuckets((prev) => [...prev, created]);
+      setLoadedProjectId(activeProject.id);
       setSelectedBucketId(created.id);
       setCreateOpen(false);
       setBucketName("");
@@ -178,7 +211,6 @@ export default function StoragePage() {
     }
   };
 
-  const selectedBucket = buckets.find((b) => b.id === selectedBucketId) || null;
 
   return (
     <div className="space-y-6">
@@ -327,7 +359,7 @@ export default function StoragePage() {
           </div>
 
           {selectedBucket && activeProject && (
-            <BucketInsights projectId={activeProject.id} bucket={selectedBucket} objects={objects} />
+            <BucketInsights key={`${activeProject.id}:${selectedBucket.id}`} projectId={activeProject.id} bucket={selectedBucket} objects={objects} />
           )}
 
           {selectedBucket && (

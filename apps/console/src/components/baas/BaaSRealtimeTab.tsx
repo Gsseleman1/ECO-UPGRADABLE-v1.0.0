@@ -3,15 +3,17 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Play, Radio, RefreshCw } from "lucide-react";
 import type { ProjectRealtimeEvent } from "@eco/shared-types";
-import { apiClient } from "@/lib/api";
+import { apiClient, getApiBaseUrl } from "@/lib/api";
 import { baasApi } from "@/lib/baas-api";
-import { getApiBaseUrl } from "@/lib/api";
 import { AutoRestTablePicker } from "@/components/baas/AutoRestTablePicker";
+import { AutoRestKeyBar } from "@/components/baas/AutoRestKeyBar";
 
 interface Props {
   orgId: string;
   projectId: string;
   activeRawKey: string;
+  onRawKeyChange: (key: string) => void;
+  onRefreshKeys: () => Promise<void>;
   endUserToken: string;
   events: ProjectRealtimeEvent[];
   onRefreshEvents: () => Promise<void>;
@@ -21,6 +23,8 @@ export function BaaSRealtimeTab({
   orgId,
   projectId,
   activeRawKey,
+  onRawKeyChange,
+  onRefreshKeys,
   endUserToken,
   events,
   onRefreshEvents,
@@ -29,13 +33,30 @@ export function BaaSRealtimeTab({
   const [table, setTable] = useState("orders");
   const onTableChange = React.useCallback((next: string) => setTable(next), []);
   const [query, setQuery] = useState("limit=20");
-  const [bodyText, setBodyText] = useState(JSON.stringify({ item: "Edge Pro Pack", total: 45000, status: "paid" }, null, 2));
+  const [bodyText, setBodyText] = useState(
+    JSON.stringify({ item: "Edge Pro Pack", total: 45000, status: "paid" }, null, 2)
+  );
   const [result, setResult] = useState("");
   const [error, setError] = useState("");
+  const [needsKeyPrompt, setNeedsKeyPrompt] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [generatingKey, setGeneratingKey] = useState(false);
   const [liveEvents, setLiveEvents] = useState<ProjectRealtimeEvent[]>([]);
   const [streaming, setStreaming] = useState(false);
   const esRef = useRef<EventSource | null>(null);
+
+  // Reset playground state and close SSE stream cleanly when active project changes.
+  useEffect(() => {
+    if (esRef.current) {
+      esRef.current.close();
+      esRef.current = null;
+    }
+    setStreaming(false);
+    setLiveEvents([]);
+    setResult("");
+    setError("");
+    setNeedsKeyPrompt(false);
+  }, [projectId]);
 
   useEffect(() => {
     return () => {
@@ -45,6 +66,24 @@ export function BaaSRealtimeTab({
       }
     };
   }, []);
+
+  const generateAnonKey = async (): Promise<string | null> => {
+    if (!orgId || !projectId) return null;
+    setGeneratingKey(true);
+    setError("");
+    setNeedsKeyPrompt(false);
+    try {
+      const created = await baasApi.createKey(orgId, projectId, "Auto-REST Explorer (anon)", "anon");
+      onRawKeyChange(created.raw_key);
+      void onRefreshKeys();
+      return created.raw_key;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to generate anon API key");
+      return null;
+    } finally {
+      setGeneratingKey(false);
+    }
+  };
 
   const toggleStream = () => {
     if (streaming) {
@@ -57,9 +96,10 @@ export function BaaSRealtimeTab({
       setStreaming(true);
       return;
     }
-    const key = activeRawKey;
+    const key = activeRawKey.trim();
     if (!key) {
-      setError("Generate or paste an API key in the API Keys tab first to open a live SSE stream.");
+      setNeedsKeyPrompt(true);
+      setError("Paste an API key or click Generate Anon Key first to open a live SSE stream.");
       return;
     }
     const url = `${getApiBaseUrl()}/api/v1/baas/${projectId}/realtime/stream?table=${encodeURIComponent(table)}&apikey=${encodeURIComponent(key)}`;
@@ -75,20 +115,32 @@ export function BaaSRealtimeTab({
     esRef.current = es;
     setStreaming(true);
     setError("");
+    setNeedsKeyPrompt(false);
   };
 
-  const runRequest = async () => {
-    setBusy(true);
+  const runRequestWithKey = async (explicitKey?: string) => {
     setError("");
+    setNeedsKeyPrompt(false);
+
+    const trimmedKey = (explicitKey ?? activeRawKey).trim();
+    const isDemo = apiClient.isDemoMode();
+    const effectiveKey = trimmedKey || (isDemo ? baasApi.getDemoRawKey(projectId) : "");
+
+    if (!effectiveKey) {
+      setNeedsKeyPrompt(true);
+      setError("Paste an API key or click Generate Anon Key first.");
+      return;
+    }
+
+    setBusy(true);
     try {
-      const key = activeRawKey || baasApi.getDemoRawKey(projectId);
       let parsedBody: Record<string, unknown> | undefined;
       if (method === "POST") {
         parsedBody = JSON.parse(bodyText || "{}") as Record<string, unknown>;
       }
       const res = await baasApi.runRestPlayground(
         projectId,
-        key,
+        effectiveKey,
         method,
         table.trim() || "orders",
         query,
@@ -101,6 +153,13 @@ export function BaaSRealtimeTab({
       setError(err instanceof Error ? err.message : "Auto-REST request failed");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleGenerateAndRun = async () => {
+    const newKey = await generateAnonKey();
+    if (newKey) {
+      await runRequestWithKey(newKey);
     }
   };
 
@@ -118,9 +177,34 @@ export function BaaSRealtimeTab({
           </p>
         </div>
 
+        <AutoRestKeyBar
+          value={activeRawKey}
+          generating={generatingKey}
+          disabled={!orgId || !projectId}
+          onChange={(next) => {
+            onRawKeyChange(next);
+            if (next.trim()) {
+              setNeedsKeyPrompt(false);
+              setError("");
+            }
+          }}
+          onGenerateAnonKey={() => void generateAnonKey()}
+        />
+
         {error && (
-          <div className="rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-2 text-xs text-red-200">
-            {error}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-2 text-xs text-red-200">
+            <span>{error}</span>
+            {needsKeyPrompt && (
+              <button
+                type="button"
+                data-testid="autorest-generate-and-run"
+                disabled={generatingKey || busy}
+                onClick={() => void handleGenerateAndRun()}
+                className="rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-red-500 disabled:opacity-50"
+              >
+                Generate Anon Key &amp; Run
+              </button>
+            )}
           </div>
         )}
 
@@ -154,8 +238,8 @@ export function BaaSRealtimeTab({
 
         <button
           type="button"
-          disabled={busy || !table.trim()}
-          onClick={runRequest}
+          disabled={busy || generatingKey || !table.trim()}
+          onClick={() => void runRequestWithKey()}
           className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50"
         >
           <Play className="h-4 w-4" />

@@ -23,6 +23,9 @@ export function BucketInsights({ projectId, bucket, objects }: { projectId: stri
   const [signing, setSigning] = useState(false);
 
   const load = useCallback(async () => {
+    if (!projectId || !bucket.id || (bucket.project_id && bucket.project_id !== projectId)) {
+      return;
+    }
     try {
       const [u, c] = await Promise.all([apiClient.getBucketUsage(projectId, bucket.id), apiClient.getBucketCORS(projectId, bucket.id)]);
       setUsage(u);
@@ -30,11 +33,16 @@ export function BucketInsights({ projectId, bucket, objects }: { projectId: stri
     } catch (err) {
       handleError(err, "Failed to load bucket usage / CORS");
     }
-  }, [projectId, bucket.id, handleError]);
+  }, [projectId, bucket.id, bucket.project_id, handleError]);
 
   useEffect(() => {
+    setUsage(null);
+    setRules([]);
     setEditing(false);
     setPresigned(null);
+  }, [projectId, bucket.id]);
+
+  useEffect(() => {
     void load();
   }, [load, objects.length]);
 

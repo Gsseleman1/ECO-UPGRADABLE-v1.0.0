@@ -1,10 +1,35 @@
 # PopDeploy — Platform Status
 
 **Current Release:** `v1.0.0` — **Production-Ready Foundation Complete**
-**Last Updated:** December 26, 2026
+**Last Updated:** December 27, 2026
 **Architecture:** Go Modular Monolith Control Plane + Cloudflare-First Data Plane + Next.js 15 Console + `popdeploy v1.0.0`
 
 ---
+
+## Upgrade 41 — Live E2E Polish & Redis Resilience (December 27, 2026)
+
+- **Multi-statement SQL Studio execution (`internal/databases/upgrade41_multistmt.go`, `sql_studio.go`, `upgrade41_multistmt_test.go`):**
+  - Added a PostgreSQL-aware SQL statement splitter (`SplitSQLStatements`) that respects single-quoted strings (`'...' `, `''`, `E'...'`), double-quoted identifiers (`"..."`, `""`), dollar-quoted blocks (`$...$`, `$tag$...$tag# PopDeploy — Platform Status
+
+**Current Release:** `v1.0.0` — **Production-Ready Foundation Complete**
+**Last Updated:** December 27, 2026
+**Architecture:** Go Modular Monolith Control Plane + Cloudflare-First Data Plane + Next.js 15 Console + `popdeploy v1.0.0`
+
+---
+
+), `--` line comments, and nested `/* ... */` block comments.
+  - Added `ValidateReadOnlyStatements` to validate **every** split statement before execution when `read_only: true`, rejecting multi-statement write smuggling (such as `SELECT 1; DROP TABLE ...;`) and data-modifying CTEs with `422` + SQLSTATE `25006`.
+  - Multi-statement scripts now execute sequentially inside a single Postgres transaction (`pgx.ReadOnly` or `pgx.ReadWrite`) with automatic rollback on error, returning the final result set (or last result-producing statement), total `rows_affected`, and `statements_executed` without breaking existing `SQLQueryResponse` fields.
+- **Auto-REST Explorer API key UX (`apps/console/src/components/baas/AutoRestKeyBar.tsx`, `BaaSRealtimeTab.tsx`, `apps/console/src/app/baas/page.tsx`):**
+  - Added an inline API key input with a 1-click **Generate Anon Key** button (plus **Generate Anon Key & Run** when empty) directly in the Auto-REST playground; live-mode requests no longer send a demo fallback key that causes `401 invalid_api_key`.
+  - Keys generated in either API Keys or Auto-REST are shared via page state and cached per `projectId` in `sessionStorage`, resetting cleanly when switching projects.
+- **Instant `New Project` modal close (`ConsoleProvider.tsx`, `NewProjectButton.tsx`):**
+  - Added optimistic `addProject(created)` on `ConsoleProvider` so `New Project` immediately selects the new project and closes the modal after `201 Created`, refreshing workspace metadata asynchronously in the background instead of blocking on a 15–20 s waterfall.
+- **Storage bucket reset on project switch (`apps/console/src/app/storage/page.tsx`, `BucketInsights.tsx`):**
+  - Switching `activeProjectId` immediately clears `buckets`, `selectedBucketId`, `objects`, `usage`, `corsRules`, and presign state, and guards object/usage/CORS fetches until the selected bucket is confirmed to belong to the active project (eliminating transient `404 bucket_not_found` calls).
+- **Redis dial-timeout resilience (`internal/middleware/redis_pool.go`):**
+  - Increased `redisDialTimeout` from `300ms` to `1500ms` and `redisOpTimeout` from `250ms` to `500ms` to prevent silent fallback to memory mode over cross-region TLS Redis links.
+- **Verification:** All 35 Go packages pass `go test -race ./...` with live Postgres 17 integration (`ECO_INTEGRATION=1`); Next.js Console `npx tsc --noEmit` and `npm run build` succeed; Playwright E2E passes **54/54** with 0 retries.
 
 ## Upgrade 40 — Live E2E Real-World Bug Fixes (December 26, 2026)
 
