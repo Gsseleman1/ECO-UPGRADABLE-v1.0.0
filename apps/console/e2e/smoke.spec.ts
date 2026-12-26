@@ -8,6 +8,8 @@ async function signIn(page: import("@playwright/test").Page) {
   await expect(page.getByText(/PopDeploy/i).first()).toBeVisible();
 
   if (USE_DEMO_MODE) {
+    // Wait for the control plane probe (including its automatic retry) before choosing a sign-in path.
+    await expect(page.getByTestId("control-plane-status")).not.toHaveAttribute("data-state", "checking", { timeout: 15_000 });
     const demoBtn = page.getByRole("button", { name: /demo mode/i });
     if (await demoBtn.isVisible()) {
       await demoBtn.click();
@@ -1569,5 +1571,187 @@ test.describe("PopDeploy Upgrade 34: Reproducible Qualification Evidence, Advers
 
     await page.goto("/");
     await expect(page.getByTestId("overview-upgrade34-strip")).toBeVisible({ timeout: 15_000 });
+  });
+});
+
+test.describe("Console redirects and login connection status", () => {
+  const cors = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers": "*",
+    "Access-Control-Allow-Methods": "GET,OPTIONS",
+  };
+
+  async function mockLiveApi(
+    page: import("@playwright/test").Page,
+    opts: { healthFailures?: number; configFailures?: number; demoEnabled?: boolean; gate?: Promise<void> } = {}
+  ) {
+    const counts = { health: 0, config: 0 };
+    await page.route(/\/healthz(\?|$)/, async (route) => {
+      counts.health++;
+      if (opts.gate) await opts.gate;
+      const fail = counts.health <= (opts.healthFailures ?? 0);
+      await route.fulfill({
+        status: fail ? 503 : 200,
+        contentType: "application/json",
+        headers: cors,
+        body: JSON.stringify(fail ? { status: "unavailable" } : { status: "ok", backend: "postgres" }),
+      });
+    });
+    await page.route(/\/api\/v1\/auth\/config/, async (route) => {
+      if (route.request().method() === "OPTIONS") {
+        await route.fulfill({ status: 204, headers: cors });
+        return;
+      }
+      counts.config++;
+      const fail = counts.config <= (opts.configFailures ?? 0);
+      await route.fulfill({
+        status: fail ? 503 : 200,
+        contentType: "application/json",
+        headers: cors,
+        body: JSON.stringify(
+          fail
+            ? { error: { code: "unavailable", message: "Temporarily unavailable" } }
+            : {
+                demo_login_enabled: opts.demoEnabled ?? false,
+                signup_enabled: true,
+                email_delivery_mode: "resend",
+                oauth_providers: { github: true, google: true },
+                turnstile_enabled: false,
+                turnstile_site_key: "",
+              }
+        ),
+      });
+    });
+    return counts;
+  }
+
+  test("50. /docs and /console permanently redirect to /guide and /", async ({ request }) => {
+    for (const [source, destination] of [["/docs", "/guide"], ["/console", "/"]]) {
+      const res = await request.get(source, { maxRedirects: 0 });
+      expect(res.status()).toBe(308);
+      expect(res.headers()["location"]).toBe(destination);
+      const followed = await request.get(source);
+      expect(followed.status()).toBe(200);
+      expect(new URL(followed.url()).pathname).toBe(destination);
+    }
+  });
+
+  test("51. Signup starts with a neutral checking state and offers GitHub and Google OAuth", async ({ page, request }) => {
+    const html = await (await request.get("/login?tab=signup")).text();
+    expect(html).toContain("Checking control plane…");
+    expect(html).not.toContain("API offline · Demo Mode");
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    await mockLiveApi(page, { gate });
+    await page.goto("/login?tab=signup");
+
+    const badge = page.getByTestId("control-plane-status");
+    await expect(badge).toHaveText("Checking control plane…");
+    await expect(badge).toHaveAttribute("data-state", "checking");
+    await expect(page.getByRole("tab", { name: "Create Account" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText(/API offline/i)).toHaveCount(0);
+
+    release();
+    await expect(badge).toHaveText("Live API reachable");
+
+    for (const provider of ["github", "google"]) {
+      const button = page.getByRole("button", { name: provider === "github" ? "Continue with GitHub" : "Continue with Google" });
+      await expect(button).toBeVisible();
+    }
+    await page.getByRole("tab", { name: "Sign In" }).click();
+    await expect(page.getByTestId("oauth-btn-github")).toBeVisible();
+    await expect(page.getByTestId("oauth-btn-google")).toBeVisible();
+    await page.getByRole("tab", { name: "Create Account" }).click();
+
+    let startUrl = "";
+    await page.route(/\/api\/v1\/auth\/oauth\/github\/start/, async (route) => {
+      startUrl = route.request().url();
+      await route.fulfill({ status: 200, contentType: "text/html", body: "<html><body>oauth start intercepted</body></html>" });
+    });
+    await page.getByTestId("oauth-btn-github").click();
+    await expect.poll(() => startUrl).toContain("/api/v1/auth/oauth/github/start");
+  });
+
+  test("52. Login retries a failed health probe once and recovers", async ({ page }) => {
+    const counts = await mockLiveApi(page, { healthFailures: 1 });
+    await page.goto("/login?tab=signup");
+    await expect(page.getByTestId("control-plane-status")).toHaveText("Live API reachable");
+    expect(counts.health).toBe(2);
+    await expect(page.getByTestId("oauth-btn-github")).toBeVisible();
+    await expect(page.getByTestId("oauth-btn-google")).toBeVisible();
+  });
+
+  test("53. Login retries a failed auth config probe and restores OAuth", async ({ page }) => {
+    // The provider and the login page each read the auth config.
+    let loginConfigReads = 0;
+    const counts = await mockLiveApi(page);
+    await page.route(/\/api\/v1\/auth\/config/, async (route) => {
+      if (route.request().method() === "OPTIONS") {
+        await route.fulfill({ status: 204, headers: cors });
+        return;
+      }
+      loginConfigReads++;
+      if (loginConfigReads === 2) {
+        await route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          headers: cors,
+          body: JSON.stringify({ error: { code: "unavailable", message: "Temporarily unavailable" } }),
+        });
+        return;
+      }
+      await route.fallback();
+    });
+    await page.goto("/login?tab=signup");
+    await expect(page.getByTestId("control-plane-status")).toHaveText("Live API reachable");
+    expect(loginConfigReads).toBe(3);
+    expect(counts.config).toBe(2);
+    await expect(page.getByTestId("oauth-btn-google")).toBeVisible();
+  });
+
+  test("54. Offline login shows Demo Mode only when demo login is available", async ({ page, browser }) => {
+    const counts = await mockLiveApi(page, { healthFailures: 100 });
+    await page.goto("/login");
+    await expect(page.getByTestId("control-plane-status")).toHaveText("API offline · Demo Mode");
+    expect(counts.health).toBe(2);
+    await expect(page.getByRole("button", { name: /Continue in Demo Mode/i })).toBeVisible();
+
+    const context = await browser.newContext({ baseURL: new URL(page.url()).origin });
+    try {
+      const livePage = await context.newPage();
+      await mockLiveApi(livePage, { configFailures: 100, demoEnabled: false });
+      // First config response tells the provider that demo login is disabled; later reads fail.
+      let reads = 0;
+      await livePage.route(/\/api\/v1\/auth\/config/, async (route) => {
+        if (route.request().method() === "OPTIONS") {
+          await route.fulfill({ status: 204, headers: cors });
+          return;
+        }
+        reads++;
+        await route.fulfill({
+          status: reads === 1 ? 200 : 500,
+          contentType: "application/json",
+          headers: cors,
+          body: JSON.stringify(
+            reads === 1
+              ? {
+                  demo_login_enabled: false,
+                  signup_enabled: true,
+                  email_delivery_mode: "resend",
+                  oauth_providers: { github: true, google: true },
+                  turnstile_enabled: false,
+                }
+              : { error: { code: "unavailable", message: "Temporarily unavailable" } }
+          ),
+        });
+      });
+      await livePage.goto("/login");
+      await expect(livePage.getByTestId("control-plane-status")).toHaveText("Control plane unreachable");
+      expect(reads).toBe(3);
+      await expect(livePage.getByRole("button", { name: /Continue in Demo Mode/i })).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
   });
 });

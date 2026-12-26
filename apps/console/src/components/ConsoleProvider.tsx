@@ -15,6 +15,7 @@ import {
   storeSession,
 } from "@/lib/api";
 import { DEMO_USERS } from "@/lib/demo-data";
+import { checkInitialHealth, rememberAuthConfig } from "@/lib/control-plane-probe";
 import { ToastStack, type ToastItem } from "./Toast";
 
 /** Upgrade 16: neutral placeholder shown before/without a session (never a demo persona). */
@@ -80,6 +81,9 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
   const [sessionExpired, setSessionExpired] = useState(false);
   const [memberships, setMemberships] = useState<OrgMembership[]>([]);
   const signedInRef = useRef(false);
+  // Loading the offline demo workspace changes activeOrgId and reruns bootstrap.
+  // Reuse the settled offline result so startup still probes at most twice.
+  const offlineHealthRef = useRef<{ online: boolean; backend: string } | null>(null);
   /**
    * Upgrade 16: whether Demo Mode may be entered at all.
    * - live API reachable: only when /auth/config reports demo_login_enabled !== false
@@ -179,8 +183,9 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     };
 
     (async () => {
-      const health = await apiClient.checkHealth();
+      const health = offlineHealthRef.current ?? (await checkInitialHealth(() => cancelled));
       if (cancelled) return;
+      offlineHealthRef.current = health.online ? null : health;
       setApiOnline(health.online);
       setApiBackend(health.backend);
       const stored = readStoredToken();
@@ -214,6 +219,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
       // Live API reachable: the server decides whether Demo Mode is allowed at all.
       const authCfg = await apiClient.getAuthConfig({ forceLive: true }).catch(() => null);
       if (cancelled) return;
+      if (authCfg) rememberAuthConfig(authCfg);
       const demoAllowed = authCfg ? authCfg.demo_login_enabled !== false : false;
       demoAllowedRef.current = demoAllowed;
 

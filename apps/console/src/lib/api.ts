@@ -4193,7 +4193,7 @@ class EcoApiClient {
 
   // ---------- Upgrade 4: Production hardening, auth config & security alerts ----------
 
-  async getAuthConfig(opts?: { forceLive?: boolean }): Promise<AuthConfig> {
+  async getAuthConfig(opts?: { forceLive?: boolean; retries?: number }): Promise<AuthConfig> {
     // Upgrade 11: `forceLive` bypasses the in-browser demo shortcut so /login can always
     // read the real server auth config (demo_login_enabled, OAuth providers, Turnstile)
     // even when the client was previously switched into Demo Mode.
@@ -4207,7 +4207,7 @@ class EcoApiClient {
         turnstile_site_key: "",
       };
     }
-    return this.request<AuthConfig>("/api/v1/auth/config");
+    return this.request<AuthConfig>("/api/v1/auth/config", {}, opts?.retries ?? 1);
   }
 
   // ---------- Upgrade 6: OAuth 2.0 sign-in (GitHub & Google) ----------

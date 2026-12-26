@@ -8,6 +8,15 @@ import type { OrgRole } from "@eco/shared-types";
 import { useConsole } from "@/components/ConsoleProvider";
 import { DEMO_USERS } from "@/lib/demo-data";
 import { ApiClientError, apiClient } from "@/lib/api";
+import {
+  checkInitialHealth,
+  getLoginAuthConfig,
+  isDemoLoginDisabled,
+  isProductionControlPlane,
+  type ControlPlaneState,
+} from "@/lib/control-plane-probe";
+import { ControlPlaneBadge } from "@/components/ControlPlaneBadge";
+import { OAuthButtons, type OAuthProvider } from "@/components/OAuthButtons";
 import { TurnstileWidget } from "@/components/TurnstileWidget";
 
 const PERSONAS: { role: OrgRole; label: string; hint: string }[] = [
@@ -51,26 +60,35 @@ export default function LoginPage() {
     github: false,
     google: false,
   });
+  // Neutral on the server and the first client render, so hydration never flashes an offline badge.
+  const [controlPlane, setControlPlane] = useState<ControlPlaneState>("checking");
+  const [demoFallbackAllowed, setDemoFallbackAllowed] = useState(false);
 
   // Upgrade 11: once the control plane health check has settled (`ready`), a reachable live
   // API is always the source of truth for /login, even if this browser previously saved
   // Demo Mode in localStorage. Only an unreachable API falls back to the demo defaults.
   useEffect(() => {
+    setControlPlane("checking");
     if (!ready) return;
+    const production = isProductionControlPlane();
     if (!apiOnline) {
-      setDemoLoginAllowed(true);
+      const fallback = !production && !isDemoLoginDisabled();
+      setDemoFallbackAllowed(fallback);
+      setDemoLoginAllowed(fallback);
       setOAuthProviders({ github: true, google: true });
       setTurnstileEnabled(false);
       setTurnstileSiteKey("");
+      setControlPlane("offline");
       return;
     }
     let cancelled = false;
-    apiClient
-      .getAuthConfig({ forceLive: true })
+    getLoginAuthConfig(() => cancelled)
       .then((cfg) => {
         if (!cancelled) {
           const demoAllowed = cfg.demo_login_enabled !== false;
+          setDemoFallbackAllowed(demoAllowed && !production);
           setDemoLoginAllowed(demoAllowed);
+          setControlPlane("online");
           setOAuthProviders({
             github: Boolean(cfg.oauth_providers?.github),
             google: Boolean(cfg.oauth_providers?.google),
@@ -85,8 +103,11 @@ export default function LoginPage() {
       })
       .catch(() => {
         if (!cancelled) {
-          setDemoLoginAllowed(true);
+          const fallback = !production && !isDemoLoginDisabled();
+          setDemoFallbackAllowed(fallback);
+          setDemoLoginAllowed(fallback);
           setOAuthProviders({ github: false, google: false });
+          setControlPlane("offline");
         }
       });
     return () => {
@@ -141,16 +162,17 @@ export default function LoginPage() {
     }
   }, [router]);
 
-  const startOAuth = async (provider: "github" | "google") => {
+  const startOAuth = async (provider: OAuthProvider) => {
     setBusy("oauth-" + provider);
     setError(null);
     // Upgrade 11: decide from live API reachability only, never from a saved Demo Mode flag.
     let online = apiOnline;
     if (!ready) {
-      const health = await apiClient.checkHealth();
+      const health = await checkInitialHealth();
       online = health.online;
     }
-    if (!online) {
+    // Production OAuth always uses the live API, never the demo callback.
+    if (!online && !isProductionControlPlane() && !isDemoLoginDisabled()) {
       const isNewParam = view === "signup" ? "true" : "false";
       router.push("/auth/callback?code=demo_oauth_" + provider + "&provider=" + provider + "&is_new=" + isNewParam);
       return;
@@ -221,7 +243,14 @@ export default function LoginPage() {
     if (!suName.trim()) return setError("Enter your full name.");
     if (!suEmail.includes("@")) return setError("Enter a valid email address.");
     if (suPassword.length < 8) return setError("Password must be at least 8 characters.");
-    if (!apiOnline) return setError("The PopDeploy API is offline, so new accounts cannot be created right now. Use Demo Mode instead.");
+    if (!apiOnline) {
+      if (!ready) return setError("Checking control plane… Please try again in a moment.");
+      return setError(
+        demoFallbackAllowed
+          ? "The PopDeploy API is offline, so new accounts cannot be created right now. Use Demo Mode instead."
+          : "The PopDeploy control plane is unreachable, so new accounts cannot be created right now. Please try again shortly."
+      );
+    }
     setBusy("signup");
     setError(null);
     try {
@@ -373,15 +402,7 @@ export default function LoginPage() {
         )}
         <div className="mb-4 flex items-center justify-between text-[11px]">
           <span className="text-zinc-500">Control plane</span>
-          <span
-            className={
-              "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-mono " +
-              (apiOnline ? "bg-emerald-500/10 text-emerald-300 ring-1 ring-emerald-500/30" : "bg-amber-500/10 text-amber-300 ring-1 ring-amber-500/30")
-            }
-          >
-            <span className={"h-1.5 w-1.5 rounded-full " + (apiOnline ? "bg-emerald-400" : "bg-amber-400")} />
-            {apiOnline ? "Live API reachable" : "API offline · Demo Mode"}
-          </span>
+          <ControlPlaneBadge state={ready ? controlPlane : "checking"} demoAllowed={demoFallbackAllowed} />
         </div>
 
         {(view === "signin" || view === "signup") && (
@@ -547,56 +568,8 @@ export default function LoginPage() {
           </form>
         )}
 
-        {(view === "signin" || view === "signup") && (oauthProviders.github || oauthProviders.google) && (
-          <div className="mt-4 space-y-2" data-testid="oauth-providers-section">
-            <div className="relative py-1">
-              <div className="absolute inset-0 flex items-center">
-                <span className="w-full border-t border-[#27272a]" />
-              </div>
-              <div className="relative flex justify-center text-[10px] uppercase tracking-wider">
-                <span className="bg-[#111113] px-2 text-zinc-500">or continue with</span>
-              </div>
-            </div>
-            {oauthProviders.github && (
-              <button
-                type="button"
-                data-testid="oauth-btn-github"
-                disabled={busy !== null}
-                onClick={() => startOAuth("github")}
-                className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-white/15 bg-[#09090b] px-3 py-2 text-sm font-medium text-white transition hover:border-white/30 hover:bg-white/[0.06] disabled:opacity-60"
-              >
-                {busy === "oauth-github" ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-zinc-300" />
-                ) : (
-                  <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 fill-current text-white">
-                    <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.18 1.18a11.06 11.06 0 0 1 5.79 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.58.23 2.75.11 3.04.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
-                  </svg>
-                )}
-                <span>Continue with GitHub</span>
-              </button>
-            )}
-            {oauthProviders.google && (
-              <button
-                type="button"
-                data-testid="oauth-btn-google"
-                disabled={busy !== null}
-                onClick={() => startOAuth("google")}
-                className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-white/15 bg-[#09090b] px-3 py-2 text-sm font-medium text-white transition hover:border-white/30 hover:bg-white/[0.06] disabled:opacity-60"
-              >
-                {busy === "oauth-google" ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-zinc-300" />
-                ) : (
-                  <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4">
-                    <path fill="#EA4335" d="M12 10.2v3.9h5.45c-.24 1.25-.96 2.31-2.04 3.02l3.3 2.56c1.92-1.77 3.03-4.38 3.03-7.48 0-.72-.06-1.41-.19-2.07H12Z" />
-                    <path fill="#34A853" d="M12 22c2.75 0 5.06-.91 6.74-2.46l-3.3-2.56c-.91.61-2.08.97-3.44.97-2.64 0-4.88-1.78-5.68-4.18l-3.41 2.63A10.2 10.2 0 0 0 12 22Z" />
-                    <path fill="#4A90E2" d="M6.32 13.77A6.13 6.13 0 0 1 6 12c0-.61.11-1.21.32-1.77L2.91 7.6A10.2 10.2 0 0 0 1.8 12c0 1.65.4 3.21 1.11 4.4l3.41-2.63Z" />
-                    <path fill="#FBBC05" d="M12 6.05c1.5 0 2.84.52 3.9 1.53l2.92-2.92C17.05 3.01 14.74 2 12 2a10.2 10.2 0 0 0-9.09 5.6l3.41 2.63c.8-2.4 3.04-4.18 5.68-4.18Z" />
-                  </svg>
-                )}
-                <span>Continue with Google</span>
-              </button>
-            )}
-          </div>
+        {(view === "signin" || view === "signup") && (
+          <OAuthButtons providers={oauthProviders} busy={busy} onStart={startOAuth} />
         )}
 
         {view === "forgot" && (
@@ -729,9 +702,13 @@ export default function LoginPage() {
             </button>
           </>
         )}
-        {!apiOnline && (
+        {ready && controlPlane === "offline" && (
           <p className="mt-2 text-center text-[10px] text-zinc-600">
-            The Go control plane is not reachable, so sign-in uses the in-browser demo dataset.
+            {apiOnline
+              ? "Could not load the sign-in options from the control plane. Please reload the page to try again."
+              : demoFallbackAllowed
+                ? "The Go control plane is not reachable, so sign-in uses the in-browser demo dataset."
+                : "The control plane is not reachable right now. Please reload the page to try again."}
           </p>
         )}
         {demoMode && signedIn && <p className="mt-2 text-center text-[10px] text-zinc-600">Currently browsing in Demo Mode.</p>}

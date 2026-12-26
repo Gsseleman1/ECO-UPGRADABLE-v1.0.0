@@ -47,6 +47,12 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  async redirects() {
+    return [
+      { source: "/docs", destination: "/guide", permanent: true },
+      { source: "/console", destination: "/", permanent: true },
+    ];
+  },
   async rewrites() {
     return [
       {
