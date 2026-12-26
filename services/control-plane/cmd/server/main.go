@@ -11,10 +11,12 @@ import (
 	"time"
 
 	"github.com/eco-upgradable/control-plane/internal/automation"
+	"github.com/eco-upgradable/control-plane/internal/baas"
 	"github.com/eco-upgradable/control-plane/internal/builds"
 	"github.com/eco-upgradable/control-plane/internal/cloudflare"
 	"github.com/eco-upgradable/control-plane/internal/config"
 	"github.com/eco-upgradable/control-plane/internal/deployments"
+	"github.com/eco-upgradable/control-plane/internal/domains"
 	"github.com/eco-upgradable/control-plane/internal/envvars"
 	"github.com/eco-upgradable/control-plane/internal/identity"
 	"github.com/eco-upgradable/control-plane/internal/jobs"
@@ -160,6 +162,11 @@ func main() {
 	// Upgrade 37: recover deployments/build runs abandoned in queued/building after a crash or redeploy.
 	deployments.NewStuckSweeper(st, logger).Start(workerCtx)
 
+	// Upgrade 38: periodically re-verify custom domain DNS (auto-verify pending, flag drift).
+	if n := domains.StartBackgroundReverification(workerCtx, logger); n > 0 {
+		logger.Info("domain_reverify_worker_started", "handlers", n, "interval_env", "DOMAIN_REVERIFY_INTERVAL")
+	}
+
 	statusH := &platformstatus.Handler{Store: st, Metrics: obs.Metrics, Hub: obs, Region: "eu-west"}
 	if cfg.ProbesEnabled && cfg.DatabaseURL != "" {
 		statusH.StartBackgroundProbes(workerCtx, 12*time.Second, cfg.ProbeInterval, logger)
@@ -199,6 +206,8 @@ func main() {
 	}
 	stopWorkers()
 	buildRunner.Stop()
+	// Upgrade 38: close pooled per-project BaaS tenant connections.
+	baas.CloseTenantPools()
 	flushCtx, flushCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer flushCancel()
 	if err := obs.FlushTelemetry(flushCtx); err != nil {

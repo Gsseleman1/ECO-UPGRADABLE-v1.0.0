@@ -279,6 +279,9 @@ func (h *Handler) OAuthStart(w http.ResponseWriter, r *http.Request) {
 		q.Set("redirect_uri", redirectURI)
 		q.Set("scope", "read:user user:email")
 		q.Set("state", state)
+		// Upgrade 38: PKCE (S256)
+		q.Set("code_challenge", PKCEChallengeS256(h.pkceVerifierForState(state)))
+		q.Set("code_challenge_method", "S256")
 	} else {
 		targetBase = h.OAuth.googleAuthorizeURL()
 		q.Set("client_id", h.OAuth.GoogleClientID)
@@ -288,6 +291,9 @@ func (h *Handler) OAuthStart(w http.ResponseWriter, r *http.Request) {
 		q.Set("access_type", "online")
 		q.Set("prompt", "select_account")
 		q.Set("state", state)
+		// Upgrade 38: PKCE (S256)
+		q.Set("code_challenge", PKCEChallengeS256(h.pkceVerifierForState(state)))
+		q.Set("code_challenge_method", "S256")
 	}
 
 	sep := "?"
@@ -306,12 +312,15 @@ type oauthProfile struct {
 	AvatarURL      string
 }
 
-func (h *Handler) exchangeGitHub(ctx context.Context, code, redirectURI string) (oauthProfile, error) {
+func (h *Handler) exchangeGitHub(ctx context.Context, code, redirectURI, codeVerifier string) (oauthProfile, error) {
 	form := url.Values{}
 	form.Set("client_id", h.OAuth.GitHubClientID)
 	form.Set("client_secret", h.OAuth.GitHubClientSecret)
 	form.Set("code", code)
 	form.Set("redirect_uri", redirectURI)
+	if codeVerifier != "" {
+		form.Set("code_verifier", codeVerifier)
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.OAuth.githubTokenURL(), strings.NewReader(form.Encode()))
 	if err != nil {
@@ -421,13 +430,16 @@ func (h *Handler) exchangeGitHub(ctx context.Context, code, redirectURI string) 
 	}, nil
 }
 
-func (h *Handler) exchangeGoogle(ctx context.Context, code, redirectURI string) (oauthProfile, error) {
+func (h *Handler) exchangeGoogle(ctx context.Context, code, redirectURI, codeVerifier string) (oauthProfile, error) {
 	form := url.Values{}
 	form.Set("client_id", h.OAuth.GoogleClientID)
 	form.Set("client_secret", h.OAuth.GoogleClientSecret)
 	form.Set("code", code)
 	form.Set("redirect_uri", redirectURI)
 	form.Set("grant_type", "authorization_code")
+	if codeVerifier != "" {
+		form.Set("code_verifier", codeVerifier)
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.OAuth.googleTokenURL(), strings.NewReader(form.Encode()))
 	if err != nil {
@@ -517,6 +529,12 @@ func (h *Handler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 		h.redirectLoginError(w, r, "invalid_state")
 		return
 	}
+	// Upgrade 38: one-time state consumption (replay protection) + recover the PKCE verifier.
+	if !consumeOAuthStateOnce(queryState, oauthStateTTL) {
+		h.redirectLoginError(w, r, "invalid_state")
+		return
+	}
+	codeVerifier := h.pkceVerifierForState(queryState)
 
 	code := strings.TrimSpace(r.URL.Query().Get("code"))
 	if code == "" {
@@ -528,9 +546,9 @@ func (h *Handler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 	var profile oauthProfile
 	var err error
 	if provider == "github" {
-		profile, err = h.exchangeGitHub(r.Context(), code, redirectURI)
+		profile, err = h.exchangeGitHub(r.Context(), code, redirectURI, codeVerifier)
 	} else {
-		profile, err = h.exchangeGoogle(r.Context(), code, redirectURI)
+		profile, err = h.exchangeGoogle(r.Context(), code, redirectURI, codeVerifier)
 	}
 	if err != nil {
 		h.log().Warn("oauth exchange failed", "provider", provider, "error", err.Error())

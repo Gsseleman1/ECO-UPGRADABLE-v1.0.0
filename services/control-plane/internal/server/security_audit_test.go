@@ -16,6 +16,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/config"
 	"github.com/eco-upgradable/control-plane/internal/domain"
 	"github.com/eco-upgradable/control-plane/internal/identity"
+	"github.com/eco-upgradable/control-plane/internal/middleware"
 	"github.com/eco-upgradable/control-plane/internal/server"
 	"github.com/eco-upgradable/control-plane/internal/store"
 )
@@ -120,6 +121,11 @@ func TestUpgrade9_SSRFBlockingAcrossAllSinks(t *testing.T) {
 
 func TestUpgrade9_BruteForceLoginLockoutAndReset(t *testing.T) {
 	h, _, _ := newHardenedServer(t)
+	// Upgrade 38: lockout now uses trusted-proxy client IP resolution, so forwarding headers are
+	// honored only when the immediate peer (httptest default 192.0.2.1) is a trusted proxy.
+	t.Setenv("TRUSTED_PROXIES", "192.0.2.0/24")
+	middleware.SetTrustedProxies("192.0.2.0/24")
+	defer middleware.SetTrustedProxies("")
 
 	// Register a real password-protected user
 	recReg := reqJSON(t, h, http.MethodPost, "/api/v1/auth/register", "", map[string]string{

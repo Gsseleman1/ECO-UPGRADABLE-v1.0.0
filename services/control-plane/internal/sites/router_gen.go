@@ -4,11 +4,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/eco-upgradable/control-plane/internal/analytics"
 	"github.com/eco-upgradable/control-plane/internal/domain"
+	"github.com/eco-upgradable/control-plane/internal/waf"
 )
 
 type embeddedAsset struct {
@@ -133,6 +135,7 @@ const RULES = %s;
 const ANALYTICS = %s;
 const BEACON_JS = %s;
 const FLAGS_API_BASE = %s;
+const EDGE_WAF_FAIL_CLOSED = %s;
 const BEACON_TAG = '<script defer src="/_popdeploy/beacon.js"></script>';
 
 function matchPattern(pattern, pathname) {
@@ -215,9 +218,12 @@ async function serveAsset(assetPath, asset, request, env, pathname) {
 let WAF_CACHE = { expiresAt: 0, data: null };
 const BAD_BOT_SIGS = ["sqlmap", "nikto", "masscan", "python-requests", "scrapy", "curl/", "zgrab", "nmap", "headlesschrome"];
 
+// Upgrade 38: returns the manifest, or { __waf_unavailable: true } when rules cannot be loaded and
+// no cached copy exists. evaluateInlineEdgeWaf fails closed (503) in that case when enabled.
 async function loadEdgeWafManifest() {
   const now = Date.now();
   if (WAF_CACHE.data && WAF_CACHE.expiresAt > now) return WAF_CACHE.data;
+  let unavailable = false;
   try {
     const res = await fetch(FLAGS_API_BASE + "/api/v1/waf/" + MANIFEST.project_id + "/manifest.json", { method: "GET" });
     if (res.ok) {
@@ -225,8 +231,12 @@ async function loadEdgeWafManifest() {
       WAF_CACHE = { expiresAt: now + 15000, data };
       return data;
     }
+    if (res.status === 503) unavailable = true;
   } catch (_) {}
-  return WAF_CACHE.data;
+  // Serve the last known good manifest (stale) when available.
+  if (WAF_CACHE.data) return WAF_CACHE.data;
+  if (unavailable || EDGE_WAF_FAIL_CLOSED) return { __waf_unavailable: true };
+  return null;
 }
 
 function matchEdgeRule(rule, ip, country, method, pathname, ua) {
@@ -319,6 +329,13 @@ function applyEdgeWafDecisionHeaders(response, decision) {
 async function evaluateInlineEdgeWaf(request, pathname) {
   const decision = { block: null, logged: false, rlLimit: null, rlRemaining: null };
   const manifest = await loadEdgeWafManifest();
+  if (manifest && manifest.__waf_unavailable) {
+    decision.block = new Response(JSON.stringify({ error: "waf_rules_unavailable", message: "WAF rules could not be loaded; request blocked (fail closed)" }), {
+      status: 503,
+      headers: { "Content-Type": "application/json", "Retry-After": "5", "Cache-Control": "no-store", "X-PopDeploy-WAF-Action": "fail_closed" },
+    });
+    return decision;
+  }
   if (!manifest || !manifest.policy || !manifest.policy.enabled) return decision;
   const p = manifest.policy;
   const monitor = String(p.mode || "enforce").toLowerCase() === "monitor";
@@ -550,7 +567,7 @@ export default {
     return applyEdgeWafDecisionHeaders(response, decision);
   }
 };
-`, manifest.ID, string(metaJSON), string(assetsJSON), string(rulesJSON), string(analyticsJSON), string(beaconJSON), string(flagsBaseJSON))
+`, manifest.ID, string(metaJSON), string(assetsJSON), string(rulesJSON), string(analyticsJSON), string(beaconJSON), string(flagsBaseJSON), strconv.FormatBool(waf.FailClosed()))
 
 	return []byte(script)
 }

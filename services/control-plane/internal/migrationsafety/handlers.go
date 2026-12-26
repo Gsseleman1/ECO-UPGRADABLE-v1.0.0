@@ -123,6 +123,8 @@ func (h *Handler) Cutover(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteError(w, r, http.StatusNotFound, "migration_run_not_found", "migration run not found", nil)
 		case errors.Is(err, ErrCutoverNotApproved):
 			httputil.WriteError(w, r, http.StatusConflict, "cutover_not_approved", err.Error(), nil)
+		case errors.Is(err, ErrCutoverExecutionFailed):
+			httputil.WriteError(w, r, http.StatusUnprocessableEntity, "cutover_execution_failed", err.Error(), map[string]any{"run": run})
 		default:
 			httputil.WriteError(w, r, http.StatusInternalServerError, "cutover_failed", err.Error(), nil)
 		}

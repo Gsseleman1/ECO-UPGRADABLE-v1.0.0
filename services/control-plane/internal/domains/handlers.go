@@ -72,6 +72,7 @@ func NewHandler(st store.Store, opts Options, logger *slog.Logger) *Handler {
 		}
 		h.WorkerDomains = wc
 	}
+	registerDomainHandler(h)
 	return h
 }
 

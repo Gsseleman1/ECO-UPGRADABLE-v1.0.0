@@ -115,7 +115,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 		Store:     st,
 		Signer:    signer,
 		Cipher:    ring,
-		Lockout:   identity.NewLoginLockout(identity.DefaultLoginLockoutThreshold, identity.DefaultLoginLockoutWindow),
+		Lockout:   newSharedLoginLockout(cfg.RedisURL),
 		Turnstile: identity.NewTurnstileVerifier(cfg.TurnstileSiteKey, cfg.TurnstileSecretKey, cfg.TurnstileVerifyURL),
 	}
 	idH.SetAuthOptions(mailer, cfg.DemoLoginAllowed(), cfg.ConsolePublicURL, logger)
@@ -624,6 +624,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 		AllowPrivateNetworkProbes: cfg.AllowPrivateNetworkProbes,
 		Obs:                       obs,
 		OnDBEvent:                 autoSvc.DispatchDBEvent,
+		LoginLockout:              newSharedLoginLockout(cfg.RedisURL),
 	}
 	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/baas/keys", guard.RequireProjectRole(domain.RoleViewer, baasH.ListKeys))
 	mux.HandleFunc("POST /api/v1/orgs/{orgId}/projects/{projectId}/baas/keys", guard.RequireProjectRole(domain.RoleDeveloper, baasH.CreateKey))
@@ -638,6 +639,8 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("GET /api/v1/orgs/{orgId}/projects/{projectId}/baas/realtime/events", guard.RequireProjectRole(domain.RoleViewer, baasH.ListRealtimeEvents))
 	mux.HandleFunc("POST /api/v1/baas/{projectId}/auth/signup", baasH.EndUserSignUp)
 	mux.HandleFunc("POST /api/v1/baas/{projectId}/auth/login", baasH.EndUserLogin)
+	// Upgrade 38: Supabase-compatible token endpoint alias shares the same brute-force lockout.
+	mux.HandleFunc("POST /api/v1/baas/{projectId}/auth/token", baasH.EndUserLogin)
 	mux.HandleFunc("GET /api/v1/baas/{projectId}/auth/user", baasH.EndUserGetMe)
 	mux.HandleFunc("POST /api/v1/baas/{projectId}/auth/logout", baasH.EndUserLogout)
 	mux.HandleFunc("GET /api/v1/baas/{projectId}/rest/{table}", baasH.HandleREST)
@@ -835,7 +838,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	// Upgrade 30: 6-Step Migration Safety System, Budget Guardrails, OpenAPI 3.1 Spec & Compatibility Matrix
 	migSafetyH := &migrationsafety.Handler{
 		Store:   st,
-		Service: &migrationsafety.Service{Store: st},
+		Service: &migrationsafety.Service{Store: st, TargetDatabaseURL: cfg.TenantDatabaseURL},
 	}
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/migrations", guard.RequireProjectRole(domain.RoleViewer, migSafetyH.ListRuns))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/migrations", guard.RequireProjectRole(domain.RoleDeveloper, migSafetyH.StartRun))

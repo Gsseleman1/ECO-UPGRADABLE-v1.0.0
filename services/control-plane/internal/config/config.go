@@ -1,6 +1,7 @@
 package config
 
 import (
+	"github.com/eco-upgradable/control-plane/internal/databases"
 	"os"
 	"strings"
 	"time"
@@ -171,7 +172,7 @@ func Load() Config {
 		BundleDir:                  getEnv("ECO_BUNDLE_DIR", "/tmp/eco-bundles"),
 		DBProvisionMode:            strings.ToLower(getEnv("ECO_DB_PROVISION_MODE", "stub")),
 		DBIsolationMode:            strings.ToLower(getEnv("ECO_DB_ISOLATION_MODE", "schema")),
-		BackupDir:                  getEnv("ECO_BACKUP_DIR", "/tmp/eco-backups"),
+		BackupDir:                  databases.ResolveConfiguredBackupDir(getEnv("ECO_BACKUP_DIR", os.Getenv("BACKUP_DIR"))),
 		TenantDatabaseURL:          getEnv("ECO_TENANT_DATABASE_URL", os.Getenv("DATABASE_URL")),
 		PaymentMode:                strings.ToLower(getEnv("PAYMENT_MODE", "stub")),
 		PaymentWebhookSecret:       getEnv("ECO_PAYMENT_WEBHOOK_SECRET", "whsec_eco_dev_payment_placeholder"),

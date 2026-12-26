@@ -2,6 +2,7 @@ package mediaopt
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -14,6 +15,8 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -50,19 +53,55 @@ type StoredBlob struct {
 	UpdatedAt   time.Time
 }
 
-// BlobStore persists object bytes in memory (and forwards to live Cloudflare R2 when configured).
+var (
+	// ErrObjectTooLarge is returned when an object exceeds STORAGE_MAX_OBJECT_BYTES.
+	ErrObjectTooLarge = errors.New("object exceeds maximum allowed size")
+	// ErrStorageBackend is returned when the live R2/S3 backend rejects or fails an operation.
+	ErrStorageBackend = errors.New("object storage backend error")
+)
+
+// Upgrade 38: bounded object sizes + bounded in-memory cache.
+//   - STORAGE_MAX_OBJECT_BYTES: strict per-object cap (default 25 MiB).
+//   - STORAGE_MEMORY_CACHE_BYTES: total in-memory blob cache budget (default 256 MiB), LRU eviction.
+func MaxObjectBytes() int64 {
+	if v := strings.TrimSpace(os.Getenv("STORAGE_MAX_OBJECT_BYTES")); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 25 << 20
+}
+
+func memoryCacheBudget() int64 {
+	if v := strings.TrimSpace(os.Getenv("STORAGE_MEMORY_CACHE_BYTES")); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 256 << 20
+}
+
+// BlobStore persists object bytes in a bounded in-memory LRU cache (and forwards to live
+// Cloudflare R2 when configured).
 type BlobStore struct {
-	mu    sync.RWMutex
-	blobs map[string]StoredBlob
-	R2    storage.R2Client
-	HTTP  *http.Client
+	mu         sync.Mutex
+	blobs      map[string]StoredBlob
+	order      *list.List               // front = most recently used
+	elems      map[string]*list.Element // key -> element holding key string
+	cacheBytes int64
+	budget     int64
+	R2         storage.R2Client
+	HTTP       *http.Client
 }
 
 func NewBlobStore(r2 storage.R2Client) *BlobStore {
 	return &BlobStore{
-		blobs: make(map[string]StoredBlob),
-		R2:    r2,
-		HTTP:  &http.Client{Timeout: 15 * time.Second},
+		blobs:  make(map[string]StoredBlob),
+		order:  list.New(),
+		elems:  make(map[string]*list.Element),
+		budget: memoryCacheBudget(),
+		R2:     r2,
+		HTTP:   &http.Client{Timeout: 15 * time.Second},
 	}
 }
 
@@ -70,45 +109,155 @@ func blobKey(projectID, bucket, key string) string {
 	return projectID + "/" + bucket + "/" + strings.TrimLeft(key, "/")
 }
 
+func (b *BlobStore) liveR2() bool {
+	if b.R2 == nil {
+		return false
+	}
+	m := strings.ToLower(b.R2.Mode())
+	// NewR2Client returns Mode() "live" for Cloudflare R2; accept "cloudflare" for compatibility.
+	return m == "live" || m == "cloudflare"
+}
+
+// cachePutLocked inserts/updates a blob and evicts least-recently-used entries over budget.
+func (b *BlobStore) cachePutLocked(k string, blob StoredBlob) {
+	if b.budget <= 0 {
+		b.budget = memoryCacheBudget()
+	}
+	if old, ok := b.blobs[k]; ok {
+		b.cacheBytes -= int64(len(old.Bytes))
+		if el, ok := b.elems[k]; ok {
+			b.order.MoveToFront(el)
+		}
+	} else {
+		b.elems[k] = b.order.PushFront(k)
+	}
+	b.blobs[k] = blob
+	b.cacheBytes += int64(len(blob.Bytes))
+	for b.cacheBytes > b.budget && b.order.Len() > 0 {
+		back := b.order.Back()
+		if back == nil {
+			break
+		}
+		vk := back.Value.(string)
+		if vk == k && b.order.Len() == 1 {
+			break // never evict the entry just written if it alone exceeds budget
+		}
+		if vk == k {
+			b.order.MoveToFront(back)
+			continue
+		}
+		b.order.Remove(back)
+		delete(b.elems, vk)
+		if old, ok := b.blobs[vk]; ok {
+			b.cacheBytes -= int64(len(old.Bytes))
+			delete(b.blobs, vk)
+		}
+	}
+}
+
+func (b *BlobStore) cacheDeleteLocked(k string) {
+	if old, ok := b.blobs[k]; ok {
+		b.cacheBytes -= int64(len(old.Bytes))
+		delete(b.blobs, k)
+	}
+	if el, ok := b.elems[k]; ok {
+		b.order.Remove(el)
+		delete(b.elems, k)
+	}
+}
+
+// CacheStats reports current in-memory cache usage (tests / diagnostics).
+func (b *BlobStore) CacheStats() (entries int, bytes int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.blobs), b.cacheBytes
+}
+
+// Put stores an object. In live R2 mode the object is written to R2 first and any backend error is
+// returned (never silently swallowed). Objects above STORAGE_MAX_OBJECT_BYTES are rejected.
 func (b *BlobStore) Put(ctx context.Context, projectID, bucket, key, contentType string, data []byte) error {
+	if int64(len(data)) > MaxObjectBytes() {
+		return fmt.Errorf("%w: %d > %d bytes", ErrObjectTooLarge, len(data), MaxObjectBytes())
+	}
 	cp := make([]byte, len(data))
 	copy(cp, data)
 	if contentType == "" {
 		contentType = http.DetectContentType(cp)
 	}
+
+	if b.liveR2() {
+		if err := b.r2Put(ctx, bucket, key, contentType, cp); err != nil {
+			return fmt.Errorf("%w: %v", ErrStorageBackend, err)
+		}
+	}
+
 	b.mu.Lock()
-	b.blobs[blobKey(projectID, bucket, key)] = StoredBlob{
+	b.cachePutLocked(blobKey(projectID, bucket, key), StoredBlob{
 		Bytes:       cp,
 		ContentType: contentType,
 		UpdatedAt:   time.Now().UTC(),
-	}
+	})
 	b.mu.Unlock()
+	return nil
+}
 
-	// Forward to real Cloudflare R2 when running in live cloudflare mode.
-	if b.R2 != nil && b.R2.Mode() == "cloudflare" {
-		if pre, err := b.R2.PresignPutObject(ctx, bucket, key, contentType, 5*time.Minute); err == nil && pre.URL != "" {
-			req, reqErr := http.NewRequestWithContext(ctx, http.MethodPut, pre.URL, bytes.NewReader(cp))
-			if reqErr == nil {
-				req.Header.Set("Content-Type", contentType)
-				if resp, doErr := b.HTTP.Do(req); doErr == nil {
-					_ = resp.Body.Close()
-				}
-			}
-		}
+func (b *BlobStore) r2Put(ctx context.Context, bucket, key, contentType string, data []byte) error {
+	if ext, ok := b.R2.(storage.R2ExtendedClient); ok {
+		_, err := ext.PutObject(ctx, bucket, storage.PutObjectInput{Key: key, Body: data, ContentType: contentType})
+		return err
+	}
+	pre, err := b.R2.PresignPutObject(ctx, bucket, key, contentType, 5*time.Minute)
+	if err != nil {
+		return err
+	}
+	if pre.URL == "" {
+		return errors.New("r2 presigned upload url unavailable")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, pre.URL, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", contentType)
+	resp, err := b.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("r2 upload returned %d", resp.StatusCode)
 	}
 	return nil
 }
 
+// Delete removes an object from the cache and, in live mode, from R2. R2 errors are surfaced.
+func (b *BlobStore) Delete(ctx context.Context, projectID, bucket, key string) error {
+	if b.liveR2() {
+		if err := b.R2.DeleteObject(ctx, bucket, key); err != nil {
+			return fmt.Errorf("%w: %v", ErrStorageBackend, err)
+		}
+	}
+	b.mu.Lock()
+	b.cacheDeleteLocked(blobKey(projectID, bucket, key))
+	b.mu.Unlock()
+	return nil
+}
+
 func (b *BlobStore) Get(ctx context.Context, projectID, bucket, key string) (StoredBlob, error) {
-	b.mu.RLock()
-	blob, ok := b.blobs[blobKey(projectID, bucket, key)]
-	b.mu.RUnlock()
+	k := blobKey(projectID, bucket, key)
+	b.mu.Lock()
+	blob, ok := b.blobs[k]
+	if ok {
+		if el, ok := b.elems[k]; ok {
+			b.order.MoveToFront(el)
+		}
+	}
+	b.mu.Unlock()
 	if ok {
 		return blob, nil
 	}
 
-	// Fall back to real Cloudflare R2 if running in live cloudflare mode.
-	if b.R2 != nil && b.R2.Mode() == "cloudflare" {
+	// Fall back to real Cloudflare R2 if running in live mode.
+	if b.liveR2() {
 		if pre, err := b.R2.PresignGetObject(ctx, bucket, key, 5*time.Minute); err == nil && pre.URL != "" {
 			req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, pre.URL, nil)
 			if reqErr == nil {
@@ -116,15 +265,16 @@ func (b *BlobStore) Get(ctx context.Context, projectID, bucket, key string) (Sto
 				if doErr == nil {
 					defer resp.Body.Close()
 					if resp.StatusCode == http.StatusOK {
-						raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
-						if readErr == nil && len(raw) > 0 {
+						limit := MaxObjectBytes()
+						raw, readErr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+						if readErr == nil && len(raw) > 0 && int64(len(raw)) <= limit {
 							ct := resp.Header.Get("Content-Type")
 							if ct == "" {
 								ct = http.DetectContentType(raw)
 							}
 							loaded := StoredBlob{Bytes: raw, ContentType: ct, UpdatedAt: time.Now().UTC()}
 							b.mu.Lock()
-							b.blobs[blobKey(projectID, bucket, key)] = loaded
+							b.cachePutLocked(k, loaded)
 							b.mu.Unlock()
 							return loaded, nil
 						}

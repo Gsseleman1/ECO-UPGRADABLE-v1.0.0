@@ -21,6 +21,7 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/domain"
 	"github.com/eco-upgradable/control-plane/internal/httputil"
 	"github.com/eco-upgradable/control-plane/internal/identity"
+	"github.com/eco-upgradable/control-plane/internal/middleware"
 	"github.com/eco-upgradable/control-plane/internal/observability"
 	"github.com/eco-upgradable/control-plane/internal/store"
 )
@@ -54,7 +55,14 @@ type Handler struct {
 	FallbackDatabaseURL       string
 	AllowPrivateNetworkProbes bool
 	Obs                       *observability.Hub
-	OnDBEvent                 func(ctx context.Context, projectID, tableName, eventType string, record, oldRecord map[string]any)
+	// Upgrade 38: optional per-project tenant pool manager (defaults to the process-wide manager).
+	TenantPools *TenantPoolManager
+
+	sseOnce  sync.Once
+	sseConns *sseConnLimiter
+	// Upgrade 38: optional brute-force lockout for BaaS end-user login.
+	LoginLockout *identity.LoginLockout
+	OnDBEvent    func(ctx context.Context, projectID, tableName, eventType string, record, oldRecord map[string]any)
 
 	memMu     sync.RWMutex
 	memTables map[string]map[string][]map[string]any // projectID -> table -> rows
@@ -739,10 +747,38 @@ func (h *Handler) EndUserLogin(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusBadRequest, "invalid_json", err.Error(), nil)
 		return
 	}
+	// Upgrade 38: brute-force lockout per (project, email, trusted client IP).
+	clientIP := identity.ClientIPFromRequest(r)
+	lockKey := "baas:" + projectID + ":" + strings.ToLower(strings.TrimSpace(req.Email))
+	if h.LoginLockout != nil {
+		if locked, retryAfter := h.LoginLockout.Check(lockKey, clientIP); locked {
+			retrySec := int(retryAfter.Seconds())
+			if retrySec < 1 {
+				retrySec = 1
+			}
+			w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+			httputil.WriteError(w, r, http.StatusTooManyRequests, "account_temporarily_locked", "too many failed login attempts; try again later", map[string]any{"retry_after_seconds": retrySec})
+			return
+		}
+	}
 	u, err := h.Store.GetProjectEndUserByEmail(r.Context(), projectID, req.Email)
 	if err != nil || !identity.VerifyPassword(u.PasswordHash, req.Password) {
+		if h.LoginLockout != nil {
+			if locked, retryAfter := h.LoginLockout.RecordFailure(lockKey, clientIP); locked {
+				retrySec := int(retryAfter.Seconds())
+				if retrySec < 1 {
+					retrySec = 1
+				}
+				w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+				httputil.WriteError(w, r, http.StatusTooManyRequests, "account_temporarily_locked", "too many failed login attempts; account temporarily locked", map[string]any{"retry_after_seconds": retrySec})
+				return
+			}
+		}
 		httputil.WriteError(w, r, http.StatusUnauthorized, "invalid_credentials", "invalid email or password", nil)
 		return
+	}
+	if h.LoginLockout != nil {
+		h.LoginLockout.Reset(lockKey, clientIP)
 	}
 	if u.Banned {
 		httputil.WriteError(w, r, http.StatusForbidden, "user_banned", "this user account has been suspended", nil)
@@ -895,6 +931,18 @@ func (h *Handler) RealtimeStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Upgrade 38: per-project and per-IP active SSE connection caps (trusted-proxy client IP).
+	clientIP := middleware.ResolveClientIP(r)
+	limiter := h.sseLimiter()
+	if scope, ok := limiter.acquire(projectID, clientIP, sseEnvInt("SSE_MAX_CONNS_PER_PROJECT", 100), sseEnvInt("SSE_MAX_CONNS_PER_IP", 20)); !ok {
+		w.Header().Set("Retry-After", "5")
+		httputil.WriteError(w, r, http.StatusTooManyRequests, "sse_connection_limit", "too many active realtime connections for this "+scope, map[string]any{"scope": scope, "retry_after_seconds": 5})
+		return
+	}
+	defer limiter.release(projectID, clientIP)
+
+	lastEventID, hasLastEventID := parseLastEventID(r)
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -914,6 +962,25 @@ func (h *Handler) RealtimeStream(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "event: connected\ndata: %s\n\n", connPayload)
 	flusher.Flush()
 
+	// Upgrade 38: replay missed events (same project + RLS visibility filter as live events).
+	replayedUpTo := lastEventID
+	if hasLastEventID {
+		for _, ev := range h.replayEventsSince(r.Context(), projectID, lastEventID, table) {
+			if ev.ID > replayedUpTo {
+				replayedUpTo = ev.ID
+			}
+			if !h.realtimeEventVisible(r.Context(), projectID, apiKey.Role, subUser, ev) {
+				continue
+			}
+			data, err := json.Marshal(ev)
+			if err != nil {
+				continue
+			}
+			fmt.Fprintf(w, "id: %d\nevent: postgres_changes\ndata: %s\n\n", ev.ID, data)
+		}
+		flusher.Flush()
+	}
+
 	keepalive := time.NewTicker(15 * time.Second)
 	defer keepalive.Stop()
 
@@ -926,6 +993,10 @@ func (h *Handler) RealtimeStream(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprint(w, ": keepalive\n\n")
 			flusher.Flush()
 		case ev := <-ch:
+			// Skip events already delivered via Last-Event-ID replay (subscribed before replay).
+			if hasLastEventID && ev.ID > 0 && ev.ID <= replayedUpTo {
+				continue
+			}
 			// Upgrade 36: enforce project membership + row-level visibility before broadcasting row payloads.
 			if !h.realtimeEventVisible(ctx, projectID, apiKey.Role, subUser, ev) {
 				continue

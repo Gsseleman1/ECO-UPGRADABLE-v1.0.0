@@ -119,9 +119,9 @@ func NewProvisioner(mode, connString, backupDir string, isolationMode ...string)
 		iso = NormalizeIsolationMode(isolationMode[0])
 	}
 	if strings.EqualFold(strings.TrimSpace(mode), "local_postgres") && strings.TrimSpace(connString) != "" {
-		if strings.TrimSpace(backupDir) == "" {
-			backupDir = "/tmp/eco-backups"
-		}
+		// Upgrade 38: durable backup dir (ECO_BACKUP_DIR / BACKUP_DIR / /var/lib/popdeploy/backups,
+		// falling back to ./data/backups when unwritable) instead of volatile /tmp.
+		backupDir = ResolveConfiguredBackupDir(backupDir)
 		return &LocalPostgresProvisioner{
 			connString:    connString,
 			backupDir:     backupDir,

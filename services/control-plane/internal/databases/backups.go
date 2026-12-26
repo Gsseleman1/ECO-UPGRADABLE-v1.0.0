@@ -380,6 +380,33 @@ func (h *Handler) RestoreBackup(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusConflict, "backup_not_restorable", "only completed backups can be restored (current status: "+backup.Status+")", nil)
 		return
 	}
+	// Upgrade 38: execute the real restore (checksum verify + psql --single-transaction ON_ERROR_STOP=1)
+	// before recording success. Failures are reported and never recorded as a successful restore.
+	restoreRes := RestoreResult{Mode: "metadata_only", Details: "provisioner does not support real restore"}
+	if restorer, ok := h.provisioner().(BackupRestorer); ok {
+		res, rerr := restorer.RestoreBackup(r.Context(), db, backup)
+		if rerr != nil {
+			status, code := http.StatusBadGateway, "backup_restore_failed"
+			switch {
+			case errors.Is(rerr, ErrRestoreArtifactMissing):
+				status, code = http.StatusConflict, "backup_artifact_missing"
+			case errors.Is(rerr, ErrRestoreChecksumMismatch):
+				status, code = http.StatusConflict, "backup_checksum_mismatch"
+			case errors.Is(rerr, ErrRestoreNoTarget):
+				status, code = http.StatusServiceUnavailable, "backup_restore_target_unavailable"
+			}
+			_ = h.Store.AppendAuditLog(r.Context(), domain.AuditLog{
+				OrgID: project.OrgID, ProjectID: project.ID, ActorID: actor.ID, ActorEmail: actor.Email,
+				Action: "database.backup_restore_failed", ResourceType: "database_backup", ResourceID: backup.ID,
+				Summary:  fmt.Sprintf("restore of database %s from backup %s failed", db.Name, backup.Label),
+				Metadata: map[string]any{"database_id": db.ID, "backup_id": backup.ID, "error": rerr.Error()},
+			})
+			h.Obs.Log("error", "databases", project.ID, httputil.RequestID(r.Context()), "backup restore failed "+backup.ID, map[string]any{"database_id": db.ID, "error": rerr.Error()})
+			httputil.WriteError(w, r, status, code, rerr.Error(), nil)
+			return
+		}
+		restoreRes = res
+	}
 	now := time.Now().UTC()
 	if db.Status == "paused" {
 		db.Status = "ready"
@@ -400,6 +427,7 @@ func (h *Handler) RestoreBackup(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"restored":    true,
 		"restored_at": now,
+		"restore":     restoreRes,
 		"database":    updatedDB,
 		"backup":      backup,
 	})

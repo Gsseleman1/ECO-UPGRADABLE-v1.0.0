@@ -23,6 +23,9 @@ var (
 
 type Service struct {
 	Store store.Store
+	// Upgrade 38: target Postgres URL for real rehearsal dry-runs and guarded cutover execution.
+	// Empty disables live execution (metadata-only behaviour).
+	TargetDatabaseURL string
 }
 
 type TableInput struct {
@@ -47,6 +50,10 @@ type StartRunInput struct {
 type RehearseInput struct {
 	TargetTables     []TableInput `json:"target_tables,omitempty"`
 	SimulateMismatch bool         `json:"simulate_mismatch,omitempty"`
+	// Upgrade 38: optional SQL DDL to dry-run transactionally (BEGIN ... ROLLBACK) against the target DB.
+	SQL          string `json:"sql,omitempty"`
+	DDL          string `json:"ddl,omitempty"`
+	TargetSchema string `json:"target_schema,omitempty"`
 }
 
 func isValidSourceMode(m string) bool {
@@ -205,13 +212,13 @@ func (s *Service) GeneratePlan(ctx context.Context, projectID, runID string) (do
 	}
 
 	run.Plan = map[string]any{
-		"source_mode":             run.SourceMode,
-		"compatible_items":        compatible,
-		"manual_review_warnings":  warnings,
-		"zero_downtime_sequence":  sequence,
+		"source_mode":              run.SourceMode,
+		"compatible_items":         compatible,
+		"manual_review_warnings":   warnings,
+		"zero_downtime_sequence":   sequence,
 		"estimated_cutover_window": cutoverWindow,
-		"wedge_recommended":       run.SourceMode == "popdeploy_hosting_existing_supabase",
-		"planned_at":              time.Now().UTC().Format(time.RFC3339),
+		"wedge_recommended":        run.SourceMode == "popdeploy_hosting_existing_supabase",
+		"planned_at":               time.Now().UTC().Format(time.RFC3339),
 	}
 	run.Stage = "plan"
 	return s.Store.UpdateMigrationSafetyRun(ctx, run)
@@ -305,15 +312,42 @@ func (s *Service) Rehearse(ctx context.Context, projectID, runID string, in Rehe
 		allPassed = false
 	}
 
-	run.ParityPassed = allPassed
-	run.Stage = "rehearse"
-	run.RehearsalReport = map[string]any{
-		"parity_passed":  allPassed,
+	report := map[string]any{
 		"tables_checked": len(srcTables),
 		"tables_matched": matchedCount,
 		"comparisons":    diffs,
 		"rehearsed_at":   time.Now().UTC().Format(time.RFC3339),
 	}
+	// Upgrade 38: real transactional dry-run when SQL DDL is supplied and a target DB is configured.
+	sqlText := strings.TrimSpace(in.SQL)
+	if sqlText == "" {
+		sqlText = strings.TrimSpace(in.DDL)
+	}
+	if sqlText != "" {
+		if run.SourceSummary == nil {
+			run.SourceSummary = map[string]any{}
+		}
+		run.SourceSummary["ddl_sql"] = sqlText
+		schema := strings.TrimSpace(in.TargetSchema)
+		if schema == "" {
+			schema = s.projectTenantSchema(ctx, projectID)
+		}
+		run.SourceSummary["ddl_target_schema"] = schema
+		if strings.TrimSpace(s.TargetDatabaseURL) != "" {
+			exec := &SQLExecutor{DatabaseURL: s.TargetDatabaseURL}
+			rep := exec.run(ctx, sqlText, schema, false)
+			report["sql_dry_run"] = rep
+			if !rep.Passed {
+				allPassed = false
+			}
+		} else {
+			report["sql_dry_run"] = SQLExecutionReport{Executed: false, Mode: "skipped", Passed: true, Error: "no target database configured; SQL dry-run skipped"}
+		}
+	}
+	run.ParityPassed = allPassed
+	run.Stage = "rehearse"
+	report["parity_passed"] = allPassed
+	run.RehearsalReport = report
 	return s.Store.UpdateMigrationSafetyRun(ctx, run)
 }
 
@@ -340,10 +374,51 @@ func (s *Service) ExecuteCutover(ctx context.Context, projectID, runID string) (
 	if run.Stage != "cutover_approved" || run.CutoverApprovedAt == nil {
 		return domain.MigrationSafetyRun{}, ErrCutoverNotApproved
 	}
+	// Upgrade 38: execute guarded DDL for real when SQL was rehearsed and a target DB is configured.
+	if sqlText := summaryString(run.SourceSummary, "ddl_sql"); sqlText != "" && strings.TrimSpace(s.TargetDatabaseURL) != "" {
+		schema := summaryString(run.SourceSummary, "ddl_target_schema")
+		exec := &SQLExecutor{DatabaseURL: s.TargetDatabaseURL}
+		rep := exec.run(ctx, sqlText, schema, true)
+		if run.Plan == nil {
+			run.Plan = map[string]any{}
+		}
+		run.Plan["cutover_execution"] = rep
+		if !rep.Passed {
+			run.Stage = "cutover_failed"
+			_, _ = s.Store.UpdateMigrationSafetyRun(ctx, run)
+			return run, fmt.Errorf("%w: %s", ErrCutoverExecutionFailed, rep.Error)
+		}
+	}
 	now := time.Now().UTC()
 	run.CutoverAt = &now
 	run.Stage = "cutover_live"
 	return s.Store.UpdateMigrationSafetyRun(ctx, run)
+}
+
+func summaryString(m map[string]any, key string) string {
+	if m == nil {
+		return ""
+	}
+	if v, ok := m[key].(string); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
+}
+
+// projectTenantSchema returns the project's dedicated non-public tenant schema, if any, so DDL is
+// scoped away from the control-plane public schema.
+func (s *Service) projectTenantSchema(ctx context.Context, projectID string) string {
+	dbs, err := s.Store.ListDatabases(ctx, projectID)
+	if err != nil {
+		return ""
+	}
+	for _, db := range dbs {
+		sc := strings.TrimSpace(db.TenantSchema)
+		if sc != "" && !strings.EqualFold(sc, "public") && schemaIdentRe.MatchString(sc) {
+			return sc
+		}
+	}
+	return ""
 }
 
 func (s *Service) Rollback(ctx context.Context, projectID, runID, reason string) (domain.MigrationSafetyRun, error) {

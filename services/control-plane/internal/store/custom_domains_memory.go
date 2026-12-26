@@ -118,3 +118,15 @@ func (s *MemoryStore) DeleteCustomDomain(_ context.Context, projectID, domainID 
 	delete(s.customDomains, domainID)
 	return nil
 }
+
+// ListAllCustomDomains returns every custom domain across projects (Upgrade 38 background re-verification).
+func (s *MemoryStore) ListAllCustomDomains(_ context.Context) ([]domain.CustomDomain, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]domain.CustomDomain, 0, len(s.customDomains))
+	for _, d := range s.customDomains {
+		out = append(out, d)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}

@@ -244,6 +244,14 @@ func (h *Handler) DeleteObject(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		decodedKey = r.PathValue("objectKey")
 	}
+	// Upgrade 38: in live mode delete from R2 first and surface backend failures (502) instead of
+	// dropping only the metadata and reporting success.
+	if c := h.client(); c != nil && strings.EqualFold(c.Mode(), "live") && bucket.Name != "" {
+		if err := c.DeleteObject(r.Context(), bucket.Name, decodedKey); err != nil {
+			httputil.WriteError(w, r, http.StatusBadGateway, "storage_backend_error", "object storage backend failed to delete the object", nil)
+			return
+		}
+	}
 	if err := h.Store.DeleteObject(r.Context(), bucketID, decodedKey); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			httputil.WriteError(w, r, http.StatusNotFound, "object_not_found", "R2 object not found", nil)

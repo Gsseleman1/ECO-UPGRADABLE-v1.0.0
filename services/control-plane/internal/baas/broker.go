@@ -16,6 +16,10 @@ type RealtimeBroker struct {
 	mu     sync.RWMutex
 	subs   map[string]map[uint64]realtimeSub
 	nextID uint64
+
+	// Upgrade 38: bounded per-project replay ring buffer for Last-Event-ID resumption.
+	replayMu sync.Mutex
+	replay   map[string][]domain.ProjectRealtimeEvent
 }
 
 func NewRealtimeBroker() *RealtimeBroker {
@@ -54,6 +58,7 @@ func (b *RealtimeBroker) Publish(projectID string, ev domain.ProjectRealtimeEven
 	if b == nil || projectID == "" {
 		return
 	}
+	b.recordReplay(projectID, ev)
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	for _, sub := range b.subs[projectID] {

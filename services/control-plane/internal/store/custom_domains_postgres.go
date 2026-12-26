@@ -95,3 +95,21 @@ func (s *PostgresStore) DeleteCustomDomain(ctx context.Context, projectID, domai
 	}
 	return nil
 }
+
+// ListAllCustomDomains returns every custom domain across projects (Upgrade 38 background re-verification).
+func (s *PostgresStore) ListAllCustomDomains(ctx context.Context) ([]domain.CustomDomain, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+customDomainCols+` FROM custom_domains ORDER BY created_at ASC`)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	defer rows.Close()
+	out := []domain.CustomDomain{}
+	for rows.Next() {
+		d, err := scanCustomDomain(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}

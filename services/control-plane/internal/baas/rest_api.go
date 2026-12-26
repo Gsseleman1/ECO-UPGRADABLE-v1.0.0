@@ -322,7 +322,7 @@ func pgRLSContext(projectID, keyRole string, user *EndUserClaims) rlsSessionCont
 }
 
 func (h *Handler) pgQueryRows(ctx context.Context, uri string, rls rlsSessionContext, build func() (string, []any)) ([]map[string]any, error) {
-	conn, err := h.connectProjectPostgres(ctx, uri)
+	conn, err := h.connectProjectPostgres(ctx, rls.ProjectID, uri)
 	if err != nil {
 		return nil, err
 	}

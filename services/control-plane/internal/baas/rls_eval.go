@@ -9,7 +9,6 @@ import (
 
 	"github.com/eco-upgradable/control-plane/internal/domain"
 	"github.com/eco-upgradable/control-plane/internal/httputil"
-	"github.com/jackc/pgx/v5"
 )
 
 // blockedAnonTables prevents anon/publishable keys from querying internal PopDeploy control-plane tables.
@@ -119,18 +118,20 @@ func isUsablePostgresURI(raw string) bool {
 	return true
 }
 
-func (h *Handler) connectProjectPostgres(ctx context.Context, uri string) (*pgx.Conn, error) {
+// connectProjectPostgres acquires a pooled connection for the tenant target (Upgrade 38).
+// The SSRF / private-network validation still runs before any connection is opened or reused.
+func (h *Handler) connectProjectPostgres(ctx context.Context, projectID, uri string) (tenantConn, error) {
 	if err := httputil.ValidatePublicPostgresURL(ctx, uri, h.AllowPrivateNetworkProbes); err != nil {
 		return nil, err
 	}
-	cfg, err := pgx.ParseConfig(uri)
-	if err != nil {
-		return nil, errors.New("invalid database connection url")
+	return h.tenantPools().acquire(ctx, projectID, uri)
+}
+
+func (h *Handler) tenantPools() *TenantPoolManager {
+	if h.TenantPools != nil {
+		return h.TenantPools
 	}
-	cfg.DefaultQueryExecMode = pgx.QueryExecModeExec
-	connCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	return pgx.ConnectConfig(connCtx, cfg)
+	return DefaultTenantPoolManager()
 }
 
 func (h *Handler) applyRLSSQLToLiveDB(ctx context.Context, projectID, schemaName, tableName, sqlText string) error {
@@ -145,7 +146,7 @@ func (h *Handler) applyRLSSQLToLiveDB(ctx context.Context, projectID, schemaName
 	} else if schemaName != "" && !strings.EqualFold(schemaName, target.Schema) {
 		return errors.New("schema_name does not match the project's tenant schema; policy saved in metadata only")
 	}
-	conn, err := h.connectProjectPostgres(ctx, uri)
+	conn, err := h.connectProjectPostgres(ctx, projectID, uri)
 	if err != nil {
 		return fmt.Errorf("connect live db: %w", err)
 	}

@@ -423,11 +423,19 @@ type simulateRequest struct {
 func (h *Handler) runEvaluation(w http.ResponseWriter, r *http.Request, projectID string, req simulateRequest, defaultRecord bool) {
 	policy, err := h.Store.GetWafPolicy(r.Context(), projectID)
 	if err != nil {
+		if publicWAFRequest(r) && FailClosed() {
+			writeRulesUnavailable(w, r)
+			return
+		}
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to load WAF policy", nil)
 		return
 	}
 	rules, err := h.Store.ListWafRules(r.Context(), projectID)
 	if err != nil {
+		if publicWAFRequest(r) && FailClosed() {
+			writeRulesUnavailable(w, r)
+			return
+		}
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to load WAF rules", nil)
 		return
 	}
@@ -575,11 +583,19 @@ func (h *Handler) PublicManifestJSON(w http.ResponseWriter, r *http.Request) {
 	gen := h.manifests.generation(projectID)
 	policy, err := h.Store.GetWafPolicy(r.Context(), projectID)
 	if err != nil {
+		if FailClosed() {
+			writeRulesUnavailable(w, r)
+			return
+		}
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to load WAF policy", nil)
 		return
 	}
 	allRules, err := h.Store.ListWafRules(r.Context(), projectID)
 	if err != nil {
+		if FailClosed() {
+			writeRulesUnavailable(w, r)
+			return
+		}
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to load WAF rules", nil)
 		return
 	}

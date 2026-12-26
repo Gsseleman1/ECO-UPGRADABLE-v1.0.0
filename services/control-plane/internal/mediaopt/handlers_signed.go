@@ -249,13 +249,17 @@ func (h *Handler) SignedUpload(w http.ResponseWriter, r *http.Request) {
 	if maxBytes <= 0 {
 		maxBytes = 25 << 20
 	}
+	// Upgrade 38: strict server-side object cap regardless of the token's max_bytes.
+	if capBytes := MaxObjectBytes(); capBytes < maxBytes {
+		maxBytes = capBytes
+	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
 	if err != nil {
 		httputil.WriteError(w, r, http.StatusBadRequest, "read_failed", "failed to read upload payload", nil)
 		return
 	}
 	if int64(len(raw)) > maxBytes {
-		httputil.WriteError(w, r, http.StatusRequestEntityTooLarge, "payload_too_large", "upload exceeds signed token max_bytes", map[string]any{
+		httputil.WriteError(w, r, http.StatusRequestEntityTooLarge, "payload_too_large", "upload exceeds the maximum allowed object size", map[string]any{
 			"max_bytes": maxBytes,
 		})
 		return
@@ -269,7 +273,16 @@ func (h *Handler) SignedUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.Blobs.Put(r.Context(), projectID, tok.BucketName, tok.ObjectKey, reqCT, raw); err != nil {
-		httputil.WriteError(w, r, http.StatusInternalServerError, "storage_write_failed", "failed to persist uploaded bytes", nil)
+		// Upgrade 38: surface backend failures instead of pretending the write succeeded. The signed
+		// token is NOT consumed so the client can retry.
+		switch {
+		case errors.Is(err, ErrObjectTooLarge):
+			httputil.WriteError(w, r, http.StatusRequestEntityTooLarge, "payload_too_large", err.Error(), nil)
+		case errors.Is(err, ErrStorageBackend):
+			httputil.WriteError(w, r, http.StatusBadGateway, "storage_backend_error", "object storage backend rejected the upload", nil)
+		default:
+			httputil.WriteError(w, r, http.StatusInternalServerError, "storage_write_failed", "failed to persist uploaded bytes", nil)
+		}
 		return
 	}
 	if h.Cache != nil {
