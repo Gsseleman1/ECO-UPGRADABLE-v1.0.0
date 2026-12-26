@@ -129,33 +129,6 @@ func (h *Handler) resolveBucket(ctx context.Context, projectID, idOrName string)
 	return domain.R2Bucket{}, store.ErrNotFound
 }
 
-// syncLiveObjects mirrors objects that exist in Cloudflare R2 (bounded to 20
-// pages of 1000) into the control-plane store so listings and usage include
-// objects uploaded outside PopDeploy. Errors are ignored: the stored view is
-// still served.
-func (h *Handler) syncLiveObjects(ctx context.Context, bucket domain.R2Bucket) {
-	if !h.liveMode() {
-		return
-	}
-	token := ""
-	for page := 0; page < 20; page++ {
-		out, err := h.client().ListObjectsV2(ctx, bucket.Name, ListObjectsInput{ContinuationToken: token, MaxKeys: 1000})
-		if err != nil {
-			return
-		}
-		for _, o := range out.Contents {
-			_, _ = h.Store.UpsertObject(ctx, domain.R2Object{
-				BucketID: bucket.ID, ObjectKey: o.Key, ContentType: "application/octet-stream",
-				SizeBytes: o.Size, ETag: o.ETag, UploadedAt: o.LastModified,
-			})
-		}
-		if !out.IsTruncated || out.NextContinuationToken == "" {
-			return
-		}
-		token = out.NextContinuationToken
-	}
-}
-
 // remoteBucketState reports whether the bucket exists in Cloudflare R2.
 // known is false when the answer cannot be determined (stub mode, credentials or network errors).
 func (h *Handler) remoteBucketState(ctx context.Context, name string) (exists, known bool) {

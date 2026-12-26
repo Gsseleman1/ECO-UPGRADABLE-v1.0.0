@@ -154,6 +154,7 @@ import type {
   StarterTemplateStep,
   TemplateLaunch,
 } from "@eco/shared-types";
+import { parseStorageConfirmError } from "@/lib/storage-confirm-errors";
 import { DEMO_USERS, hasMinRole, INITIAL_DEMO_STATE } from "./demo-data";
 import {
   RequestTimeoutError,
@@ -1108,7 +1109,14 @@ class EcoApiClient {
         if (bearer && !bearer.startsWith("demo_jwt_")) headers["Authorization"] = "Bearer " + bearer;
         const res = await fetchWithTimeout(getApiBaseUrl() + path, { ...init, headers });
         const text = await res.text();
-        const json = text ? JSON.parse(text) : {};
+        const isConfirmUpload = path.endsWith("/objects/confirm");
+        let json: unknown;
+        if (isConfirmUpload && !res.ok) {
+          // Preserve the HTTP error even when a proxy returns a non-JSON body.
+          json = {};
+        } else {
+          json = text ? JSON.parse(text) : {};
+        }
         if (!res.ok) {
           if (res.status === 401 && !path.startsWith("/api/v1/auth/login")) {
             clearStoredSession();
@@ -1116,6 +1124,10 @@ class EcoApiClient {
             emitUnauthorized();
           }
           if (isTransientStatus(res.status)) retryDelayMs = parseRetryAfterMs(res.headers.get("retry-after"));
+          if (isConfirmUpload) {
+            const parsed = parseStorageConfirmError(res.status, text);
+            throw new ApiClientError(res.status, parsed.code, parsed.message, parsed.requestId, parsed.details);
+          }
           const env = json as ApiErrorEnvelope;
           throw new ApiClientError(
             res.status,

@@ -6,6 +6,16 @@
 
 ---
 
+## Upgrade 43 — Storage Confirmation Errors & Content-Type Preservation (December 27, 2026)
+
+- **Confirm modal errors (`apps/console/src/app/storage/page.tsx`, `apps/console/src/components/storage/ConfirmUploadError.tsx`, `apps/console/src/lib/storage-confirm-errors.ts`, `apps/console/src/lib/api.ts`):**
+  - Previously a failed confirmation only sent a transient toast (4.2 seconds), and the modal itself showed no error. The standard nested API error (`error.code` / `error.message`) was parsed correctly, but flat error bodies lost their message and non-JSON proxy errors were reported as a network failure.
+  - Every confirmation failure (`409 upload_not_complete`, `502`, other non-2xx responses, and network errors) now shows an inline `role="alert"` banner inside the modal and an error toast. The modal stays open with the same upload URL so the user can upload the file and retry. Toasts render above modals.
+- **Object Content-Type preservation (`internal/storage/upgrade43_object_sync.go`, `internal/storage/bucket_sync.go`, `internal/storage/upgrade40_confirm.go`, `internal/store/upgrade43_object_sync.go`):**
+  - Root cause: confirmation correctly saved the Content-Type returned by R2 `HeadObject`, and both stores persisted and returned `content_type`. However, every live object listing and usage request ran `syncLiveObjects`, which upserted every object with `application/octet-stream` because R2 `ListObjectsV2` does not return Content-Type.
+  - Synchronization now preserves known content types for unchanged objects and uses bounded concurrent `HeadObject` requests for new or changed objects and for previously overwritten rows. Existing production rows are repaired automatically on the next listing; no database migration is required. Atomic Postgres and memory sync writes prevent a stale listing from overwriting a concurrent confirmation. `application/octet-stream` remains the fallback only for unknown or genuinely binary objects.
+- **Tests:** `internal/server/upgrade43_storage_content_type_test.go` covers confirmation and listing in memory and Postgres, including legacy repair, external objects, changed objects, and concurrent writes. `apps/console/e2e/upgrade43-storage.spec.ts` covers modal errors, toast visibility, retry, and rendered content types.
+
 ## Upgrade 42 — Live R2 Confirm Verification, Bucket Tenant Isolation & SigV4 Hardening (December 27, 2026)
 
 - **Confirm upload verification (`internal/storage/cloudflare_client.go`, `internal/storage/upgrade42_r2_head.go`, `internal/storage/upgrade40_confirm.go`):**

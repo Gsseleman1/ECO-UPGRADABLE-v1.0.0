@@ -17,6 +17,8 @@ import { useConsole } from "@/components/ConsoleProvider";
 import { BucketInsights } from "@/components/BucketInsights";
 import { EdgeImageOptimizerPanel } from "@/components/storage/EdgeImageOptimizerPanel";
 import { SignedR2Panel } from "@/components/storage/SignedR2Panel";
+import { ConfirmUploadError } from "@/components/storage/ConfirmUploadError";
+import { describeStorageConfirmError, displayObjectContentType, type ConfirmErrorView } from "@/lib/storage-confirm-errors";
 import {
   ActionButton,
   CopyButton,
@@ -54,6 +56,9 @@ export default function StoragePage() {
   const [sizeBytes, setSizeBytes] = useState("16384");
   const [presigning, setPresigning] = useState(false);
   const [lastPresign, setLastPresign] = useState<PresignResponse | null>(null);
+  const [confirmError, setConfirmError] = useState<ConfirmErrorView | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const confirmingRef = useRef(false);
 
   const activeProjectId = activeProject?.id || null;
 
@@ -64,6 +69,7 @@ export default function StoragePage() {
     setSelectedBucketId(null);
     setObjects([]);
     setLastPresign(null);
+    setConfirmError(null);
     setLastUploaded(null);
     setLoadedProjectId(null);
   }, [activeProjectId]);
@@ -167,6 +173,7 @@ export default function StoragePage() {
     e.preventDefault();
     if (!activeProject || !selectedBucketId) return;
     setPresigning(true);
+    setConfirmError(null);
     try {
       const res = await apiClient.presignObject(activeProject.id, selectedBucketId, {
         object_key: objectKey.trim(),
@@ -185,18 +192,43 @@ export default function StoragePage() {
   };
 
 
+  const closePresignModal = () => {
+    setPresignOpen(false);
+    setConfirmError(null);
+  };
+
   const handleConfirmUpload = async () => {
-    if (!activeProject || !selectedBucketId || !lastPresign) return;
+    if (!activeProject || !selectedBucketId || !lastPresign || confirmingRef.current) return;
+    const targetProjectId = activeProject.id;
+    const targetBucketId = selectedBucketId;
+    confirmingRef.current = true;
+    setConfirming(true);
+    setConfirmError(null);
     try {
-      await apiClient.confirmObjectUpload(activeProject.id, selectedBucketId, {
+      const result = await apiClient.confirmObjectUpload(targetProjectId, targetBucketId, {
         object_key: lastPresign.object.object_key,
         content_type: lastPresign.object.content_type,
         size_bytes: lastPresign.object.size_bytes,
       });
-      await loadObjects(selectedBucketId);
-      notify("Upload recorded", "success", lastPresign.object.object_key);
+      if (!result || result.recorded === false) {
+        throw new Error("The server did not record the uploaded object. Please try again.");
+      }
     } catch (err) {
-      handleError(err, "Upload is not complete yet");
+      const view = describeStorageConfirmError(err);
+      if (activeProjectIdRef.current === targetProjectId) setConfirmError(view);
+      notify(view.title, "error", view.detail || view.message);
+      confirmingRef.current = false;
+      setConfirming(false);
+      return;
+    }
+    try {
+      if (activeProjectIdRef.current === targetProjectId) {
+        notify("Upload recorded", "success", lastPresign.object.object_key);
+        await loadObjects(targetBucketId);
+      }
+    } finally {
+      confirmingRef.current = false;
+      setConfirming(false);
     }
   };
 
@@ -376,7 +408,7 @@ export default function StoragePage() {
                     </span>
                   )}
                 </div>
-                <ActionButton size="sm" onClick={() => { setLastPresign(null); setPresignOpen(true); }}>
+                <ActionButton size="sm" onClick={() => { setLastPresign(null); setConfirmError(null); setPresignOpen(true); }}>
                   <Upload className="h-3.5 w-3.5" />
                   Generate Presigned Upload URL
                 </ActionButton>
@@ -406,7 +438,7 @@ export default function StoragePage() {
                       {objects.map((o) => (
                         <tr key={o.id} className="hover:bg-zinc-900/40">
                           <td className="px-5 py-3.5 font-mono text-zinc-100">{o.object_key}</td>
-                          <td className="px-5 py-3.5 font-mono text-zinc-400">{o.content_type}</td>
+                          <td className="px-5 py-3.5 font-mono text-zinc-400" data-testid="storage-object-content-type">{displayObjectContentType(o)}</td>
                           <td className="px-5 py-3.5 font-mono text-zinc-200">{formatBytes(o.size_bytes)}</td>
                           <td className="px-5 py-3.5 font-mono text-zinc-500">{o.etag}</td>
                           <td className="px-5 py-3.5 text-right">
@@ -490,7 +522,7 @@ export default function StoragePage() {
         open={presignOpen}
         title="Generate Presigned R2 Upload URL"
         description="Creates an AWS4-HMAC-SHA256 signed PUT URL (15m TTL) and registers the object key."
-        onClose={() => setPresignOpen(false)}
+        onClose={closePresignModal}
       >
         <form onSubmit={handlePresign} className="space-y-4 text-xs">
           <div>
@@ -541,15 +573,17 @@ export default function StoragePage() {
                 size="sm"
                 variant="secondary"
                 data-testid="confirm-upload-btn"
+                loading={confirming}
                 onClick={() => void handleConfirmUpload()}
               >
                 Record uploaded object
               </ActionButton>
+              {confirmError && <ConfirmUploadError error={confirmError} />}
             </div>
           )}
 
           <div className="flex justify-end gap-2 pt-2">
-            <ActionButton variant="secondary" onClick={() => setPresignOpen(false)}>Close</ActionButton>
+            <ActionButton variant="secondary" onClick={closePresignModal}>Close</ActionButton>
             <ActionButton type="submit" loading={presigning}>Generate URL</ActionButton>
           </div>
         </form>

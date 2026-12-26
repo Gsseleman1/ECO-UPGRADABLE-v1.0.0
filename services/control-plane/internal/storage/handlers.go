@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/eco-upgradable/control-plane/internal/billing"
@@ -26,6 +27,9 @@ type Handler struct {
 	Client    R2Client
 	pendingMu sync.Mutex
 	pending   map[string]pendingUpload
+	// Upgrade 43: objects whose R2 HeadObject confirmed generic binary content.
+	genericTypes     sync.Map
+	genericTypeCount atomic.Int64
 	// Upgrade 1: optional per-plan quota guardrails (nil = disabled)
 	Quotas *billing.QuotaGuard
 }

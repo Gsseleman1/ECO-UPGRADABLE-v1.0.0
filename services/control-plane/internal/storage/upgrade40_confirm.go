@@ -100,8 +100,19 @@ func (h *Handler) ConfirmObjectUpload(w http.ResponseWriter, r *http.Request) {
 			// Upgrade 42: trust R2's Content-Length, including 0-byte objects.
 			size = head.ContentLength
 		}
-		if head.ContentType != "" {
-			ct = head.ContentType
+		if headCT := strings.TrimSpace(head.ContentType); headCT != "" {
+			// R2's stored Content-Type is authoritative for live objects.
+			ct = headCT
+		} else if strings.TrimSpace(req.ContentType) == "" && (!hasPending || strings.TrimSpace(pending.ContentType) == "") {
+			// HEAD omitted the type: keep any type already recorded for this object.
+			if existing, lerr := h.Store.ListObjects(r.Context(), bucket.ID); lerr == nil {
+				for _, o := range existing {
+					if o.ObjectKey == key && knownContentType(o.ContentType) {
+						ct = strings.TrimSpace(o.ContentType)
+						break
+					}
+				}
+			}
 		}
 		if head.ETag != "" {
 			etag = head.ETag
@@ -128,5 +139,7 @@ func (h *Handler) ConfirmObjectUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.forgetPendingUpload(bucket.ID, key)
+	// A new confirmation invalidates any cached generic-type observation.
+	h.genericTypes.Delete(pendingKey(bucket.ID, key))
 	httputil.WriteJSON(w, http.StatusCreated, map[string]any{"object": obj, "recorded": true, "r2_mode": h.client().Mode()})
 }
