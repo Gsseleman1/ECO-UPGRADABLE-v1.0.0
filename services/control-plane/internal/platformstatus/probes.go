@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/eco-upgradable/control-plane/internal/domain"
@@ -201,9 +202,13 @@ func (h *Handler) RunPlatformProbes(w http.ResponseWriter, r *http.Request) {
 // StartBackgroundProbes launches a non-blocking background goroutine that executes an initial
 // synthetic journey probe sweep shortly after startup (so /probes never stays unprobed after a deploy)
 // and repeats on the configured interval until ctx is cancelled.
-func (h *Handler) StartBackgroundProbes(ctx context.Context, initialDelay, interval time.Duration, logger *slog.Logger) {
+// The returned channel closes once the initial sweep and its cache invalidation have finished,
+// or if the worker stops before completing that sweep.
+func (h *Handler) StartBackgroundProbes(ctx context.Context, initialDelay, interval time.Duration, logger *slog.Logger) <-chan struct{} {
+	initialDone := make(chan struct{})
 	if h == nil || h.Store == nil {
-		return
+		close(initialDone)
+		return initialDone
 	}
 	if initialDelay < 0 {
 		initialDelay = 12 * time.Second
@@ -224,6 +229,9 @@ func (h *Handler) StartBackgroundProbes(ctx context.Context, initialDelay, inter
 		}
 	}
 	go func() {
+		var initialOnce sync.Once
+		finishInitial := func() { initialOnce.Do(func() { close(initialDone) }) }
+		defer finishInitial()
 		if initialDelay > 0 {
 			timer := time.NewTimer(initialDelay)
 			select {
@@ -237,6 +245,7 @@ func (h *Handler) StartBackgroundProbes(ctx context.Context, initialDelay, inter
 			return
 		}
 		runSweep("startup")
+		finishInitial()
 
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
@@ -249,6 +258,7 @@ func (h *Handler) StartBackgroundProbes(ctx context.Context, initialDelay, inter
 			}
 		}
 	}()
+	return initialDone
 }
 
 func (h *Handler) runOneProbe(

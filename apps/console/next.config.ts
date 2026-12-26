@@ -10,7 +10,7 @@ const contentSecurityPolicy = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data: https:",
-  "connect-src 'self' https://api.popdeploy.dev https://*.popdeploy.dev wss://api.popdeploy.dev wss://*.popdeploy.dev https://challenges.cloudflare.com http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*",
+  "connect-src 'self' https://api.popdeploy.dev https://*.popdeploy.dev wss://api.popdeploy.dev wss://*.popdeploy.dev https://challenges.cloudflare.com" + (isDev ? " http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*" : ""),
   "frame-src https://challenges.cloudflare.com",
   "worker-src 'self' blob:",
   "media-src 'self' blob: data:",
