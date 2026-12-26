@@ -899,6 +899,7 @@ func (h *Handler) RealtimeStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
+	httputil.ClearStreamDeadlines(w)
 
 	ch, unsub := h.broker().Subscribe(projectID, table)
 	defer unsub()

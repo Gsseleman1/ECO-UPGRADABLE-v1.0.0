@@ -244,6 +244,7 @@ func (h *Handler) StreamBuildLogs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
+	httputil.ClearStreamDeadlines(w)
 	w.WriteHeader(http.StatusOK)
 
 	flusher, _ := w.(http.Flusher)

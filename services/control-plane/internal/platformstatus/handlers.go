@@ -36,8 +36,8 @@ type Handler struct {
 
 func (h *Handler) ensureCaches() {
 	h.cacheOnce.Do(func() {
-		h.statusCache = observability.NewTTLCache[cachedJSONPayload](10 * time.Second)
-		h.probesCache = observability.NewTTLCache[cachedJSONPayload](15 * time.Second)
+		h.statusCache = observability.NewSWRCache[cachedJSONPayload](10*time.Second, 90*time.Second)
+		h.probesCache = observability.NewSWRCache[cachedJSONPayload](15*time.Second, 90*time.Second)
 	})
 }
 

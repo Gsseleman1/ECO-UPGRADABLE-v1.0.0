@@ -24,6 +24,9 @@ type Manager struct {
 	StepDelay time.Duration
 	Logger    *slog.Logger
 
+	// AckHeartbeat is the JetStream in-progress heartbeat interval (default 20s).
+	AckHeartbeat time.Duration
+
 	// Batch 4
 	Obs    *observability.Hub
 	Events EventEmitter
@@ -109,6 +112,10 @@ func (m *Manager) handle(ctx context.Context, d Delivery) {
 	m.Obs.SetJob(env.JobID, env.Type, "running")
 	m.Obs.Log("info", "jobs", env.ProjectID, "", fmt.Sprintf("job running: %s (attempt %d)", env.Type, attempt), map[string]any{"job_id": env.JobID})
 
+	// Upgrade 37: keep the JetStream ack deadline alive while long builds (> AckWait 60s) run,
+	// so the message is never redelivered and double-executed.
+	stopHeartbeat := StartAckHeartbeat(d, m.AckHeartbeat)
+	defer stopHeartbeat()
 	var err error
 	switch env.Subject {
 	case SubjectDeployments:
@@ -121,6 +128,7 @@ func (m *Manager) handle(ctx context.Context, d Delivery) {
 		err = fmt.Errorf("unknown subject %s", env.Subject)
 	}
 
+	stopHeartbeat()
 	if err == nil {
 		m.Registry.MarkCompleted(env.JobID)
 		m.persist(env.JobID)

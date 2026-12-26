@@ -146,6 +146,9 @@ func (d *natsDelivery) Nak(delay time.Duration) error {
 }
 func (d *natsDelivery) Term() error { return d.msg.Term() }
 
+// InProgress resets the JetStream ack-wait timer while a long build is still executing.
+func (d *natsDelivery) InProgress() error { return d.msg.InProgress() }
+
 func (b *NATSJetStreamBus) Subscribe(ctx context.Context, subject string, handler Handler) error {
 	durable := "eco_" + sanitizeDurable(subject)
 	cons, err := b.stream.CreateOrUpdateConsumer(ctx, jetstream.ConsumerConfig{

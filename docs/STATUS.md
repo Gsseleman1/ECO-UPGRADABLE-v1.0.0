@@ -6,6 +6,26 @@
 
 ---
 
+## Upgrade 37 — P0/P1 Hardening: Live Reliability, Rate Limiting, Latency & Build Job Durability (December 26, 2026)
+
+Hardening-only release (no new features) focused on production reliability under load, multi-replica correctness, and recovery from interrupted builds.
+
+- **Trusted-proxy client IP & multi-replica Redis rate limiting (`internal/middleware/clientip.go`, `ratelimit.go`, `redis_pool.go`):**
+  - `X-Forwarded-For`, `CF-Connecting-IP`, `True-Client-IP` and `X-Real-IP` are honored only when the immediate TCP peer is a trusted proxy. `TRUSTED_PROXIES` accepts comma-separated IPs/CIDRs, `private`, or `none`. When unset (`auto`), loopback, RFC1918/ULA private, link-local and CGNAT (`100.64.0.0/10`) peers are trusted, which matches Railway/Cloudflare edge sidecars. A direct public client that sends a random `X-Forwarded-For` can no longer mint fresh rate-limit buckets.
+  - Behind a trusted proxy the client is the right-most `X-Forwarded-For` hop that is not itself trusted, so client-supplied values to its left are ignored.
+  - Redis/Upstash rate limiting now reuses a bounded pool of TCP/TLS connections (previously one dial per request), pipelines `INCR` + `EXPIRE ... NX`, retries once on a stale pooled connection, and opens a 2s circuit breaker during a Redis outage before falling back to the in-memory counter. `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`, `X-RateLimit-Backend` and `Retry-After` stay accurate. The route limiter shares one Redis client instead of allocating one per request.
+- **Stale-while-revalidate caches & pgxpool tuning (`internal/observability/ttlcache.go`, `internal/platformstatus/handlers.go`, `internal/evidence/handlers.go`, `internal/store/pool_tuning.go`, `postgres.go`):**
+  - `NewSWRCache(ttl, staleGrace)`: `/platform/status` (10s fresh), `/platform/probes` and `/platform/evidence` (15s fresh) keep entries servable for a 90s stale grace window. A request in that window gets the stale payload immediately while exactly one background refresh (15s timeout, panic recovery) reloads it, removing the multi-second cold-miss stall. `Invalidate`/`InvalidateAll` clear fresh and stale entries and bump a generation so an in-flight refresh cannot resurrect data from before a mutation.
+  - pgxpool defaults: `PG_MAX_CONNS=25` (was a fixed 15), `PG_MIN_CONNS=2`, `PG_MAX_CONN_LIFETIME=30m`, `PG_MAX_CONN_IDLE_TIME=5m`, `PG_HEALTH_CHECK_PERIOD=30s`, and `PG_STATEMENT_TIMEOUT_MS=30000` applied as the `statement_timeout` runtime parameter so runaway queries cannot hold pool connections.
+- **HTTP timeouts, graceful shutdown & fail-fast production DB boot (`cmd/server/main.go`, `internal/store/boot.go`, `internal/httputil/streaming.go`):**
+  - `http.Server` now sets `ReadHeaderTimeout` 10s, `ReadTimeout` 30s, `WriteTimeout` 60s and `IdleTimeout` 120s (overridable via `HTTP_*_TIMEOUT`). Realtime SSE, live build-log SSE and observability log streams call `ClearStreamDeadlines`, which clears per-request deadlines through `http.ResponseController`, so streams are not cut at 60s.
+  - `SIGTERM`/`SIGINT` drain timeout increased from 5s to 20s (`SHUTDOWN_TIMEOUT`). Shutdown stops accepting connections, cancels background workers and the build runner, then explicitly flushes durable telemetry (`telemetry_flushed_on_shutdown`) before the deferred Postgres pool close.
+  - In production (`config.IsProductionEnv`, same check as Upgrade 36), an empty `DATABASE_URL` or Postgres unreachable after 3 attempts (~3s backoff) exits with `production_database_unavailable` instead of falling back to in-memory storage. Development and tests still fall back to memory.
+- **Build job durability (`internal/jobs/ack_heartbeat.go`, `nats_bus.go`, `manager.go`, `internal/deployments/stuck_sweeper.go`, `internal/store/stuck_sweep_*.go`):**
+  - While a JetStream job is executing, the worker calls `msg.InProgress()` every 20s (well under the 60s `AckWait`) and stops when the handler finishes, so builds longer than 60s are not redelivered and double-executed. The in-memory bus is unaffected.
+  - A background sweeper (`STUCK_DEPLOYMENT_SWEEP_INTERVAL` default 1m, `STUCK_DEPLOYMENT_MAX_AGE` default 15m) marks deployments stuck in `queued`/`building`, and Git build runs stuck in `queued`/`running`, as `failed` with reason `build_timed_out_or_interrupted`. Updates are conditional on the current status, and each change writes a `deployment.failed_stuck` / `build_run.failed_stuck` audit entry.
+- **Tests:** `internal/integration/upgrade37_hardening_test.go` plus unit tests in `internal/middleware`, `internal/observability`, `internal/jobs`, `internal/deployments` and `internal/store` cover spoofed forwarding headers, Redis pooling/concurrency/transient fallback, SWR latency and single-flight refresh, invalidation races, production boot failure, pgxpool statement timeout, SSE surviving `WriteTimeout`, shutdown telemetry flush, the stuck sweeper on memory and Postgres, and the NATS heartbeat lifecycle.
+
 ## Upgrade 36 — P0 Hardening: Tenant Isolation, Security & Release Correctness (December 26, 2026)
 
 Hardening-only release (no new features) to bring existing BaaS, storage, realtime and release flows to production-grade isolation.

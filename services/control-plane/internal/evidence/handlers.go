@@ -31,7 +31,7 @@ type Handler struct {
 
 func (h *Handler) ensureCache() {
 	h.cacheOnce.Do(func() {
-		h.cache = observability.NewTTLCache[cachedEvidencePayload](15 * time.Second)
+		h.cache = observability.NewSWRCache[cachedEvidencePayload](15*time.Second, 90*time.Second)
 	})
 }
 

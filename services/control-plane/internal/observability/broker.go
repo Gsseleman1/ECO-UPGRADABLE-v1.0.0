@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/eco-upgradable/control-plane/internal/domain"
+	"github.com/eco-upgradable/control-plane/internal/httputil"
 	"github.com/eco-upgradable/control-plane/internal/identity"
 )
 
@@ -166,6 +167,7 @@ func (h *Handler) StreamProjectLogs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
+	httputil.ClearStreamDeadlines(w)
 	w.WriteHeader(http.StatusOK)
 
 	flusher, _ := w.(http.Flusher)

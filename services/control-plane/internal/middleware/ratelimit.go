@@ -1,12 +1,9 @@
 package middleware
 
 import (
-	"bufio"
 	"crypto/sha256"
-	"crypto/tls"
 	"encoding/hex"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -30,6 +27,10 @@ type APIRateLimiter struct {
 
 	mu      sync.Mutex
 	buckets map[string]memBucket
+
+	// Upgrade 37: pooled Redis connections shared across requests.
+	poolOnce sync.Once
+	rpool    *redisPool
 }
 
 type memBucket struct {
@@ -106,16 +107,8 @@ func actorOrIPKey(r *http.Request) string {
 		sum := sha256.Sum256([]byte(auth))
 		return "tok:" + hex.EncodeToString(sum[:8])
 	}
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		if ip := strings.TrimSpace(strings.Split(xff, ",")[0]); ip != "" {
-			return "ip:" + ip
-		}
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil && host != "" {
-		return "ip:" + host
-	}
-	return "ip:" + r.RemoteAddr
+	// Upgrade 37: forwarding headers are only trusted from configured trusted proxies.
+	return "ip:" + ResolveClientIP(r)
 }
 
 func (rl *APIRateLimiter) allow(key string) (allowed bool, remaining int, resetUnix int64, backend string) {
@@ -143,64 +136,10 @@ func (rl *APIRateLimiter) allow(key string) (allowed bool, remaining int, resetU
 	return b.count <= rl.limit, rem, resetUnix, "memory"
 }
 
-// redisIncr runs a lightweight RESP INCR + EXPIRE over TCP or TLS (rediss://) with a short timeout.
+// redisIncr runs RESP INCR + EXPIRE over a pooled TCP or TLS (rediss://) connection with short
+// timeouts, one retry on a stale pooled connection, and a brief circuit breaker on Redis outage.
 func (rl *APIRateLimiter) redisIncr(key string, ttlSec int) (int, bool) {
-	var (
-		conn net.Conn
-		err  error
-	)
-	dialer := &net.Dialer{Timeout: 150 * time.Millisecond}
-	if rl.redisTLS {
-		host, _, _ := net.SplitHostPort(rl.redisAddr)
-		conn, err = tls.DialWithDialer(dialer, "tcp", rl.redisAddr, &tls.Config{
-			ServerName: host,
-			MinVersion: tls.VersionTLS12,
-		})
-	} else {
-		conn, err = dialer.Dial("tcp", rl.redisAddr)
-	}
-	if err != nil {
-		return 0, false
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(250 * time.Millisecond))
-
-	rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
-	if rl.redisPass != "" {
-		if rl.redisUser != "" {
-			if _, err := fmt.Fprintf(rw, "*3\r\n$4\r\nAUTH\r\n$%d\r\n%s\r\n$%d\r\n%s\r\n",
-				len(rl.redisUser), rl.redisUser, len(rl.redisPass), rl.redisPass); err != nil {
-				return 0, false
-			}
-		} else {
-			if _, err := fmt.Fprintf(rw, "*2\r\n$4\r\nAUTH\r\n$%d\r\n%s\r\n", len(rl.redisPass), rl.redisPass); err != nil {
-				return 0, false
-			}
-		}
-		_ = rw.Flush()
-		if line, err := rw.ReadString('\n'); err != nil || !strings.HasPrefix(line, "+") {
-			return 0, false
-		}
-	}
-	if _, err := fmt.Fprintf(rw, "*2\r\n$4\r\nINCR\r\n$%d\r\n%s\r\n", len(key), key); err != nil {
-		return 0, false
-	}
-	_ = rw.Flush()
-	line, err := rw.ReadString('\n')
-	if err != nil || !strings.HasPrefix(line, ":") {
-		return 0, false
-	}
-	count, err := strconv.Atoi(strings.TrimSpace(line[1:]))
-	if err != nil {
-		return 0, false
-	}
-	if count == 1 {
-		ttlStr := strconv.Itoa(ttlSec)
-		_, _ = fmt.Fprintf(rw, "*3\r\n$6\r\nEXPIRE\r\n$%d\r\n%s\r\n$%d\r\n%s\r\n", len(key), key, len(ttlStr), ttlStr)
-		_ = rw.Flush()
-		_, _ = rw.ReadString('\n')
-	}
-	return count, true
+	return rl.redisIncrPooled(key, ttlSec)
 }
 
 // RouteLimits configures per-route-class rate limits (requests per window, default 1 minute).
@@ -230,6 +169,10 @@ type RouteRateLimiter struct {
 	mu          sync.Mutex
 	buckets     map[string]memBucket
 	lastCleanup int64
+
+	// Upgrade 37: shared Redis client (pooled connections) reused across requests.
+	poolOnce   sync.Once
+	redisProxy *APIRateLimiter
 }
 
 // NewRouteRateLimiter builds a thread-safe per-route-class rate limiter with periodic cleanup.
@@ -283,22 +226,8 @@ func ClassifyRoute(method, path string) string {
 }
 
 func clientIP(r *http.Request) string {
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		if ip := strings.TrimSpace(strings.Split(xff, ",")[0]); ip != "" {
-			return ip
-		}
-	}
-	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
-		return xri
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil && host != "" {
-		return host
-	}
-	if r.RemoteAddr != "" {
-		return r.RemoteAddr
-	}
-	return "unknown"
+	// Upgrade 37: trusted-proxy aware extraction (see clientip.go).
+	return ResolveClientIP(r)
 }
 
 func (rl *RouteRateLimiter) limitForClass(class string) int {
@@ -353,12 +282,15 @@ func (rl *RouteRateLimiter) allow(key string, limit int) (allowed bool, remainin
 	resetUnix = (winBucket + 1) * winSec
 
 	if rl.redisAddr != "" {
-		proxy := &APIRateLimiter{
-			redisAddr: rl.redisAddr,
-			redisUser: rl.redisUser,
-			redisPass: rl.redisPass,
-			redisTLS:  rl.redisTLS,
-		}
+		rl.poolOnce.Do(func() {
+			rl.redisProxy = &APIRateLimiter{
+				redisAddr: rl.redisAddr,
+				redisUser: rl.redisUser,
+				redisPass: rl.redisPass,
+				redisTLS:  rl.redisTLS,
+			}
+		})
+		proxy := rl.redisProxy
 		if count, ok := proxy.redisIncr(fmt.Sprintf("eco:rl:%s:%d", key, winBucket), int(winSec)+5); ok {
 			rem := max(limit-count, 0)
 			return count <= limit, rem, resetUnix, "redis"

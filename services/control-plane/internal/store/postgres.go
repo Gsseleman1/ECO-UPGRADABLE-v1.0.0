@@ -25,6 +25,7 @@ func NewPostgresStore(ctx context.Context, databaseURL string) (*PostgresStore, 
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
 	cfg.MaxConns = 15
+	ApplyPoolTuning(cfg, PoolTuningFromEnv())
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create pgx pool: %w", err)

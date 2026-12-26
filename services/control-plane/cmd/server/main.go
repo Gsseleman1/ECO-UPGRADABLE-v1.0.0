@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -47,21 +48,24 @@ func main() {
 		logger.Info("env_var_encryption_configured", "primary_key_version", cipher.PrimaryKeyVersion(), "available_key_versions", cipher.AvailableKeyVersions())
 	}
 
-	var st store.Store
-	var pgStore *store.PostgresStore
-	if cfg.DatabaseURL != "" {
-		pg, err := store.NewPostgresStore(context.Background(), cfg.DatabaseURL)
-		if err != nil {
-			logger.Warn("postgres_unavailable_falling_back_to_memory", "error", err.Error())
-			st = store.NewMemoryStore()
-		} else {
-			logger.Info("connected_to_postgres")
-			pgStore = pg
-			st = pg
-		}
-	} else {
+	// Upgrade 37: production refuses to boot without a reachable Postgres (3 attempts, ~3s backoff)
+	// instead of silently serving from volatile in-memory storage. Dev/test keep the fallback.
+	production := config.IsProductionEnv(cfg.Env)
+	opened, err := store.OpenStoreWithRetry(context.Background(), cfg.DatabaseURL, production, 3, time.Second)
+	if err != nil {
+		logger.Error("production_database_unavailable", "error", err.Error(),
+			"hint", "set DATABASE_URL to a reachable Postgres instance; production never falls back to in-memory storage")
+		os.Exit(1)
+	}
+	var st store.Store = opened.Store
+	pgStore := opened.Postgres
+	switch {
+	case pgStore != nil:
+		logger.Info("connected_to_postgres", "attempts", opened.Attempts)
+	case opened.Fallback != nil:
+		logger.Warn("postgres_unavailable_falling_back_to_memory", "error", opened.Fallback.Error())
+	default:
 		logger.Info("using_in_memory_store_with_demo_seed")
-		st = store.NewMemoryStore()
 	}
 	if pgStore != nil {
 		defer pgStore.Close()
@@ -153,6 +157,9 @@ func main() {
 	buildRunner.Start(workerCtx)
 	defer buildRunner.Stop()
 
+	// Upgrade 37: recover deployments/build runs abandoned in queued/building after a crash or redeploy.
+	deployments.NewStuckSweeper(st, logger).Start(workerCtx)
+
 	statusH := &platformstatus.Handler{Store: st, Metrics: obs.Metrics, Hub: obs, Region: "eu-west"}
 	if cfg.ProbesEnabled && cfg.DatabaseURL != "" {
 		statusH.StartBackgroundProbes(workerCtx, 12*time.Second, cfg.ProbeInterval, logger)
@@ -161,8 +168,10 @@ func main() {
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           server.New(cfg, st, logger, server.Deps{R2: r2, Jobs: manager, Cipher: cipher, Obs: obs, MonitorService: monSvc, DeployAdapter: deployAdapter, CloudflareService: cfSvc, BuildRunner: buildRunner, AutomationService: autoSvc, StatusHandler: statusH}),
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       120 * time.Second,
+		ReadHeaderTimeout: envDuration("HTTP_READ_HEADER_TIMEOUT", 10*time.Second),
+		ReadTimeout:       envDuration("HTTP_READ_TIMEOUT", 30*time.Second),
+		WriteTimeout:      envDuration("HTTP_WRITE_TIMEOUT", 60*time.Second),
+		IdleTimeout:       envDuration("HTTP_IDLE_TIMEOUT", 120*time.Second),
 		MaxHeaderBytes:    1 << 20, // 1 MB
 	}
 
@@ -178,10 +187,36 @@ func main() {
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	<-sigCh
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// Upgrade 37: drain in-flight requests for up to 20s (SHUTDOWN_TIMEOUT), stop background
+	// workers, then flush durable telemetry before the deferred DB pool close so redeploys lose
+	// zero metrics.
+	shutdownTimeout := envDuration("SHUTDOWN_TIMEOUT", 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	logger.Info("shutting_down_control_plane")
-	_ = httpServer.Shutdown(ctx)
+	logger.Info("shutting_down_control_plane", "drain_timeout", shutdownTimeout.String())
+	if err := httpServer.Shutdown(ctx); err != nil {
+		logger.Warn("http_shutdown_incomplete", "error", err.Error())
+	}
 	stopWorkers()
-	obs.Close(ctx)
+	buildRunner.Stop()
+	flushCtx, flushCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer flushCancel()
+	if err := obs.FlushTelemetry(flushCtx); err != nil {
+		logger.Error("telemetry_flush_on_shutdown_failed", "error", err.Error())
+	} else {
+		logger.Info("telemetry_flushed_on_shutdown")
+	}
+	obs.Close(flushCtx)
+}
+
+// envDuration reads a Go duration (e.g. "20s") or plain seconds from env, else fallback.
+func envDuration(key string, fallback time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	if d, err := time.ParseDuration(v); err == nil && d > 0 {
+		return d
+	}
+	return fallback
 }
