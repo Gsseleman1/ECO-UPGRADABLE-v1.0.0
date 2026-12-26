@@ -96,7 +96,8 @@ func (h *Handler) ConfirmObjectUpload(w http.ResponseWriter, r *http.Request) {
 			writeR2Err(w, r, herr)
 			return
 		}
-		if head.ContentLength > 0 {
+		if head.ContentLength >= 0 {
+			// Upgrade 42: trust R2's Content-Length, including 0-byte objects.
 			size = head.ContentLength
 		}
 		if head.ContentType != "" {
@@ -104,6 +105,11 @@ func (h *Handler) ConfirmObjectUpload(w http.ResponseWriter, r *http.Request) {
 		}
 		if head.ETag != "" {
 			etag = head.ETag
+		}
+		if head.ETag == "" && head.ContentLength < 0 {
+			// Defensive: a HEAD that carried no object metadata is not proof of upload.
+			httputil.WriteError(w, r, http.StatusBadGateway, "r2_error", "Cloudflare R2 HEAD returned no object metadata", nil)
+			return
 		}
 	}
 	uploadedBy := actor.ID

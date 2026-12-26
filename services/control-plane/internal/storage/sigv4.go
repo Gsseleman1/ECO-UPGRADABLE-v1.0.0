@@ -93,6 +93,10 @@ func (s *SigV4Signer) PresignWithQuery(method, bucket, key string, extraQuery ur
 		scheme = u.Scheme
 	}
 	canonicalURI := "/" + awsURIEncode(bucket, true) + "/" + awsURIEncode(strings.TrimPrefix(key, "/"), false)
+	if bucket == "" {
+		// Virtual-hosted-style endpoints carry the bucket in the host; avoid "//key".
+		canonicalURI = "/" + awsURIEncode(strings.TrimPrefix(key, "/"), false)
+	}
 
 	params := map[string]string{
 		"X-Amz-Algorithm":     "AWS4-HMAC-SHA256",

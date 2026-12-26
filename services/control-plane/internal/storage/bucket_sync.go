@@ -79,6 +79,11 @@ func (h *Handler) syncLiveBuckets(ctx context.Context, projectID string, buckets
 		if lb.Name == "" || have[lb.Name] {
 			continue
 		}
+		// Upgrade 42: never import buckets claimed by another project, and only
+		// auto-import unclaimed buckets inside this project's namespace.
+		if !h.canImportLiveBucket(ctx, projectID, lb.Name) {
+			continue
+		}
 		imported, err := h.importLiveBucket(ctx, projectID, lb)
 		if err != nil {
 			continue
@@ -95,16 +100,27 @@ func (h *Handler) syncLiveBuckets(ctx context.Context, projectID string, buckets
 func (h *Handler) resolveBucket(ctx context.Context, projectID, idOrName string) (domain.R2Bucket, error) {
 	b, err := h.Store.GetBucket(ctx, projectID, idOrName)
 	if err == nil {
+		if h.bucketClaimHidden(ctx, b) {
+			return domain.R2Bucket{}, store.ErrNotFound
+		}
 		return b, nil
 	}
 	if !errors.Is(err, store.ErrNotFound) {
 		return domain.R2Bucket{}, err
 	}
 	if b, ok := h.findBucketByName(ctx, projectID, idOrName); ok {
+		if h.bucketClaimHidden(ctx, b) {
+			return domain.R2Bucket{}, store.ErrNotFound
+		}
 		return b, nil
 	}
 	if h.liveMode() && bucketNameRe.MatchString(idOrName) {
 		if info, gerr := h.client().GetBucket(ctx, idOrName); gerr == nil && info.Name != "" {
+			// Upgrade 42: on-demand import obeys the same tenant-isolation rules,
+			// so another project's bucket cannot be adopted by name.
+			if !h.canImportLiveBucket(ctx, projectID, info.Name) {
+				return domain.R2Bucket{}, store.ErrNotFound
+			}
 			if imported, ierr := h.importLiveBucket(ctx, projectID, info); ierr == nil {
 				return imported, nil
 			}

@@ -448,8 +448,11 @@ func (c *CloudflareR2Client) HeadObject(ctx context.Context, bucket, key string)
 		return ObjectHead{}, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return ObjectHead{}, ErrR2ObjectNotFound
+	// Upgrade 42: only 2xx means the object exists. Previously every non-404 status
+	// (notably 403 AccessDenied from R2 when the S3 token lacks object permissions or
+	// the signature is rejected) was reported as a successful HEAD with empty metadata.
+	if err := headStatusError(resp.StatusCode); err != nil {
+		return ObjectHead{}, err
 	}
 	lm, _ := http.ParseTime(resp.Header.Get("Last-Modified"))
 	return ObjectHead{Key: key, ContentLength: resp.ContentLength, ContentType: resp.Header.Get("Content-Type"), ETag: resp.Header.Get("ETag"), LastModified: lm, Metadata: map[string]string{}}, nil

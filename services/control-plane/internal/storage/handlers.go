@@ -37,6 +37,8 @@ func (h *Handler) ListBuckets(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to list R2 buckets", nil)
 		return
 	}
+	// Upgrade 42: hide bucket rows leaked into this project by the pre-Upgrade 42 sync.
+	buckets = h.visibleProjectBuckets(r.Context(), buckets)
 	buckets = h.syncLiveBuckets(r.Context(), project.ID, buckets)
 	for i := range buckets {
 		buckets[i] = h.hydrateBucket(r.Context(), buckets[i])

@@ -6,6 +6,19 @@
 
 ---
 
+## Upgrade 42 — Live R2 Confirm Verification, Bucket Tenant Isolation & SigV4 Hardening (December 27, 2026)
+
+- **Confirm upload verification (`internal/storage/cloudflare_client.go`, `internal/storage/upgrade42_r2_head.go`, `internal/storage/upgrade40_confirm.go`):**
+  - Root cause of live `POST .../objects/confirm` returning `201` for never-uploaded objects: `CloudflareR2Client.HeadObject` only treated `404` as an error and returned success for every other status, including `403 AccessDenied`. Confirm therefore saw a "successful" HEAD with empty metadata and recorded a row with the synthesized MD5 ETag.
+  - `HeadObject` now maps `404` to `ErrR2ObjectNotFound`, `401/403` to the new `ErrR2AccessDenied`, and other non-2xx statuses to an upstream error. Live confirm returns `409 upload_not_complete` when the object is absent, `502 r2_error` when R2 rejects the signed HEAD, and `201` with R2's real `ETag` and `Content-Length` (including 0-byte objects) only when HEAD succeeds.
+- **Cross-project bucket sync isolation (`internal/storage/upgrade42_bucket_scope.go`, `internal/storage/bucket_sync.go`, `internal/storage/handlers.go`, `internal/store/upgrade42_bucket_owners.go`):**
+  - Root cause: `syncLiveBuckets` listed every bucket in the shared Cloudflare account and imported any bucket missing from the current project, so a brand-new project inherited other projects' buckets (e.g. `e2e-bucket`).
+  - Added global `ListBucketsByName` lookups on the Postgres and memory stores. A bucket recorded for another project is never imported or adopted by name. An unclaimed account bucket is imported only into a project that already owns at least one visible bucket, or when the bucket name is prefixed with the project id. Rows leaked by the old sync (`synced from Cloudflare R2`) are hidden from listings and lookups when another project holds an earlier or explicit claim on the same name. Existing owners (e.g. `My First App` with `e2e-bucket` and `popdeploy-assets`) are unchanged.
+- **SigV4 presigning (`internal/storage/sigv4.go`):**
+  - Verified the presigner against the AWS SigV4 documentation test vector and an independent reference implementation for R2 path-style `PUT`/`GET`/`HEAD` with nested keys, `%20` space encoding, `%2F` credential encoding, sorted canonical query, `host`-only signed headers, `UNSIGNED-PAYLOAD`, and `auto/s3` scope. Fixed only the virtual-hosted edge case where an empty bucket produced `//key`.
+  - Live `403 AccessDenied` on presigned PUT/GET is R2's permission error (`SignatureDoesNotMatch` is a separate code), so it points to the R2 S3 token lacking Object Read & Write (or being scoped to other buckets) rather than a signing defect. The token permissions must be checked in Cloudflare.
+- **Tests:** `internal/storage/upgrade42_r2_test.go` (AWS vector, R2 presign encoding, HEAD status mapping, project-scoped sync) and `internal/server/upgrade42_r2_confirm_test.go` (live confirm 409 / 502 / 201 with real ETag).
+
 ## Upgrade 41 — Live E2E Polish & Redis Resilience (December 27, 2026)
 
 - **Multi-statement SQL Studio execution (`internal/databases/upgrade41_multistmt.go`, `sql_studio.go`, `upgrade41_multistmt_test.go`):**
