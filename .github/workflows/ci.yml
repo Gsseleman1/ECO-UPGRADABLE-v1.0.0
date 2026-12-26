@@ -84,6 +84,7 @@ jobs:
           NATS_URL: nats://127.0.0.1:4222
           ECO_INTEGRATION: "1"
           ECO_REPO_ROOT: ${{ github.workspace }}
+          RATE_LIMIT_AUTH_PER_MIN: "500"
         run: go test -race -count=1 ./...
       - name: Upgrade 34 & 35 Qualification, Perf & Lossless Telemetry Gate
         working-directory: services/control-plane

@@ -294,7 +294,7 @@ test.describe("PopDeploy Upgrade 5: Interactive Guided Tutorial, Vercel+Supabase
     await expect(modal).toContainText("Edge Deployments & GitHub Auto-Deploy");
 
     await modal.getByTestId("guided-tour-pill-observability").click();
-    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 6 of 13");
+    await expect(modal.getByTestId("guided-tour-step-counter")).toContainText("Step 6 of 16");
     await expect(modal).toContainText("Live Worker Observability & Logs");
 
     await modal.getByTestId("guided-tour-take-me-there").click();
