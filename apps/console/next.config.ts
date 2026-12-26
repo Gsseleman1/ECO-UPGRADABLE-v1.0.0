@@ -4,13 +4,17 @@ import type { NextConfig } from "next";
 // 'unsafe-eval' is only needed by the Next.js dev server (React Refresh); production drops it.
 const isDev = process.env.NODE_ENV !== "production";
 
+// CI and local production builds (next start) talk to a local API; Railway production does not.
+const apiUrl = (process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL || "").trim();
+const allowLocalConnect = isDev || apiUrl === "" || /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(apiUrl);
+
 const contentSecurityPolicy = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'" + (isDev ? " 'unsafe-eval'" : "") + " https://challenges.cloudflare.com",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data: https:",
-  "connect-src 'self' https://api.popdeploy.dev https://*.popdeploy.dev wss://api.popdeploy.dev wss://*.popdeploy.dev https://challenges.cloudflare.com" + (isDev ? " http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*" : ""),
+  "connect-src 'self' https://api.popdeploy.dev https://*.popdeploy.dev wss://api.popdeploy.dev wss://*.popdeploy.dev https://challenges.cloudflare.com" + (allowLocalConnect ? " http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*" : ""),
   "frame-src https://challenges.cloudflare.com",
   "worker-src 'self' blob:",
   "media-src 'self' blob: data:",
