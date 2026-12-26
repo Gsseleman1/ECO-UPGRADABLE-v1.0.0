@@ -55,6 +55,13 @@ function formatDuration(ms: number): string {
   return (ms / 1000).toFixed(2) + "s";
 }
 
+
+const TERMINAL_BUILD = new Set(["succeeded", "failed", "cancelled", "completed", "complete", "done", "ready", "live", "error"]);
+
+function isTerminalBuildStatus(status: string | undefined | null): boolean {
+  return Boolean(status && TERMINAL_BUILD.has(String(status).toLowerCase()));
+}
+
 export function BuildPipelinePanel({
   projectId,
   canDeploy,
@@ -81,15 +88,25 @@ export function BuildPipelinePanel({
   const [streaming, setStreaming] = useState(false);
 
   const esRef = useRef<EventSource | null>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const finishedRef = useRef<string | null>(null);
   const termRef = useRef<HTMLDivElement | null>(null);
+
+  const stopPoll = useCallback(() => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  }, []);
 
   const closeStream = useCallback(() => {
     if (esRef.current) {
       esRef.current.close();
       esRef.current = null;
     }
+    stopPoll();
     setStreaming(false);
-  }, []);
+  }, [stopPoll]);
 
   const loadAll = useCallback(async () => {
     try {
@@ -158,7 +175,7 @@ export function BuildPipelinePanel({
       }
 
       // Live Mode: connect to real SSE endpoint /builds/{buildId}/logs/stream
-      if (run.status === "succeeded" || run.status === "failed" || run.status === "cancelled") {
+      if (isTerminalBuildStatus(run.status)) {
         try {
           const detail = await apiClient.getBuild(projectId, run.id);
           setSelectedBuild(detail.build);
@@ -169,6 +186,38 @@ export function BuildPipelinePanel({
         return;
       }
 
+      const finishBuild = (finished?: BuildRun | null) => {
+        if (finishedRef.current === run.id) return;
+        finishedRef.current = run.id;
+        if (esRef.current) {
+          esRef.current.close();
+          esRef.current = null;
+        }
+        stopPoll();
+        setStreaming(false);
+        if (finished) {
+          setSelectedBuild(finished);
+          setBuilds((prev) => prev.map((b) => (b.id === finished.id ? finished : b)));
+        }
+        void apiClient
+          .getBuild(projectId, run.id)
+          .then((detail) => {
+            setSelectedBuild(detail.build);
+            if (detail.logs?.length) setLogs(detail.logs);
+            setBuilds((prev) => prev.map((b) => (b.id === detail.build.id ? detail.build : b)));
+          })
+          .catch(() => {});
+        void loadAll();
+        if (onBuildFinished) onBuildFinished();
+      };
+
+      const applyBuild = (updated: BuildRun) => {
+        setSelectedBuild(updated);
+        setBuilds((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
+        if (isTerminalBuildStatus(updated.status)) finishBuild(updated);
+      };
+
+      finishedRef.current = null;
       const url = apiClient.getBuildLogsStreamUrl(projectId, run.id);
       const es = new EventSource(url);
       esRef.current = es;
@@ -186,45 +235,52 @@ export function BuildPipelinePanel({
         }
       });
 
-      es.addEventListener("status", (evt) => {
+      const onStatusFrame = (evt: Event) => {
         try {
-          const updated = JSON.parse((evt as MessageEvent).data) as BuildRun;
-          setSelectedBuild(updated);
-          setBuilds((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
+          applyBuild(JSON.parse((evt as MessageEvent).data) as BuildRun);
         } catch {
           // ignore
         }
-      });
-
-      es.addEventListener("done", (evt) => {
-        try {
-          const finished = JSON.parse((evt as MessageEvent).data) as BuildRun;
-          setSelectedBuild(finished);
-          setBuilds((prev) => prev.map((b) => (b.id === finished.id ? finished : b)));
-        } catch {
-          // ignore
-        }
-        es.close();
-        esRef.current = null;
-        setStreaming(false);
-        if (onBuildFinished) onBuildFinished();
-      });
+      };
+      for (const name of ["status", "done", "complete", "completed", "succeeded", "ready", "live", "failed", "error"]) {
+        es.addEventListener(name, onStatusFrame);
+      }
+      es.addEventListener("done", () => finishBuild());
 
       es.onerror = () => {
-        es.close();
-        esRef.current = null;
-        setStreaming(false);
+        // A proxy may close the stream after the build finishes, or drop it early.
+        // Do not mark the build finished here; the fallback poll decides from the stored status.
+        if (esRef.current === es) {
+          es.close();
+          esRef.current = null;
+        }
         void apiClient
           .getBuild(projectId, run.id)
           .then((detail) => {
             setSelectedBuild(detail.build);
-            setLogs(detail.logs);
+            if (detail.logs?.length) setLogs(detail.logs);
             setBuilds((prev) => prev.map((b) => (b.id === detail.build.id ? detail.build : b)));
+            if (isTerminalBuildStatus(detail.build.status)) finishBuild(detail.build);
           })
           .catch(() => {});
       };
+
+      stopPoll();
+      pollRef.current = setInterval(() => {
+        void apiClient
+          .getBuild(projectId, run.id)
+          .then((detail) => {
+            setSelectedBuild(detail.build);
+            setBuilds((prev) => prev.map((b) => (b.id === detail.build.id ? detail.build : b)));
+            if (detail.logs?.length) {
+              setLogs((prev) => (detail.logs.length >= prev.length ? detail.logs : prev));
+            }
+            if (isTerminalBuildStatus(detail.build.status)) finishBuild(detail.build);
+          })
+          .catch(() => {});
+      }, 2000);
     },
-    [projectId, demoMode, closeStream, handleError, onBuildFinished]
+    [projectId, demoMode, closeStream, handleError, onBuildFinished, stopPoll, loadAll]
   );
 
   const handleSaveConfig = async (e: React.FormEvent) => {
@@ -275,7 +331,7 @@ export function BuildPipelinePanel({
   };
 
   const statusPill = (status: string, isStreaming: boolean) => {
-    if (isStreaming || status === "running" || status === "queued") {
+    if (!isTerminalBuildStatus(status) && (isStreaming || status === "running" || status === "queued")) {
       return (
         <span
           data-testid="build-status-pill"

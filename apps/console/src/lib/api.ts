@@ -1186,6 +1186,38 @@ class EcoApiClient {
     return res.projects;
   }
 
+  async createProject(orgId: string, input: { name: string; slug?: string; region?: string }): Promise<Project> {
+    if (this.demoMode) {
+      await sleep(160);
+      assertDemoRole(this.activeRole, "admin");
+      const name = input.name.trim();
+      if (!name) throw new ApiClientError(400, "validation_error", "project name is required");
+      const slug = (input.slug || name).toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+      if (!slug) throw new ApiClientError(400, "invalid_slug", "slug must contain lowercase letters, digits or hyphens");
+      if (demoStore.projects.some((p) => p.org_id === orgId && p.slug === slug)) {
+        throw new ApiClientError(409, "project_slug_exists", "a project with that slug already exists in this organization");
+      }
+      const now = new Date().toISOString();
+      const project: Project = {
+        id: uid("prj"),
+        org_id: orgId,
+        name,
+        slug,
+        region: input.region || "auto",
+        platform_version: "2.4.0",
+        status: "active",
+        created_at: now,
+        updated_at: now,
+      };
+      demoStore.projects.push(project);
+      return project;
+    }
+    return this.request<Project>("/api/v1/orgs/" + orgId + "/projects", {
+      method: "POST",
+      body: JSON.stringify({ name: input.name, slug: input.slug || "", region: input.region || "auto" }),
+    }, 0);
+  }
+
   async listDeployments(projectId: string): Promise<Deployment[]> {
     if (this.demoMode) return demoStore.deployments.filter((d) => d.project_id === projectId);
     const res = await this.request<{ deployments: Deployment[] }>("/api/v1/projects/" + projectId + "/deployments");
@@ -1318,6 +1350,17 @@ class EcoApiClient {
       return { bucket: { ...bucket }, objects: demoStore.objects.filter((o) => o.bucket_id === bucketId) };
     }
     return this.request<{ bucket: R2Bucket; objects: R2Object[] }>("/api/v1/projects/" + projectId + "/storage/buckets/" + bucketId + "/objects");
+  }
+
+  async confirmObjectUpload(projectId: string, bucketId: string, input: { object_key: string; content_type?: string; size_bytes?: number }): Promise<{ recorded: boolean }> {
+    if (this.demoMode) {
+      await sleep(120);
+      return { recorded: true };
+    }
+    return this.request<{ recorded: boolean }>("/api/v1/projects/" + projectId + "/storage/buckets/" + bucketId + "/objects/confirm", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }, 0);
   }
 
   async presignObject(projectId: string, bucketId: string, input: { object_key: string; content_type: string; size_bytes: number }): Promise<PresignResponse> {

@@ -591,7 +591,7 @@ export default function DatabasesPage() {
             <input
               type="text"
               required
-              pattern="[a-z0-9][a-z0-9-]{1,46}[a-z0-9]"
+              pattern={'[a-z0-9][a-z0-9\\-]{1,46}[a-z0-9]'}
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="analytics-primary"

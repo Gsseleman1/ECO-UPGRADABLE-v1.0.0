@@ -6,6 +6,7 @@ import type { ProjectRealtimeEvent } from "@eco/shared-types";
 import { apiClient } from "@/lib/api";
 import { baasApi } from "@/lib/baas-api";
 import { getApiBaseUrl } from "@/lib/api";
+import { AutoRestTablePicker } from "@/components/baas/AutoRestTablePicker";
 
 interface Props {
   orgId: string;
@@ -26,6 +27,7 @@ export function BaaSRealtimeTab({
 }: Props) {
   const [method, setMethod] = useState<"GET" | "POST" | "DELETE">("POST");
   const [table, setTable] = useState("orders");
+  const onTableChange = React.useCallback((next: string) => setTable(next), []);
   const [query, setQuery] = useState("limit=20");
   const [bodyText, setBodyText] = useState(JSON.stringify({ item: "Edge Pro Pack", total: 45000, status: "paid" }, null, 2));
   const [result, setResult] = useState("");
@@ -132,12 +134,7 @@ export function BaaSRealtimeTab({
             <option value="POST">POST</option>
             <option value="DELETE">DELETE</option>
           </select>
-          <input
-            value={table}
-            onChange={(e) => setTable(e.target.value)}
-            placeholder="table"
-            className="rounded-lg border border-zinc-800 bg-black px-3 py-2 text-sm text-white font-mono focus:border-red-500 focus:outline-none"
-          />
+          <AutoRestTablePicker projectId={projectId} value={table} onChange={onTableChange} />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -157,7 +154,7 @@ export function BaaSRealtimeTab({
 
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || !table.trim()}
           onClick={runRequest}
           className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50"
         >

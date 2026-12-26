@@ -37,6 +37,7 @@ import {
 import type { OrgRole } from "@eco/shared-types";
 import { apiClient } from "@/lib/api";
 import { useConsole } from "./ConsoleProvider";
+import { NewProjectButton } from "./NewProjectButton";
 import { EmailVerificationBanner } from "./EmailVerificationBanner";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { JobsDrawerButton } from "./JobsDrawer";
@@ -285,6 +286,7 @@ function ProjectSwitcher() {
               })}
               {projects.length === 0 && <p className="px-2 py-1.5 text-xs text-zinc-500">No projects in this organization.</p>}
             </div>
+            <NewProjectButton compact />
             <select
               aria-label="Select project"
               value={activeProject?.id || ""}

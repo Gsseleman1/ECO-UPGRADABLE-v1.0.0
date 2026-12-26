@@ -46,6 +46,10 @@ type BottomTab = "saved" | "history";
 
 const QUICK_CHIPS: { label: string; sql: string }[] = [
   {
+    label: "Create table",
+    sql: "CREATE TABLE IF NOT EXISTS public.notes (\n  id bigserial PRIMARY KEY,\n  body text NOT NULL,\n  created_at timestamptz NOT NULL DEFAULT now()\n);",
+  },
+  {
     label: "List tables",
     sql: "SELECT table_schema, table_name, table_type\nFROM information_schema.tables\nWHERE table_schema NOT IN ('pg_catalog', 'information_schema')\nORDER BY table_schema, table_name;",
   },
@@ -542,11 +546,11 @@ export function SqlStudioPanel({
                 >
                   {readOnly ? (
                     <>
-                      <ShieldCheck className="h-3.5 w-3.5" /> Read-Only Guard: ON
+                      <ShieldCheck className="h-3.5 w-3.5" /> Read-Only: ON (click to allow DDL/writes)
                     </>
                   ) : (
                     <>
-                      <ShieldOff className="h-3.5 w-3.5" /> Write Mode (Read/Write)
+                      <ShieldOff className="h-3.5 w-3.5" /> Read-Only: OFF (DDL/writes allowed)
                     </>
                   )}
                 </button>
@@ -590,6 +594,19 @@ export function SqlStudioPanel({
                   >
                     <Play className="h-3.5 w-3.5" /> Run Query
                   </ActionButton>
+                  <button
+                    type="button"
+                    data-testid="sql-readonly-toggle-run"
+                    onClick={() => setReadOnly((r) => !r)}
+                    className={
+                      "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors " +
+                      (readOnly
+                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/15"
+                        : "border-red-500/60 bg-red-500/15 text-red-300 hover:bg-red-500/20")
+                    }
+                  >
+                    {readOnly ? "Read-Only: ON (click to allow DDL/writes)" : "Read-Only: OFF (DDL/writes allowed)"}
+                  </button>
                   <ActionButton
                     size="sm"
                     variant="secondary"

@@ -203,6 +203,13 @@ func TestOrgsProjectsR2AndDatabases(t *testing.T) {
 		t.Fatalf("presign failed: %d %s", rec.Code, rec.Body.String())
 	}
 
+	rec, _ = doJSON(t, h, http.MethodPost, "/api/v1/projects/"+projID+"/storage/buckets/"+bktID+"/objects/confirm", ownerTok, map[string]any{
+		"object_key": "avatars/u1.png", "content_type": "image/png", "size_bytes": 12345,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("confirm upload failed: %d %s", rec.Code, rec.Body.String())
+	}
+
 	rec, _ = doJSON(t, h, http.MethodDelete, "/api/v1/projects/"+projID+"/storage/buckets/"+bktID+"/objects/avatars/u1.png", ownerTok, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete object failed: %d %s", rec.Code, rec.Body.String())

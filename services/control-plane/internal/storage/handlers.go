@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/eco-upgradable/control-plane/internal/billing"
@@ -20,9 +21,11 @@ import (
 var bucketNameRe = regexp.MustCompile("^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
 
 type Handler struct {
-	Store  store.Store
-	R2     R2Adapter
-	Client R2Client
+	Store     store.Store
+	R2        R2Adapter
+	Client    R2Client
+	pendingMu sync.Mutex
+	pending   map[string]pendingUpload
 	// Upgrade 1: optional per-plan quota guardrails (nil = disabled)
 	Quotas *billing.QuotaGuard
 }
@@ -216,15 +219,16 @@ func (h *Handler) PresignObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uploadURL, expiresAt, etag := signed.URL, signed.ExpiresAt, etagFor(bucket.Name, key, ct)
-	obj, err := h.Store.UpsertObject(r.Context(), domain.R2Object{
+	// Upgrade 40: issuing a presigned PUT must not create a phantom object row.
+	// The row is recorded only after the upload is confirmed (POST .../objects/confirm)
+	// or, in live mode, when ListObjects syncs bytes that actually landed in R2.
+	h.rememberPendingUpload(bucket.ID, key, pendingUpload{ContentType: ct, SizeBytes: size, UploadedBy: actor.ID})
+	pending := domain.R2Object{
 		BucketID: bucket.ID, ObjectKey: key, ContentType: ct, SizeBytes: size, ETag: etag, UploadedBy: actor.ID,
-	})
-	if err != nil {
-		httputil.WriteError(w, r, http.StatusInternalServerError, "store_error", "failed to record presigned object", nil)
-		return
 	}
 	httputil.WriteJSON(w, http.StatusCreated, map[string]any{
-		"upload_url": uploadURL, "method": "PUT", "expires_at": expiresAt, "object": obj,
+		"upload_url": uploadURL, "method": "PUT", "expires_at": expiresAt, "object": pending,
+		"recorded": false, "confirm_required": true,
 	})
 }
 
@@ -465,6 +469,14 @@ func (h *Handler) PresignGetObject(w http.ResponseWriter, r *http.Request) {
 		if o.ObjectKey == key {
 			found = true
 			break
+		}
+	}
+	if !found {
+		// Upgrade 40: a presigned PUT no longer inserts a row. In stub mode a just-issued
+		// presign is still downloadable-presignable so existing flows keep working, without
+		// listing a phantom object.
+		if _, pending := h.lookupPendingUpload(bucket.ID, key); pending && !h.liveMode() {
+			found = true
 		}
 	}
 	if !found {

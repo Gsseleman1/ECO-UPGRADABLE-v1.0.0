@@ -21,6 +21,9 @@ import { ToastStack, type ToastItem } from "./Toast";
 /** Upgrade 16: neutral placeholder shown before/without a session (never a demo persona). */
 const EMPTY_USER: User = { id: "", email: "", name: "", created_at: "" };
 
+// Upgrade 40: client-side navigations must not re-block an already hydrated console.
+let bootstrappedOnce = false;
+
 interface ConsoleContextValue {
   ready: boolean;
   apiOnline: boolean;
@@ -65,7 +68,7 @@ function roleForUser(memberships: OrgMembership[], orgId?: string): OrgRole {
 }
 
 export function ConsoleProvider({ children }: { children: React.ReactNode }) {
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState(bootstrappedOnce);
   const [apiOnline, setApiOnline] = useState(false);
   const [apiBackend, setApiBackend] = useState("demo");
   // Upgrade 16: never start in Demo Mode or as a demo persona; bootstrap decides.
@@ -74,6 +77,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User>(EMPTY_USER);
   const [orgs, setOrgs] = useState<Organization[]>([]);
   const [activeOrgId, setActiveOrgIdState] = useState<string>("");
+  const activeOrgIdRef = useRef("");
   const [projects, setProjects] = useState<Project[]>([]);
   const [activeProjectId, setActiveProjectIdState] = useState<string>("");
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -81,6 +85,11 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
   const [sessionExpired, setSessionExpired] = useState(false);
   const [memberships, setMemberships] = useState<OrgMembership[]>([]);
   const signedInRef = useRef(false);
+  const assignActiveOrgId = useCallback((id: string) => {
+    activeOrgIdRef.current = id;
+    setActiveOrgIdState(id);
+  }, []);
+
   // Loading the offline demo workspace changes activeOrgId and reruns bootstrap.
   // Reuse the settled offline result so startup still probes at most twice.
   const offlineHealthRef = useRef<{ online: boolean; backend: string } | null>(null);
@@ -126,16 +135,16 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     setMemberships(session.memberships || []);
     const orgList = await apiClient.listOrgs();
     setOrgs(orgList);
-    const chosenOrg = orgList.find((o) => o.id === activeOrgId) || orgList[0] || null;
+    const chosenOrg = orgList.find((o) => o.id === activeOrgIdRef.current) || orgList[0] || null;
     if (chosenOrg) {
-      setActiveOrgIdState(chosenOrg.id);
+      assignActiveOrgId(chosenOrg.id);
       const projList = await apiClient.listProjects(chosenOrg.id);
       setProjects(projList);
       setActiveProjectIdState((prev) =>
         projList.some((p) => p.id === prev) ? prev : projList[0]?.id || ""
       );
     }
-  }, [activeOrgId]);
+  }, []);
 
   // Hydrate a stored JWT session via /auth/me.
   const hydrateStoredSession = useCallback(async (token: string, useDemo: boolean) => {
@@ -153,7 +162,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     setOrgs(orgList);
     const chosenOrg = orgList.find((o) => o.id === ms[0]?.org_id) || orgList[0] || null;
     if (chosenOrg) {
-      setActiveOrgIdState(chosenOrg.id);
+      assignActiveOrgId(chosenOrg.id);
       const projList = await apiClient.listProjects(chosenOrg.id);
       setProjects(projList);
       setActiveProjectIdState((prev) => (projList.some((p) => p.id === prev) ? prev : projList[0]?.id || ""));
@@ -177,7 +186,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
       setOrgs([]);
       setProjects([]);
       setMemberships([]);
-      setActiveOrgIdState("");
+      assignActiveOrgId("");
       setActiveProjectIdState("");
       setUser(EMPTY_USER);
     };
@@ -198,7 +207,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
           try {
             await hydrateStoredSession(stored, true);
             setDemoMode(true);
-            if (!cancelled) setReady(true);
+            if (!cancelled) (() => { bootstrappedOnce = true; setReady(true); })();
             return;
           } catch (err) {
             clearStoredSession();
@@ -212,7 +221,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
         } catch {
           setDemoMode(true);
         }
-        if (!cancelled) setReady(true);
+        if (!cancelled) (() => { bootstrappedOnce = true; setReady(true); })();
         return;
       }
 
@@ -240,7 +249,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
           try {
             await hydrateStoredSession(stored, false);
             setDemoMode(false);
-            if (!cancelled) setReady(true);
+            if (!cancelled) (() => { bootstrappedOnce = true; setReady(true); })();
             return;
           } catch (err) {
             // Expired/invalid live session: sign out. NEVER fall back to Demo Mode.
@@ -250,7 +259,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
           }
         }
         resetToSignedOut();
-        if (!cancelled) setReady(true);
+        if (!cancelled) (() => { bootstrappedOnce = true; setReady(true); })();
         return;
       }
 
@@ -259,7 +268,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
         try {
           await hydrateStoredSession(stored, storedIsDemo);
           setDemoMode(storedIsDemo);
-          if (!cancelled) setReady(true);
+          if (!cancelled) (() => { bootstrappedOnce = true; setReady(true); })();
           return;
         } catch (err) {
           clearStoredSession();
@@ -270,7 +279,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
       // Upgrade 16: no stored session -> stay signed out ("/" renders the landing page).
       // Never silently sign in as the demo owner.
       resetToSignedOut();
-      if (!cancelled) setReady(true);
+      if (!cancelled) (() => { bootstrappedOnce = true; setReady(true); })();
     })();
     return () => {
       cancelled = true;
@@ -317,7 +326,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
       setOrgs(orgList);
       const chosenOrg = orgList.find((o) => o.id === ms[0]?.org_id) || orgList[0] || null;
       if (chosenOrg) {
-        setActiveOrgIdState(chosenOrg.id);
+        assignActiveOrgId(chosenOrg.id);
         const projList = await apiClient.listProjects(chosenOrg.id);
         setProjects(projList);
         setActiveProjectIdState(projList[0]?.id || "");
@@ -440,7 +449,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
   );
 
   const setActiveOrgId = useCallback(async (id: string) => {
-    setActiveOrgIdState(id);
+    assignActiveOrgId(id);
     const projList = await apiClient.listProjects(id);
     setProjects(projList);
     setActiveProjectIdState(projList[0]?.id || "");

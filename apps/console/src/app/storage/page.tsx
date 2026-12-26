@@ -151,6 +151,22 @@ export default function StoragePage() {
     }
   };
 
+
+  const handleConfirmUpload = async () => {
+    if (!activeProject || !selectedBucketId || !lastPresign) return;
+    try {
+      await apiClient.confirmObjectUpload(activeProject.id, selectedBucketId, {
+        object_key: lastPresign.object.object_key,
+        content_type: lastPresign.object.content_type,
+        size_bytes: lastPresign.object.size_bytes,
+      });
+      await loadObjects(selectedBucketId);
+      notify("Upload recorded", "success", lastPresign.object.object_key);
+    } catch (err) {
+      handleError(err, "Upload is not complete yet");
+    }
+  };
+
   const handleDeleteObject = async (key: string) => {
     if (!activeProject || !selectedBucketId) return;
     try {
@@ -390,7 +406,7 @@ export default function StoragePage() {
             <input
               type="text"
               required
-              pattern="[a-z0-9][a-z0-9-]{1,61}[a-z0-9]"
+              pattern={'[a-z0-9][a-z0-9\\-]{1,61}[a-z0-9]'}
               value={bucketName}
               onChange={(e) => setBucketName(e.target.value)}
               placeholder="user-avatars"
@@ -487,6 +503,16 @@ export default function StoragePage() {
                 <CopyButton text={lastPresign.upload_url} label="Copy URL" />
               </div>
               <p className="break-all font-mono text-[10px] text-zinc-300">{lastPresign.upload_url}</p>
+              <p className="text-[11px] text-zinc-400">The object is listed only after the upload finishes. After the PUT succeeds, record it here.</p>
+              <ActionButton
+                type="button"
+                size="sm"
+                variant="secondary"
+                data-testid="confirm-upload-btn"
+                onClick={() => void handleConfirmUpload()}
+              >
+                Record uploaded object
+              </ActionButton>
             </div>
           )}
 

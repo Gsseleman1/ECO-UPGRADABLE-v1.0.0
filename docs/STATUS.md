@@ -6,6 +6,15 @@
 
 ---
 
+## Upgrade 40 — Live E2E Real-World Bug Fixes (December 26, 2026)
+
+- **Honest R2 mode (`internal/storage/upgrade40_mode.go`):** `NewConfiguredR2Client` is used by the server and `cmd/server`. If `CLOUDFLARE_R2_MODE=live` is requested without a real account id (not empty, not `demo-cf-account-001`), a real access key (not empty, not `r2_dev_key`), and a non-empty secret, the adapter falls back to `stub`, so storage responses never report `r2_mode: "live"` while signing placeholder URLs. `NewR2Client` keeps its previous contract for existing unit tests.
+- **No ghost object rows:** `POST .../objects/presign` no longer inserts an `r2_objects` row before the upload happens. It returns `recorded: false` and `confirm_required: true`. `POST .../objects/confirm` records the object after upload; in live mode it first `HeadObject`s R2 and returns `409 upload_not_complete` if the bytes are not there. Stub-mode `presign-get` still accepts a just-presigned key via an in-memory pending map, without listing it.
+- **Deployments build stream:** the build log panel treats `done`, `complete`, `completed`, `succeeded`, `ready`, `live`, `failed`, `error`, and terminal status frames as completion, closes the stream, refreshes the build and deployment lists, and polls `GET` build every 2s while a build is active so a dropped final SSE frame cannot leave `RUNNING / STREAMING` stuck. The status pill no longer shows `STREAMING` once the build status is terminal.
+- **SQL Studio + Auto-REST:** the Read-Only toggle is repeated beside **Run Query** and reads `Read-Only: ON (click to allow DDL/writes)`. A **Create table** chip inserts a `CREATE TABLE` starter. Auto-REST loads real `public` tables from SQL schema introspection into a table picker, and shows “No tables yet — create your first table in SQL Studio” with a link to `/databases` when none exist.
+- **New Project:** the project switcher includes a **New Project** button and modal (name + slug validation) that calls `POST /api/v1/orgs/{orgId}/projects`, refreshes the org project list, and switches to the new project. Demo Mode creates the project in the in-browser demo store.
+- **Console polish:** database and bucket name `pattern` attributes escape the hyphen so Chrome’s `v`-flag parser accepts them; deprecated `interest-cohort=()` is removed from `Permissions-Policy`; console bootstrap no longer reruns when the active organization changes, and an already hydrated session does not return to “Initializing PopDeploy console...” if the provider remounts.
+
 ## Upgrade 39 — P2: CLI, SDK & Console Production Polish + Startup SWR Warm-Up (December 26, 2026)
 
 - **CLI request timeouts & safe retries (`packages/cli/src/client.mjs`, `packages/cli/src/retry.mjs`):**

@@ -5,12 +5,13 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/eco-upgradable/control-plane/internal/audit"
 	"github.com/eco-upgradable/control-plane/internal/aigateway"
 	"github.com/eco-upgradable/control-plane/internal/analytics"
+	"github.com/eco-upgradable/control-plane/internal/audit"
 	"github.com/eco-upgradable/control-plane/internal/automation"
 	"github.com/eco-upgradable/control-plane/internal/baas"
 	"github.com/eco-upgradable/control-plane/internal/billing"
+	"github.com/eco-upgradable/control-plane/internal/budgets"
 	"github.com/eco-upgradable/control-plane/internal/builds"
 	"github.com/eco-upgradable/control-plane/internal/bundles"
 	"github.com/eco-upgradable/control-plane/internal/cloudflare"
@@ -20,34 +21,33 @@ import (
 	"github.com/eco-upgradable/control-plane/internal/domain"
 	"github.com/eco-upgradable/control-plane/internal/domains"
 	"github.com/eco-upgradable/control-plane/internal/envvars"
+	"github.com/eco-upgradable/control-plane/internal/evidence"
 	"github.com/eco-upgradable/control-plane/internal/flags"
-	"github.com/eco-upgradable/control-plane/internal/mediaopt"
-	"github.com/eco-upgradable/control-plane/internal/messaging"
 	"github.com/eco-upgradable/control-plane/internal/gitint"
 	"github.com/eco-upgradable/control-plane/internal/httputil"
 	"github.com/eco-upgradable/control-plane/internal/identity"
 	"github.com/eco-upgradable/control-plane/internal/jobs"
+	"github.com/eco-upgradable/control-plane/internal/mediaopt"
+	"github.com/eco-upgradable/control-plane/internal/messaging"
 	"github.com/eco-upgradable/control-plane/internal/metering"
 	"github.com/eco-upgradable/control-plane/internal/middleware"
 	"github.com/eco-upgradable/control-plane/internal/migrations"
+	"github.com/eco-upgradable/control-plane/internal/migrationsafety"
 	"github.com/eco-upgradable/control-plane/internal/observability"
-	"github.com/eco-upgradable/control-plane/internal/previewbranches"
+	"github.com/eco-upgradable/control-plane/internal/openapi"
 	"github.com/eco-upgradable/control-plane/internal/orgs"
 	"github.com/eco-upgradable/control-plane/internal/payments"
 	"github.com/eco-upgradable/control-plane/internal/platformstatus"
+	"github.com/eco-upgradable/control-plane/internal/previewbranches"
 	"github.com/eco-upgradable/control-plane/internal/projects"
 	"github.com/eco-upgradable/control-plane/internal/regions"
+	"github.com/eco-upgradable/control-plane/internal/releases"
 	"github.com/eco-upgradable/control-plane/internal/security"
 	"github.com/eco-upgradable/control-plane/internal/sites"
 	"github.com/eco-upgradable/control-plane/internal/storage"
 	"github.com/eco-upgradable/control-plane/internal/store"
 	"github.com/eco-upgradable/control-plane/internal/templates"
 	"github.com/eco-upgradable/control-plane/internal/upgrades"
-	"github.com/eco-upgradable/control-plane/internal/budgets"
-	"github.com/eco-upgradable/control-plane/internal/evidence"
-	"github.com/eco-upgradable/control-plane/internal/migrationsafety"
-	"github.com/eco-upgradable/control-plane/internal/openapi"
-	"github.com/eco-upgradable/control-plane/internal/releases"
 	"github.com/eco-upgradable/control-plane/internal/waf"
 	"github.com/eco-upgradable/control-plane/internal/webhooks"
 	"github.com/eco-upgradable/control-plane/internal/workers"
@@ -155,7 +155,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	cfH := &cloudflare.Handler{Service: cfSvc}
 	r2 := deps.R2
 	if r2 == nil {
-		r2 = storage.NewR2Client(cfg.R2Mode, cfg.R2Endpoint, cfg.CFAccountID, cfg.CFAPIToken, cfg.R2AccessKeyID, cfg.R2SecretKey)
+		r2 = storage.NewConfiguredR2Client(cfg.R2Mode, cfg.R2Endpoint, cfg.CFAccountID, cfg.CFAPIToken, cfg.R2AccessKeyID, cfg.R2SecretKey)
 	}
 	storH := &storage.Handler{Store: st, R2: storage.NewStubR2Adapter(cfg.R2Endpoint, cfg.JWTSecret), Client: r2, Quotas: quotaGuard}
 	dbProv := deps.DBProvisioner
@@ -272,6 +272,7 @@ func New(cfg config.Config, st store.Store, logger *slog.Logger, deps Deps) http
 	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/storage/buckets/{bucketId}", guard.RequireProjectRole(domain.RoleAdmin, storH.DeleteBucket))
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/storage/buckets/{bucketId}/objects", guard.RequireProjectRole(domain.RoleViewer, storH.ListObjects))
 	mux.HandleFunc("POST /api/v1/projects/{projectId}/storage/buckets/{bucketId}/objects/presign", guard.RequireProjectRole(domain.RoleDeveloper, storH.PresignObject))
+	mux.HandleFunc("POST /api/v1/projects/{projectId}/storage/buckets/{bucketId}/objects/confirm", guard.RequireProjectRole(domain.RoleDeveloper, storH.ConfirmObjectUpload))
 	mux.HandleFunc("DELETE /api/v1/projects/{projectId}/storage/buckets/{bucketId}/objects/{objectKey...}", guard.RequireProjectRole(domain.RoleDeveloper, storH.DeleteObject))
 
 	// Databases
