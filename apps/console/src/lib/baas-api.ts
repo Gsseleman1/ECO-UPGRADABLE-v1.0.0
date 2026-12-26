@@ -7,11 +7,8 @@ import type {
   ProjectRealtimeEvent,
   RLSPolicyCommand,
 } from "@eco/shared-types";
-import { apiClient } from "./api";
+import { apiClient, getApiBaseUrl } from "./api";
 
-export const BAAS_API_BASE = (
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8080"
-).replace(/\/+$/, "");
 
 // Realistic Demo Mode state for offline / E2E Demo runs
 let demoSeq = 100;
@@ -124,7 +121,7 @@ async function mgmtFetch<T>(path: string, init?: RequestInit): Promise<T> {
     "Content-Type": "application/json",
     ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
   };
-  const res = await fetch(`${BAAS_API_BASE}${path}`, { ...init, headers });
+  const res = await fetch(`${getApiBaseUrl()}${path}`, { ...init, headers });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg = (json as { error?: { message?: string } })?.error?.message || res.statusText;
@@ -135,7 +132,7 @@ async function mgmtFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const baasApi = {
   getBaaSBaseUrl(projectId: string): string {
-    return `${BAAS_API_BASE}/api/v1/baas/${projectId}`;
+    return `${getApiBaseUrl()}/api/v1/baas/${projectId}`;
   },
 
   getDemoRawKey(projectId: string): string {
@@ -273,7 +270,7 @@ export const baasApi = {
       demoUsers[projectId].unshift(u);
       return { access_token: `demo_eu_jwt_${demoSeq}`, user: u };
     }
-    const res = await fetch(`${BAAS_API_BASE}/api/v1/baas/${projectId}/auth/signup`, {
+    const res = await fetch(`${getApiBaseUrl()}/api/v1/baas/${projectId}/auth/signup`, {
       method: "POST",
       headers: { "Content-Type": "application/json", apikey: apiKey },
       body: JSON.stringify({ email, password, name }),
@@ -453,7 +450,7 @@ export const baasApi = {
       ...(endUserToken ? { Authorization: `Bearer ${endUserToken}` } : {}),
     };
     const res = await fetch(
-      `${BAAS_API_BASE}/api/v1/baas/${projectId}/rest/${encodeURIComponent(table)}${qs}`,
+      `${getApiBaseUrl()}/api/v1/baas/${projectId}/rest/${encodeURIComponent(table)}${qs}`,
       {
         method,
         headers,

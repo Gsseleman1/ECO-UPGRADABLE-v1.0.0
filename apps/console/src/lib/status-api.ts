@@ -1,6 +1,5 @@
-import { apiClient } from "./api";
+import { apiClient, getApiBaseUrl, isPopdeployProductionHost } from "./api";
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8080").replace(/\/+$/, "");
 
 async function liveReq<T>(path: string, init?: RequestInit): Promise<T> {
   const token = apiClient.getToken();
@@ -8,7 +7,7 @@ async function liveReq<T>(path: string, init?: RequestInit): Promise<T> {
     "Content-Type": "application/json",
     ...(token ? { Authorization: "Bearer " + token } : {}),
   };
-  const res = await fetch(API_BASE + path, {
+  const res = await fetch(getApiBaseUrl() + path, {
     ...init,
     headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
   });
@@ -258,18 +257,34 @@ function buildDemoStatus(): PlatformStatusResponse {
 }
 
 export const statusApi = {
+  /**
+   * Public status always tries the live API first (initial load and Refresh).
+   * The built-in demo snapshot is only used for the offline/local Demo Mode
+   * (e.g. Playwright ECO_E2E_DEMO=1 with no API). On popdeploy.dev the demo
+   * numbers are never shown: a failed live fetch surfaces as an error instead.
+   * apiClient starts in demo mode until ConsoleProvider bootstrap finishes, so
+   * deciding on isDemoMode() alone made the first paint show demo figures.
+   */
   async getPublicStatus(): Promise<PlatformStatusResponse> {
-    if (apiClient.isDemoMode()) {
-      return buildDemoStatus();
+    try {
+      return await liveReq<PlatformStatusResponse>("/api/v1/platform/status", { cache: "no-store" });
+    } catch (err) {
+      if (!isPopdeployProductionHost() && apiClient.isDemoMode()) {
+        return buildDemoStatus();
+      }
+      throw err;
     }
-    return liveReq<PlatformStatusResponse>("/api/v1/platform/status", { cache: "no-store" });
   },
 
   async getSLOReport(): Promise<SLOReport> {
-    if (apiClient.isDemoMode()) {
-      return buildDemoStatus().slo;
+    try {
+      return await liveReq<SLOReport>("/api/v1/observability/slo");
+    } catch (err) {
+      if (!isPopdeployProductionHost() && apiClient.isDemoMode()) {
+        return buildDemoStatus().slo;
+      }
+      throw err;
     }
-    return liveReq<SLOReport>("/api/v1/observability/slo");
   },
 
   async runProbeSweep(): Promise<{ probes: SyntheticJourneyProbe[]; summary: JourneyProbeSummary[]; passed: number; total: number }> {

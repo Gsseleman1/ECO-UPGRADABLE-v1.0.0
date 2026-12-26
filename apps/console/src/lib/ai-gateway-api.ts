@@ -1,4 +1,4 @@
-import { apiClient } from "./api";
+import { apiClient, getApiBaseUrl } from "./api";
 
 export type AIProviderName = "xai" | "openai" | "anthropic" | "gemini";
 export type AIRange = "24h" | "7d" | "30d";
@@ -110,9 +110,6 @@ export interface AIVectorSearchMatch {
   distance: number;
 }
 
-const API_BASE = (
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8080"
-).replace(/\/+$/, "");
 
 async function liveRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const token = apiClient.getToken();
@@ -120,7 +117,7 @@ async function liveRequest<T>(path: string, init?: RequestInit): Promise<T> {
     "Content-Type": "application/json",
     ...(token ? { Authorization: "Bearer " + token } : {}),
   };
-  const res = await fetch(API_BASE + path, {
+  const res = await fetch(getApiBaseUrl() + path, {
     ...init,
     headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
   });
@@ -133,7 +130,7 @@ async function liveRequest<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export function getAIGatewayEndpoint(projectId: string): string {
-  return `${API_BASE}/api/v1/ai/${projectId}/v1/chat/completions`;
+  return `${getApiBaseUrl()}/api/v1/ai/${projectId}/v1/chat/completions`;
 }
 
 // --- Isolated Demo Mode state (never used in Live Mode) ---

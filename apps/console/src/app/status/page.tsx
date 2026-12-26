@@ -105,7 +105,7 @@ export default function PlatformStatusPage() {
   const canManage = signedIn || demoMode;
 
   return (
-    <div className="min-h-screen bg-[#050506] text-white">
+    <div className="min-h-screen min-w-0 max-w-full overflow-x-hidden bg-[#050506] text-white">
       <header className="border-b border-zinc-800 bg-black/80 backdrop-blur">
         <div className="mx-auto max-w-5xl px-6 py-4 flex items-center justify-between">
           <Link href="/welcome" className="flex items-center gap-2.5">
@@ -128,7 +128,7 @@ export default function PlatformStatusPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-6 py-10 space-y-8">
+      <main className="mx-auto w-full min-w-0 max-w-5xl px-4 py-10 space-y-8 sm:px-6">
         {/* Overall Banner */}
         <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="space-y-1">

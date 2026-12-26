@@ -4,11 +4,8 @@ import type {
   SiteAssetManifest,
   SiteRoutingRule,
 } from "@eco/shared-types";
-import { apiClient } from "./api";
+import { apiClient, getApiBaseUrl } from "./api";
 
-const API_BASE = (
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8080"
-).replace(/\/+$/, "");
 
 let demoRuleSeq = 10;
 const demoManifests: Record<string, SiteAssetManifest[]> = {};
@@ -147,7 +144,7 @@ async function liveFetch<T>(path: string, init?: RequestInit): Promise<T> {
     "Content-Type": "application/json",
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  const res = await fetch(`${getApiBaseUrl()}${path}`, { ...init, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg = data?.error?.message || data?.message || `Request failed (${res.status})`;

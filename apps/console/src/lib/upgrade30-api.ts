@@ -1,6 +1,5 @@
-import { apiClient } from "./api";
+import { apiClient, getApiBaseUrl } from "./api";
 
-export const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8080").replace(/\/+$/, "");
 
 async function liveRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const token = apiClient.getToken();
@@ -8,7 +7,7 @@ async function liveRequest<T>(path: string, init?: RequestInit): Promise<T> {
     "Content-Type": "application/json",
     ...(token ? { Authorization: "Bearer " + token } : {}),
   };
-  const res = await fetch(API_BASE + path, {
+  const res = await fetch(getApiBaseUrl() + path, {
     ...init,
     headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
   });
@@ -254,12 +253,12 @@ export const FALLBACK_COMPATIBILITY: CompatibilityMatrix = {
 
 export const upgrade30Api = {
   openApiSpecUrl(): string {
-    return API_BASE + "/api/v1/openapi.json";
+    return getApiBaseUrl() + "/api/v1/openapi.json";
   },
 
   async getCompatibilityMatrix(): Promise<CompatibilityMatrix> {
     try {
-      const res = await fetch(API_BASE + "/api/v1/platform/compatibility");
+      const res = await fetch(getApiBaseUrl() + "/api/v1/platform/compatibility");
       if (!res.ok) return FALLBACK_COMPATIBILITY;
       return (await res.json()) as CompatibilityMatrix;
     } catch {

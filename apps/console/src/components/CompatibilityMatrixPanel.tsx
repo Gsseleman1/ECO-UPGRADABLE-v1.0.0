@@ -34,7 +34,13 @@ export function CompatibilityMatrixPanel({
     void upgrade30Api.getCompatibilityMatrix().then(setMatrix);
   }, []);
 
-  const specUrl = upgrade30Api.openApiSpecUrl();
+  // Resolve after mount: the prerendered HTML is generated on the server (no browser
+  // hostname), and React does not patch attribute mismatches on hydration, so computing
+  // the href during render would leave the server-side value in the DOM on /welcome.
+  const [specUrl, setSpecUrl] = useState<string>("");
+  useEffect(() => {
+    setSpecUrl(upgrade30Api.openApiSpecUrl());
+  }, []);
 
   return (
     <section
@@ -52,7 +58,7 @@ export function CompatibilityMatrixPanel({
           <p className="mt-1 max-w-2xl text-xs text-zinc-400">{matrix.policy}</p>
         </div>
         <a
-          href={specUrl}
+          href={specUrl || undefined}
           target="_blank"
           rel="noopener noreferrer"
           data-testid={testId + "-openapi-link"}

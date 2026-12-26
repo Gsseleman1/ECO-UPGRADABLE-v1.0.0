@@ -1,4 +1,4 @@
-import { apiClient } from "./api";
+import { apiClient, getApiBaseUrl } from "./api";
 import {
   createDemoSignedUrl,
   ensureDemoEvents,
@@ -94,7 +94,6 @@ export interface TransformTestResult {
   requestUrl: string;
 }
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8080").replace(/\/+$/, "");
 
 async function liveRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const token = apiClient.getToken();
@@ -102,7 +101,7 @@ async function liveRequest<T>(path: string, init?: RequestInit): Promise<T> {
     "Content-Type": "application/json",
     ...(token ? { Authorization: "Bearer " + token } : {}),
   };
-  const res = await fetch(API_BASE + path, {
+  const res = await fetch(getApiBaseUrl() + path, {
     ...init,
     headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
   });
@@ -115,7 +114,7 @@ async function liveRequest<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const mediaOptApi = {
-  getApiBase: () => API_BASE,
+  getApiBase: () => getApiBaseUrl(),
 
   async getImageSettings(orgId: string, projectId: string): Promise<ImageOptSettings> {
     if (apiClient.isDemoMode()) return { ...ensureDemoSettings(orgId, projectId) };
@@ -170,7 +169,7 @@ export const mediaOptApi = {
       expires_seconds: number;
     }
   ): Promise<IssuedSignedUrlResponse> {
-    if (apiClient.isDemoMode()) return createDemoSignedUrl(API_BASE, orgId, projectId, input);
+    if (apiClient.isDemoMode()) return createDemoSignedUrl(getApiBaseUrl(), orgId, projectId, input);
     return liveRequest<IssuedSignedUrlResponse>(
       `/api/v1/orgs/${orgId}/projects/${projectId}/media/signed-urls`,
       { method: "POST", body: JSON.stringify(input) }
@@ -211,7 +210,7 @@ export const mediaOptApi = {
       fmt: opts.format,
       fit: opts.fit,
     }).toString();
-    const requestUrl = `${API_BASE}/api/v1/img/${projectId}/${encodeURIComponent(bucket)}/${cleanKey}?${qs}`;
+    const requestUrl = `${getApiBaseUrl()}/api/v1/img/${projectId}/${encodeURIComponent(bucket)}/${cleanKey}?${qs}`;
     if (apiClient.isDemoMode()) {
       return runDemoImageTransform(orgId, projectId, bucket, cleanKey, requestUrl, opts);
     }

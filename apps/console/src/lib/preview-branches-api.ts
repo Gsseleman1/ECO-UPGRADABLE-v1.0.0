@@ -1,6 +1,5 @@
-import { apiClient } from "./api";
+import { apiClient, getApiBaseUrl } from "./api";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8080";
 
 export interface PreviewDBBranch {
   id: string;
@@ -132,7 +131,7 @@ export async function listPreviewDBBranches(
     const active = branches.filter((b) => b.status === "ready" || b.status === "provisioning").length;
     return { branches, total: branches.length, active_count: active };
   }
-  const res = await fetch(API_BASE + "/api/v1/projects/" + projectId + "/preview-branches", {
+  const res = await fetch(getApiBaseUrl() + "/api/v1/projects/" + projectId + "/preview-branches", {
     headers: authHeaders(),
   });
   if (!res.ok) throw new Error("Failed to load preview DB branches (HTTP " + res.status + ")");
@@ -191,7 +190,7 @@ export async function createPreviewDBBranch(
     ];
     return created;
   }
-  const res = await fetch(API_BASE + "/api/v1/projects/" + projectId + "/preview-branches", {
+  const res = await fetch(getApiBaseUrl() + "/api/v1/projects/" + projectId + "/preview-branches", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify(input),
@@ -254,7 +253,7 @@ export async function fetchPreviewBranchDiff(
     return diff;
   }
   const res = await fetch(
-    API_BASE + "/api/v1/projects/" + projectId + "/preview-branches/" + branchId + "/diff",
+    getApiBaseUrl() + "/api/v1/projects/" + projectId + "/preview-branches/" + branchId + "/diff",
     { headers: authHeaders() }
   );
   if (!res.ok) throw new Error("Failed to compute schema diff (HTTP " + res.status + ")");
@@ -286,7 +285,7 @@ export async function reseedPreviewDBBranch(
     return { ...b };
   }
   const res = await fetch(
-    API_BASE + "/api/v1/projects/" + projectId + "/preview-branches/" + branchId + "/reseed",
+    getApiBaseUrl() + "/api/v1/projects/" + projectId + "/preview-branches/" + branchId + "/reseed",
     { method: "POST", headers: authHeaders() }
   );
   if (!res.ok) throw new Error("Failed to reseed preview DB branch (HTTP " + res.status + ")");
@@ -318,7 +317,7 @@ export async function destroyPreviewDBBranch(
     return { ...b };
   }
   const res = await fetch(
-    API_BASE + "/api/v1/projects/" + projectId + "/preview-branches/" + branchId,
+    getApiBaseUrl() + "/api/v1/projects/" + projectId + "/preview-branches/" + branchId,
     { method: "DELETE", headers: authHeaders() }
   );
   if (!res.ok) throw new Error("Failed to destroy preview DB branch (HTTP " + res.status + ")");
@@ -333,7 +332,7 @@ export async function listPreviewBranchEvents(
 ): Promise<PreviewBranchEvent[]> {
   if (demoMode) return [...(demoEventsByBranch[branchId] || [])];
   const res = await fetch(
-    API_BASE + "/api/v1/projects/" + projectId + "/preview-branches/" + branchId + "/events",
+    getApiBaseUrl() + "/api/v1/projects/" + projectId + "/preview-branches/" + branchId + "/events",
     { headers: authHeaders() }
   );
   if (!res.ok) throw new Error("Failed to load branch events (HTTP " + res.status + ")");

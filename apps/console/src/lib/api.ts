@@ -156,7 +156,38 @@ import type {
 } from "@eco/shared-types";
 import { DEMO_USERS, hasMinRole, INITIAL_DEMO_STATE } from "./demo-data";
 
-export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
+/**
+ * Canonical Console -> API base URL resolution (single source of truth).
+ * Order:
+ *   1. NEXT_PUBLIC_API_URL (trimmed, trailing slashes stripped)
+ *   2. NEXT_PUBLIC_API_BASE_URL (trimmed, trailing slashes stripped)
+ *   3. In the browser on popdeploy.dev / *.popdeploy.dev -> https://api.popdeploy.dev
+ *      (production never falls back to localhost:8080 even if an env var is missing)
+ *   4. http://localhost:8080 (local development)
+ * Resolved at call time so the browser hostname fallback is always evaluated client-side.
+ */
+export function getApiBaseUrl(): string {
+  const primary = (process.env.NEXT_PUBLIC_API_URL || "").trim().replace(/\/+$/, "");
+  if (primary) return primary;
+  const legacy = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim().replace(/\/+$/, "");
+  if (legacy) return legacy;
+  if (typeof window !== "undefined") {
+    const host = window.location.hostname.toLowerCase();
+    if (host === "popdeploy.dev" || host.endsWith(".popdeploy.dev")) {
+      return "https://api.popdeploy.dev";
+    }
+  }
+  return "http://localhost:8080";
+}
+
+/** True when the Console is served from the public PopDeploy production domain. */
+export function isPopdeployProductionHost(): boolean {
+  if (typeof window === "undefined") return false;
+  const host = window.location.hostname.toLowerCase();
+  return host === "popdeploy.dev" || host.endsWith(".popdeploy.dev");
+}
+
+export const API_BASE_URL = getApiBaseUrl();
 
 export const NEON_REGIONS = ["aws-us-east-1", "aws-us-east-2", "aws-us-west-2", "aws-eu-central-1", "aws-eu-west-2", "aws-ap-southeast-1", "aws-ap-southeast-2", "azure-eastus2"];
 
@@ -1044,7 +1075,7 @@ class EcoApiClient {
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 1500);
-      const res = await fetch(API_BASE_URL + "/healthz", { signal: ctrl.signal });
+      const res = await fetch(getApiBaseUrl() + "/healthz", { signal: ctrl.signal });
       clearTimeout(timer);
       if (!res.ok) return { online: false, backend: "demo" };
       const data = await res.json();
@@ -1064,7 +1095,7 @@ class EcoApiClient {
         };
         const bearer = this.token || readStoredToken();
         if (bearer && !bearer.startsWith("demo_jwt_")) headers["Authorization"] = "Bearer " + bearer;
-        const res = await fetch(API_BASE_URL + path, { ...init, headers });
+        const res = await fetch(getApiBaseUrl() + path, { ...init, headers });
         const text = await res.text();
         const json = text ? JSON.parse(text) : {};
         if (!res.ok) {
@@ -3113,7 +3144,7 @@ class EcoApiClient {
       const hex = Array.from(new Uint8Array(sigBuf)).map((b) => b.toString(16).padStart(2, "0")).join("");
       headers["X-Hub-Signature-256"] = "sha256=" + hex;
     }
-    const resp = await fetch(API_BASE_URL + "/api/v1/webhooks/git/" + projectId, { method: "POST", headers, body });
+    const resp = await fetch(getApiBaseUrl() + "/api/v1/webhooks/git/" + projectId, { method: "POST", headers, body });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       throw new ApiClientError(resp.status, data?.error?.code || "webhook_error", data?.error?.message || "Git webhook failed");
@@ -4164,7 +4195,7 @@ class EcoApiClient {
   // ---------- Upgrade 6: OAuth 2.0 sign-in (GitHub & Google) ----------
 
   oauthStartUrl(provider: "github" | "google"): string {
-    return API_BASE_URL + "/api/v1/auth/oauth/" + provider + "/start";
+    return getApiBaseUrl() + "/api/v1/auth/oauth/" + provider + "/start";
   }
 
   async exchangeOAuthCode(code: string, isNew?: boolean): Promise<OAuthExchangeResponse> {
@@ -4936,7 +4967,7 @@ class EcoApiClient {
     if (opts?.source && opts.source !== "all") params.set("source", opts.source);
     if (opts?.search) params.set("search", opts.search);
     const qs = params.toString();
-    return API_BASE_URL + "/api/v1/projects/" + encodeURIComponent(projectId) + "/logs/stream" + (qs ? "?" + qs : "");
+    return getApiBaseUrl() + "/api/v1/projects/" + encodeURIComponent(projectId) + "/logs/stream" + (qs ? "?" + qs : "");
   }
 
   async listUptimeMonitors(projectId: string): Promise<UptimeMonitorsResponse> {
@@ -5250,7 +5281,7 @@ class EcoApiClient {
   getBuildLogsStreamUrl(projectId: string, buildId: string): string {
     const tok = this.getToken();
     const qs = tok ? "?token=" + encodeURIComponent(tok) : "";
-    return API_BASE_URL + "/api/v1/projects/" + encodeURIComponent(projectId) + "/builds/" + encodeURIComponent(buildId) + "/logs/stream" + qs;
+    return getApiBaseUrl() + "/api/v1/projects/" + encodeURIComponent(projectId) + "/builds/" + encodeURIComponent(buildId) + "/logs/stream" + qs;
   }
 }
 

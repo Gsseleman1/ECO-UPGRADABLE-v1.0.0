@@ -43,7 +43,7 @@ export function StatusTelemetryPanel({
   const dpProbes = probeSummary.filter((p) => p.plane === "data_plane");
 
   return (
-    <div className="space-y-8">
+    <div className="min-w-0 max-w-full space-y-8">
       {/* Durable Rolling SLO Windows (1h / 24h / 7d / 30d) */}
       <section
         data-testid="status-rolling-slo-section"
@@ -142,9 +142,9 @@ export function StatusTelemetryPanel({
       {/* Per-Route Latency Breakdown */}
       <section
         data-testid="status-per-route-latency"
-        className="rounded-2xl border border-zinc-800 bg-zinc-950 p-6 space-y-4"
+        className="min-w-0 max-w-full rounded-2xl border border-zinc-800 bg-zinc-950 p-6 space-y-4"
       >
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Activity className="h-4 w-4 text-red-500" />
             <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-200">
@@ -157,8 +157,8 @@ export function StatusTelemetryPanel({
         {perRouteLatency.length === 0 ? (
           <p className="text-xs text-zinc-500">Awaiting first flushed route telemetry bucket.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+          <div className="w-full min-w-0 max-w-full overflow-x-auto">
+            <table className="w-full min-w-[560px] text-left text-xs">
               <thead>
                 <tr className="border-b border-zinc-800 text-zinc-400">
                   <th className="py-2 pr-4 font-medium">Route</th>
@@ -173,7 +173,7 @@ export function StatusTelemetryPanel({
               <tbody className="divide-y divide-zinc-900">
                 {perRouteLatency.map((r) => (
                   <tr key={r.route + "|" + r.region} className="hover:bg-white/[0.02]">
-                    <td className="py-2.5 pr-4 font-mono text-[11px] text-white">{r.route}</td>
+                    <td className="py-2.5 pr-4 font-mono text-[11px] text-white whitespace-nowrap">{r.route}</td>
                     <td className="py-2.5 px-3 text-zinc-400">{r.region}</td>
                     <td className="py-2.5 px-3 text-right text-zinc-200">{r.sample_count.toLocaleString()}</td>
                     <td className="py-2.5 px-3 text-right text-zinc-300">{r.p50_ms.toFixed(1)} ms</td>

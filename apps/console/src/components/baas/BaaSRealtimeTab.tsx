@@ -4,7 +4,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { Play, Radio, RefreshCw } from "lucide-react";
 import type { ProjectRealtimeEvent } from "@eco/shared-types";
 import { apiClient } from "@/lib/api";
-import { BAAS_API_BASE, baasApi } from "@/lib/baas-api";
+import { baasApi } from "@/lib/baas-api";
+import { getApiBaseUrl } from "@/lib/api";
 
 interface Props {
   orgId: string;
@@ -59,7 +60,7 @@ export function BaaSRealtimeTab({
       setError("Generate or paste an API key in the API Keys tab first to open a live SSE stream.");
       return;
     }
-    const url = `${BAAS_API_BASE}/api/v1/baas/${projectId}/realtime/stream?table=${encodeURIComponent(table)}&apikey=${encodeURIComponent(key)}`;
+    const url = `${getApiBaseUrl()}/api/v1/baas/${projectId}/realtime/stream?table=${encodeURIComponent(table)}&apikey=${encodeURIComponent(key)}`;
     const es = new EventSource(url);
     es.addEventListener("postgres_changes", (ev: MessageEvent) => {
       try {

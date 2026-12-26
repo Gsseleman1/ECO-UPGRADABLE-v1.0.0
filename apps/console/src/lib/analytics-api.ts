@@ -1,4 +1,4 @@
-import { apiClient } from "./api";
+import { apiClient, getApiBaseUrl } from "./api";
 
 export type AnalyticsRange = "24h" | "7d" | "30d";
 
@@ -63,16 +63,13 @@ export interface UpdateAnalyticsSettingsInput {
   sample_rate?: number;
 }
 
-const API_BASE = (
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8080"
-).replace(/\/+$/, "");
 
 export function getAnalyticsBeaconUrl(projectId: string): string {
-  return `${API_BASE}/api/v1/projects/${projectId}/analytics/beacon.js`;
+  return `${getApiBaseUrl()}/api/v1/projects/${projectId}/analytics/beacon.js`;
 }
 
 export function getAnalyticsCollectUrl(projectId: string): string {
-  return `${API_BASE}/api/v1/projects/${projectId}/analytics/collect`;
+  return `${getApiBaseUrl()}/api/v1/projects/${projectId}/analytics/collect`;
 }
 
 // --- Demo Mode state (isolated to Demo Mode only; never used in Live Mode) ---
@@ -173,7 +170,7 @@ export async function fetchAnalyticsSummary(
 ): Promise<AnalyticsSummary> {
   if (demoMode) return buildDemoSummary(projectId, range);
   const res = await fetch(
-    `${API_BASE}/api/v1/projects/${projectId}/analytics/summary?range=${range}`,
+    `${getApiBaseUrl()}/api/v1/projects/${projectId}/analytics/summary?range=${range}`,
     { headers: authHeaders() }
   );
   if (!res.ok) throw new Error(`Failed to load analytics summary (HTTP ${res.status})`);
@@ -186,7 +183,7 @@ export async function fetchAnalyticsSettings(
 ): Promise<AnalyticsSettings> {
   if (demoMode) return { ...getDemoSettings(projectId) };
   const res = await fetch(
-    `${API_BASE}/api/v1/projects/${projectId}/analytics/settings`,
+    `${getApiBaseUrl()}/api/v1/projects/${projectId}/analytics/settings`,
     { headers: authHeaders() }
   );
   if (!res.ok) throw new Error(`Failed to load analytics settings (HTTP ${res.status})`);
@@ -208,7 +205,7 @@ export async function updateAnalyticsSettings(
     return { ...next };
   }
   const res = await fetch(
-    `${API_BASE}/api/v1/projects/${projectId}/analytics/settings`,
+    `${getApiBaseUrl()}/api/v1/projects/${projectId}/analytics/settings`,
     {
       method: "PUT",
       headers: { "Content-Type": "application/json", ...authHeaders() },
